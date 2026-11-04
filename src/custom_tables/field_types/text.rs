@@ -106,7 +106,7 @@ impl FieldTypeDefinition for TextFieldType {
         })?;
 
         let escaped = escape_sql_string(value);
-        let expr = format!("values ->> '{}'", safe_field_name);
+        let expr = safe_field_name;
 
         match operator {
             FieldFilterOperator::Eq => Ok(format!("{expr} = '{}'", escaped)),
@@ -172,5 +172,9 @@ impl FieldTypeDefinition for TextFieldType {
                 operator.as_str()
             ))),
         }
+    }
+
+    fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
+        Ok("TEXT".to_string())
     }
 }

@@ -123,8 +123,10 @@ pub async fn get_custom_table_record(
     State(state): State<AppState>,
     Path((table_uuid, record_uuid)): Path<(Uuid, Uuid)>,
 ) -> Result<Json<CustomTableRecordResponse>, AppError> {
-    let _ = table_uuid;
-    let record = state.custom_table_record_service.get_record(record_uuid).await?;
+    let record = state
+        .custom_table_record_service
+        .get_record(table_uuid, record_uuid)
+        .await?;
     Ok(Json(record))
 }
 
@@ -142,8 +144,10 @@ pub async fn update_custom_table_record(
     Path((table_uuid, record_uuid)): Path<(Uuid, Uuid)>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<CustomTableRecordResponse>, AppError> {
-    let _ = table_uuid;
-    let record = state.custom_table_record_service.update_record(record_uuid, payload).await?;
+    let record = state
+        .custom_table_record_service
+        .update_record(table_uuid, record_uuid, payload)
+        .await?;
     Ok(Json(record))
 }
 
@@ -151,8 +155,10 @@ pub async fn delete_custom_table_record(
     State(state): State<AppState>,
     Path((table_uuid, record_uuid)): Path<(Uuid, Uuid)>,
 ) -> Result<(), AppError> {
-    let _ = table_uuid;
-    state.custom_table_record_service.delete_record(record_uuid).await?;
+    state
+        .custom_table_record_service
+        .delete_record(table_uuid, record_uuid)
+        .await?;
     Ok(())
 }
 

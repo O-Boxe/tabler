@@ -71,18 +71,18 @@ impl FieldTypeDefinition for NumberFieldType {
         operator: FieldFilterOperator,
         expected: &Value,
     ) -> Result<String, FieldTypeError> {
-        let expr = format!("values ->> '{}'", field_name.replace("'", "''"));
+        let expr = sanitize_sql_field_name(field_name)?;
         let num = expected.as_f64().ok_or_else(|| {
             FieldTypeError::InvalidProps("numeric filter requires a numeric value".to_string())
         })?;
 
         match operator {
-            FieldFilterOperator::Eq => Ok(format!("CAST({expr} AS NUMERIC) = {num}")),
-            FieldFilterOperator::Ne => Ok(format!("CAST({expr} AS NUMERIC) <> {num}")),
-            FieldFilterOperator::Gt => Ok(format!("CAST({expr} AS NUMERIC) > {num}")),
-            FieldFilterOperator::Gte => Ok(format!("CAST({expr} AS NUMERIC) >= {num}")),
-            FieldFilterOperator::Lt => Ok(format!("CAST({expr} AS NUMERIC) < {num}")),
-            FieldFilterOperator::Lte => Ok(format!("CAST({expr} AS NUMERIC) <= {num}")),
+            FieldFilterOperator::Eq => Ok(format!("{expr} = {num}")),
+            FieldFilterOperator::Ne => Ok(format!("{expr} <> {num}")),
+            FieldFilterOperator::Gt => Ok(format!("{expr} > {num}")),
+            FieldFilterOperator::Gte => Ok(format!("{expr} >= {num}")),
+            FieldFilterOperator::Lt => Ok(format!("{expr} < {num}")),
+            FieldFilterOperator::Lte => Ok(format!("{expr} <= {num}")),
             FieldFilterOperator::In => {
                 let values = expected.as_array().ok_or_else(|| {
                     FieldTypeError::InvalidProps("in filter requires an array".to_string())
@@ -93,7 +93,7 @@ impl FieldTypeDefinition for NumberFieldType {
                     .filter(|value| !value.is_empty())
                     .collect::<Vec<_>>()
                     .join(", ");
-                Ok(format!("CAST({expr} AS NUMERIC) IN ({serialized})"))
+                Ok(format!("{expr} IN ({serialized})"))
             }
             _ => Err(FieldTypeError::InvalidProps(format!(
                 "operator {} is not supported for numeric filters",
@@ -138,4 +138,36 @@ impl FieldTypeDefinition for NumberFieldType {
             ))),
         }
     }
+
+    fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
+        Ok("DOUBLE PRECISION".to_string())
+    }
+}
+
+fn sanitize_sql_field_name(field_name: &str) -> Result<String, FieldTypeError> {
+    let name = field_name.trim();
+    if name.is_empty() {
+        return Err(FieldTypeError::InvalidProps(
+            "field name cannot be empty".to_string(),
+        ));
+    }
+
+    if !name
+        .chars()
+        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+    {
+        return Err(FieldTypeError::InvalidProps(format!(
+            "invalid field name '{}': only lowercase letters, numbers and underscores are allowed",
+            field_name
+        )));
+    }
+
+    if name.starts_with(|ch: char| ch.is_ascii_digit()) {
+        return Err(FieldTypeError::InvalidProps(format!(
+            "invalid field name '{}': it must start with a letter or underscore",
+            field_name
+        )));
+    }
+
+    Ok(name.to_string())
 }

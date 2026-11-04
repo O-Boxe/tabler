@@ -9,7 +9,11 @@ use crate::{
         },
         repository::CustomTableRepository,
     },
+    entities::custom_table_fields,
     error::AppError,
+};
+use sea_orm::{
+    ConnectionTrait, DatabaseBackend, Statement, TransactionTrait,
 };
 use std::str::FromStr;
 
@@ -69,6 +73,23 @@ where
             )
             .await?;
 
+        self.create_physical_table_for_custom_table(&table).await?;
+
+        let id_field = self
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "id".to_string(),
+                    field_type: FieldType::Uuid,
+                    is_unique: Some(true),
+                    is_required: Some(true),
+                    props: None,
+                },
+            )
+            .await?;
+
+        let _ = id_field;
+
         Ok(table.into())
     }
 
@@ -111,11 +132,25 @@ where
     }
 
     pub async fn delete_table(&self, uuid: uuid::Uuid) -> Result<(), AppError> {
-        self.repository.find_table_by_uuid(uuid).await?.ok_or_else(|| {
-            AppError::Validation(format!("table {} not found", uuid))
-        })?;
+        let table = self
+            .repository
+            .find_table_by_uuid(uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
+
+        let table_name = format!("custom_table_{}", table.slug);
+        let safe_table_name = sanitize_sql_identifier(&table_name);
 
         self.repository.delete_table(uuid).await?;
+
+        self.repository
+            .db()
+            .execute(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("DROP TABLE IF EXISTS {safe_table_name};"),
+            ))
+            .await
+            .map_err(AppError::from)?;
 
         Ok(())
     }
@@ -155,6 +190,14 @@ where
         .map_err(|err| AppError::Validation(err.to_string()))?;
 
         let normalized_name = normalize_name(name);
+
+        if payload.is_required.unwrap_or(false) {
+            self.ensure_required_field_is_safe_for_table(table_uuid, &normalized_name)
+                .await?;
+        }
+
+        let transaction = self.repository.db().begin().await?;
+
         let field = self
             .repository
             .create_field(
@@ -167,6 +210,11 @@ where
                 props,
             )
             .await?;
+
+        self.add_physical_column_to_custom_table_in_tx(&transaction, table_uuid, &field)
+            .await?;
+
+        transaction.commit().await?;
 
         let field_response = CustomFieldResponse::from(field.clone());
         let field_type = FieldType::from_str(field_type_name)
@@ -212,6 +260,16 @@ where
             .map(|n| normalize_name(&n))
             .or(Some(field.normalized_name.clone()));
 
+        let previous_field = field.clone();
+        let target_required = is_required.unwrap_or(field.is_required);
+
+        if target_required && !field.is_required {
+            self.ensure_required_field_is_safe_for_table(field.table_uuid, &next_normalized.clone().unwrap_or_else(|| field.normalized_name.clone()))
+                .await?;
+        }
+
+        let transaction = self.repository.db().begin().await?;
+
         let updated = self
             .repository
             .update_field(
@@ -231,6 +289,11 @@ where
                 .after_update(&old_props, &response.props)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
         }
+
+        self.sync_physical_field_update_in_tx(&transaction, field_uuid, &response, &previous_field)
+            .await?;
+
+        transaction.commit().await?;
 
         Ok(response)
     }
@@ -256,6 +319,384 @@ where
             .after_delete(&props)
             .map_err(|err| AppError::Validation(err.to_string()))?;
 
+        let table = self
+            .repository
+            .find_table_by_uuid(field.table_uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", field.table_uuid)))?;
+
+        let table_name = format!("custom_table_{}", table.slug);
+        let safe_table_name = sanitize_sql_identifier(&table_name);
+        let safe_column_name = sanitize_sql_identifier(&field.normalized_name);
+
+        self.repository
+            .db()
+            .execute(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("ALTER TABLE {safe_table_name} DROP COLUMN IF EXISTS {safe_column_name};"),
+            ))
+            .await
+            .map_err(AppError::from)?;
+
+        Ok(())
+    }
+
+    async fn sync_physical_field_update(
+        &self,
+        field_uuid: uuid::Uuid,
+        response: &CustomFieldResponse,
+        previous: &crate::entities::custom_table_fields::Model,
+    ) -> Result<(), AppError> {
+        let table = self
+            .repository
+            .find_table_by_uuid(previous.table_uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", previous.table_uuid)))?;
+
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let previous_name = sanitize_sql_identifier(&previous.normalized_name);
+        let next_name = sanitize_sql_identifier(&response.normalized_name);
+
+        if previous.normalized_name != response.normalized_name {
+            self.repository
+                .db()
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    format!(
+                        "ALTER TABLE {safe_table_name} RENAME COLUMN {previous_name} TO {next_name};"
+                    ),
+                ))
+                .await
+                .map_err(AppError::from)?;
+        }
+
+        if previous.is_required != response.is_required {
+            if response.is_required {
+                self.repository
+                    .db()
+                    .execute(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        format!(
+                            "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} SET NOT NULL;"
+                        ),
+                    ))
+                    .await
+                    .map_err(AppError::from)?;
+            } else {
+                self.repository
+                    .db()
+                    .execute(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        format!(
+                            "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} DROP NOT NULL;"
+                        ),
+                    ))
+                    .await
+                    .map_err(AppError::from)?;
+            }
+        }
+
+        if previous.is_unique != response.is_unique {
+            let index_name = format!(
+                "idx_{}_{}_unique",
+                sanitize_sql_identifier(&table.slug),
+                sanitize_sql_identifier(&response.normalized_name)
+            );
+
+            if response.is_unique {
+                self.repository
+                    .db()
+                    .execute(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        format!(
+                            "CREATE UNIQUE INDEX IF NOT EXISTS {index_name} ON {safe_table_name} ({next_name});"
+                        ),
+                    ))
+                    .await
+                    .map_err(AppError::from)?;
+            } else {
+                self.repository
+                    .db()
+                    .execute(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        format!("DROP INDEX IF EXISTS {index_name};"),
+                    ))
+                    .await
+                    .map_err(AppError::from)?;
+            }
+        }
+
+        let previous_type = FieldType::from_str(&previous.r#type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        let next_type = FieldType::from_str(&response.field_type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+
+        if previous_type != next_type || previous.props != response.props {
+            let next_sql_type = next_type
+                .postgres_sql_type(&response.props)
+                .map_err(|err| AppError::Validation(err.to_string()))?;
+
+            self.repository
+                .db()
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    format!(
+                        "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} TYPE {next_sql_type};"
+                    ),
+                ))
+                .await
+                .map_err(AppError::from)?;
+        }
+
+        let _ = field_uuid;
+        Ok(())
+    }
+
+    async fn create_physical_table_for_custom_table(
+        &self,
+        table: &crate::entities::custom_tables::Model,
+    ) -> Result<(), AppError> {
+        let table_name = format!("custom_table_{}", table.slug);
+        let safe_table_name = sanitize_sql_identifier(&table_name);
+
+        let create_table_sql = format!(
+            "CREATE TABLE IF NOT EXISTS {safe_table_name} ();"
+        );
+
+        self.repository.db().execute(Statement::from_string(
+            DatabaseBackend::Postgres,
+            create_table_sql,
+        )).await.map_err(AppError::from)?;
+
+        Ok(())
+    }
+
+    async fn add_physical_column_to_custom_table(
+        &self,
+        table_uuid: uuid::Uuid,
+        field: &crate::entities::custom_table_fields::Model,
+    ) -> Result<(), AppError> {
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        let safe_column_name = sanitize_sql_identifier(&field.normalized_name);
+        let sql_type = field_type
+            .postgres_sql_type(&field.props)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        let nullability = if field.is_required { "NOT NULL" } else { "NULL" };
+        let unique_clause = if field.is_unique { " UNIQUE" } else { "" };
+
+        let alter_sql = format!(
+            "ALTER TABLE custom_table_{} ADD COLUMN IF NOT EXISTS {safe_column_name} {sql_type} {nullability}{unique_clause};",
+            table.slug
+        );
+
+        self.repository.db().execute(Statement::from_string(
+            DatabaseBackend::Postgres,
+            alter_sql,
+        )).await.map_err(AppError::from)?;
+
+        Ok(())
+    }
+
+    async fn ensure_required_field_is_safe_for_table(
+        &self,
+        table_uuid: uuid::Uuid,
+        field_name: &str,
+    ) -> Result<(), AppError> {
+        let normalized = normalize_name(field_name);
+        if normalized == "id" {
+            return Ok(());
+        }
+
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+
+        let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let column_name = sanitize_sql_identifier(field_name);
+
+        let exists_sql = format!(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '{table_name}' AND column_name = '{column_name}' LIMIT 1;"
+        );
+        let exists = self
+            .repository
+            .db()
+            .query_one(Statement::from_string(DatabaseBackend::Postgres, exists_sql))
+            .await
+            .map_err(AppError::from)?;
+
+        if exists.is_none() {
+            return Ok(());
+        }
+
+        let count_sql = format!(
+            "SELECT COUNT(*) AS count FROM {table_name} WHERE {column_name} IS NULL OR {column_name} = ''",
+        );
+
+        let row = self
+            .repository
+            .db()
+            .query_one(Statement::from_string(DatabaseBackend::Postgres, count_sql))
+            .await
+            .map_err(AppError::from)?
+            .ok_or_else(|| AppError::Validation("unable to validate table rows".to_string()))?;
+
+        let count: i64 = row.try_get("", "count").map_err(AppError::from)?;
+        if count > 0 {
+            return Err(AppError::Validation(format!(
+                "cannot set required field '{}' because the table contains existing rows with missing values",
+                field_name
+            )));
+        }
+
+        Ok(())
+    }
+
+    async fn add_physical_column_to_custom_table_in_tx(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        table_uuid: uuid::Uuid,
+        field: &crate::entities::custom_table_fields::Model,
+    ) -> Result<(), AppError> {
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        let safe_column_name = sanitize_sql_identifier(&field.normalized_name);
+        let sql_type = field_type
+            .postgres_sql_type(&field.props)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        let nullability = if field.is_required { "NOT NULL" } else { "NULL" };
+        let unique_clause = if field.is_unique { " UNIQUE" } else { "" };
+
+        let alter_sql = format!(
+            "ALTER TABLE custom_table_{} ADD COLUMN IF NOT EXISTS {safe_column_name} {sql_type} {nullability}{unique_clause};",
+            table.slug
+        );
+
+        transaction
+            .execute(Statement::from_string(DatabaseBackend::Postgres, alter_sql))
+            .await
+            .map_err(AppError::from)?;
+
+        Ok(())
+    }
+
+    async fn sync_physical_field_update_in_tx(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        field_uuid: uuid::Uuid,
+        response: &CustomFieldResponse,
+        previous: &crate::entities::custom_table_fields::Model,
+    ) -> Result<(), AppError> {
+        let table = self
+            .repository
+            .find_table_by_uuid(previous.table_uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", previous.table_uuid)))?;
+
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let previous_name = sanitize_sql_identifier(&previous.normalized_name);
+        let next_name = sanitize_sql_identifier(&response.normalized_name);
+
+        if previous.normalized_name != response.normalized_name {
+            transaction
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    format!(
+                        "ALTER TABLE {safe_table_name} RENAME COLUMN {previous_name} TO {next_name};"
+                    ),
+                ))
+                .await
+                .map_err(AppError::from)?;
+        }
+
+        if previous.is_required != response.is_required {
+            if response.is_required {
+                transaction
+                    .execute(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        format!(
+                            "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} SET NOT NULL;"
+                        ),
+                    ))
+                    .await
+                    .map_err(AppError::from)?;
+            } else {
+                transaction
+                    .execute(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        format!(
+                            "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} DROP NOT NULL;"
+                        ),
+                    ))
+                    .await
+                    .map_err(AppError::from)?;
+            }
+        }
+
+        if previous.is_unique != response.is_unique {
+            let index_name = format!(
+                "idx_{}_{}_unique",
+                sanitize_sql_identifier(&table.slug),
+                sanitize_sql_identifier(&response.normalized_name)
+            );
+
+            if response.is_unique {
+                transaction
+                    .execute(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        format!(
+                            "CREATE UNIQUE INDEX IF NOT EXISTS {index_name} ON {safe_table_name} ({next_name});"
+                        ),
+                    ))
+                    .await
+                    .map_err(AppError::from)?;
+            } else {
+                transaction
+                    .execute(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        format!("DROP INDEX IF EXISTS {index_name};"),
+                    ))
+                    .await
+                    .map_err(AppError::from)?;
+            }
+        }
+
+        let previous_type = FieldType::from_str(&previous.r#type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        let next_type = FieldType::from_str(&response.field_type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+
+        if previous_type != next_type || previous.props != response.props {
+            let next_sql_type = next_type
+                .postgres_sql_type(&response.props)
+                .map_err(|err| AppError::Validation(err.to_string()))?;
+
+            transaction
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    format!(
+                        "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} TYPE {next_sql_type};"
+                    ),
+                ))
+                .await
+                .map_err(AppError::from)?;
+        }
+
+        let _ = field_uuid;
         Ok(())
     }
 }
@@ -285,4 +726,372 @@ fn slugify(value: &str) -> String {
         return "table".to_string();
     }
     base
+}
+
+fn sanitize_sql_identifier(value: &str) -> String {
+    let cleaned = value
+        .trim()
+        .chars()
+        .map(|ch| match ch {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' => ch,
+            _ => '_',
+        })
+        .collect::<String>();
+
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() {
+        "value".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        custom_tables::{
+            dto::CreateCustomTableRequest,
+            records::CustomTableRecordService,
+            repository::SeaOrmCustomTableRepository,
+        },
+    };
+    use sea_orm::Database;
+    use serde_json::json;
+
+    async fn test_db() -> sea_orm::DatabaseConnection {
+        dotenvy::dotenv().ok();
+        let database_url = std::env::var("DATABASE_URL")
+            .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/seaorm_api".to_string());
+        Database::connect(&database_url)
+            .await
+            .expect("failed to connect to test PostgreSQL database")
+    }
+
+    #[tokio::test]
+    async fn custom_table_clients_crud_round_trip() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository.clone());
+
+        let table_name = format!("clients_{}", uuid::Uuid::new_v4());
+        let table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: table_name.clone(),
+                singular_name: "client".to_string(),
+                symbol: "C".to_string(),
+            })
+            .await
+            .expect("create custom table should succeed");
+
+        let first_name = service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "first_name".to_string(),
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: Some(json!({ "min_length": 2, "max_length": 50 })),
+                },
+            )
+            .await
+            .expect("first_name field should be created");
+
+        let email = service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "email".to_string(),
+                    field_type: FieldType::Text,
+                    is_unique: Some(true),
+                    is_required: Some(true),
+                    props: Some(json!({ "min_length": 5, "max_length": 255 })),
+                },
+            )
+            .await
+            .expect("email field should be created");
+
+        let age = service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "age".to_string(),
+                    field_type: FieldType::Number,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: Some(json!({ "min": 0, "max": 120 })),
+                },
+            )
+            .await
+            .expect("age field should be created");
+
+        let _ = (first_name, email, age);
+
+        let created = records
+            .create_record(
+                table.uuid,
+                json!({
+                    "first_name": "Alice",
+                    "email": "alice@example.com",
+                    "age": 31
+                }),
+            )
+            .await
+            .expect("record should be inserted");
+
+        assert_eq!(created.values["first_name"], "Alice");
+        assert_eq!(created.values["email"], "alice@example.com");
+        assert_eq!(created.values["age"], 31);
+
+        let listed = records
+            .list_records_by_table(table.uuid, None)
+            .await
+            .expect("list should return records");
+        assert_eq!(listed.len(), 1);
+
+        let fetched = records
+            .get_record(table.uuid, created.uuid)
+            .await
+            .expect("get by uuid should work");
+        assert_eq!(fetched.uuid, created.uuid);
+
+        let updated = records
+            .update_record(
+                table.uuid,
+                created.uuid,
+                json!({
+                    "first_name": "Alicia",
+                    "email": "alice@example.com",
+                    "age": 32
+                }),
+            )
+            .await
+            .expect("record should update");
+        assert_eq!(updated.values["first_name"], "Alicia");
+        assert_eq!(updated.values["email"], "alice@example.com");
+        assert_eq!(updated.values["age"], 32);
+
+        records
+            .delete_record(table.uuid, created.uuid)
+            .await
+            .expect("record should be deleted");
+
+        let empty = records
+            .list_records_by_table(table.uuid, None)
+            .await
+            .expect("listing after delete should still work");
+        assert!(empty.is_empty());
+
+        service.delete_table(table.uuid).await.expect("table cleanup should succeed");
+    }
+
+    #[tokio::test]
+    async fn custom_table_clients_partial_update_only_changes_provided_fields() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository.clone());
+
+        let table_name = format!("clients_partial_update_{}", uuid::Uuid::new_v4());
+        let table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: table_name.clone(),
+                singular_name: "client".to_string(),
+                symbol: "C".to_string(),
+            })
+            .await
+            .expect("create custom table should succeed");
+
+        service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "first_name".to_string(),
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: Some(json!({ "min_length": 2, "max_length": 50 })),
+                },
+            )
+            .await
+            .expect("first_name field should be created");
+
+        service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "email".to_string(),
+                    field_type: FieldType::Text,
+                    is_unique: Some(true),
+                    is_required: Some(true),
+                    props: Some(json!({ "min_length": 5, "max_length": 255 })),
+                },
+            )
+            .await
+            .expect("email field should be created");
+
+        service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "age".to_string(),
+                    field_type: FieldType::Number,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: Some(json!({ "min": 0, "max": 120 })),
+                },
+            )
+            .await
+            .expect("age field should be created");
+
+        let created = records
+            .create_record(
+                table.uuid,
+                json!({
+                    "first_name": "Alice",
+                    "email": "alice@example.com",
+                    "age": 31
+                }),
+            )
+            .await
+            .expect("record should be inserted");
+
+        let updated = records
+            .update_record(
+                table.uuid,
+                created.uuid,
+                json!({
+                    "age": 35
+                }),
+            )
+            .await
+            .expect("partial update should work");
+
+        assert_eq!(updated.values["first_name"], "Alice");
+        assert_eq!(updated.values["email"], "alice@example.com");
+        assert_eq!(updated.values["age"], 35);
+
+        let fetched = records
+            .get_record(table.uuid, created.uuid)
+            .await
+            .expect("record should still exist after partial update");
+        assert_eq!(fetched.values["age"], 35);
+
+        records
+            .delete_record(table.uuid, created.uuid)
+            .await
+            .expect("record should be deleted");
+
+        service.delete_table(table.uuid).await.expect("table cleanup should succeed");
+    }
+
+    #[tokio::test]
+    async fn custom_table_clients_filter_prints_filtered_rows() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository.clone());
+
+        let table_name = format!("clients_filter_{}", uuid::Uuid::new_v4());
+        let table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: table_name.clone(),
+                singular_name: "client".to_string(),
+                symbol: "C".to_string(),
+            })
+            .await
+            .expect("create custom table should succeed");
+
+        service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "first_name".to_string(),
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: Some(json!({ "min_length": 2, "max_length": 50 })),
+                },
+            )
+            .await
+            .expect("first_name field should be created");
+
+        service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "email".to_string(),
+                    field_type: FieldType::Text,
+                    is_unique: Some(true),
+                    is_required: Some(true),
+                    props: Some(json!({ "min_length": 5, "max_length": 255 })),
+                },
+            )
+            .await
+            .expect("email field should be created");
+
+        service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "age".to_string(),
+                    field_type: FieldType::Number,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: Some(json!({ "min": 0, "max": 120 })),
+                },
+            )
+            .await
+            .expect("age field should be created");
+
+        records
+            .create_record(
+                table.uuid,
+                json!({
+                    "first_name": "Alice",
+                    "email": "alice@example.com",
+                    "age": 31
+                }),
+            )
+            .await
+            .expect("first Alice record should be inserted");
+
+        records
+            .create_record(
+                table.uuid,
+                json!({
+                    "first_name": "Bob",
+                    "email": "bob@example.com",
+                    "age": 25
+                }),
+            )
+            .await
+            .expect("Bob record should be inserted");
+
+        records
+            .create_record(
+                table.uuid,
+                json!({
+                    "first_name": "Carla",
+                    "email": "carla@example.com",
+                    "age": 42
+                }),
+            )
+            .await
+            .expect("Carla record should be inserted");
+
+        let filtered = records
+            .list_records_by_table(table.uuid, Some(json!({ "age": { "$gte": 30 } })))
+            .await
+            .expect("filtered query should work");
+
+        println!("Filtered rows for clients table: {:#?}", filtered);
+
+        assert_eq!(filtered.len(), 2);
+        assert!(filtered.iter().all(|record| record.values["age"].as_i64().unwrap_or(0) >= 30));
+
+        service.delete_table(table.uuid).await.expect("table cleanup should succeed");
+    }
 }

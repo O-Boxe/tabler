@@ -3,7 +3,6 @@
 pub mod prelude;
 
 pub mod custom_table_fields;
-pub mod custom_table_records;
 pub mod custom_tables;
 pub mod sessions;
 pub mod users;

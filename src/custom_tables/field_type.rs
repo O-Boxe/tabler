@@ -80,6 +80,7 @@ pub enum FieldType {
     MultiSelect,
     Json,
     Relation,
+    Uuid,
 }
 
 impl Default for FieldType {
@@ -128,6 +129,7 @@ impl FieldTypeRegistry {
                 "multiselect" => Ok(FieldType::MultiSelect),
                 "json" => Ok(FieldType::Json),
                 "relation" => Ok(FieldType::Relation),
+                "uuid" => Ok(FieldType::Uuid),
                 _ => Err(FieldTypeError::UnsupportedType(name.to_string())),
             }
         } else {
@@ -188,7 +190,12 @@ impl FieldType {
             Self::MultiSelect => "multiselect",
             Self::Json => "json",
             Self::Relation => "relation",
+            Self::Uuid => "uuid",
         }
+    }
+
+    pub fn postgres_sql_type(&self, props: &Value) -> Result<String, FieldTypeError> {
+        definition_for(*self).postgres_sql_type(props)
     }
 
     pub fn supported_filters(&self) -> &'static [FieldFilterOperator] {
@@ -210,7 +217,7 @@ impl FieldType {
                 FieldFilterOperator::Lte,
             ],
             Self::Boolean => &[FieldFilterOperator::Eq, FieldFilterOperator::Ne],
-            Self::Select | Self::Relation => &[
+            Self::Select | Self::Relation | Self::Uuid => &[
                 FieldFilterOperator::Eq,
                 FieldFilterOperator::Ne,
                 FieldFilterOperator::In,
@@ -311,6 +318,7 @@ impl FromStr for FieldType {
             "multiselect" => Ok(Self::MultiSelect),
             "json" => Ok(Self::Json),
             "relation" => Ok(Self::Relation),
+            "uuid" => Ok(Self::Uuid),
             _ => Err(FieldTypeError::UnsupportedType(value.to_string())),
         }
     }

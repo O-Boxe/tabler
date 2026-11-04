@@ -81,4 +81,17 @@ impl FieldTypeDefinition for DecimalFieldType {
             ))),
         }
     }
+
+    fn postgres_sql_type(&self, props: &Value) -> Result<String, FieldTypeError> {
+        let precision = props
+            .get("precision")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(18);
+        let scale = props
+            .get("scale")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(2);
+
+        Ok(format!("NUMERIC({precision}, {scale})"))
+    }
 }

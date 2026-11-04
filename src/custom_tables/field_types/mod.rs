@@ -18,11 +18,16 @@ pub mod number;
 pub mod relation;
 pub mod select;
 pub mod text;
+pub mod uuid;
 
 pub trait FieldTypeDefinition: Send + Sync {
     fn name(&self) -> &'static str;
 
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError>;
+
+    fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
+        Ok("TEXT".to_string())
+    }
 
     fn validate_value(&self, value: &Value, props: &Value) -> Result<(), FieldTypeError> {
         self.validate_props(props)?;
@@ -110,6 +115,7 @@ pub fn all_field_types() -> &'static [FieldType] {
         FieldType::MultiSelect,
         FieldType::Json,
         FieldType::Relation,
+        FieldType::Uuid,
     ]
 }
 
@@ -142,6 +148,7 @@ pub fn ensure_default_registry() {
         registry.insert("multiselect".to_string(), Arc::new(multiselect::MultiSelectFieldType));
         registry.insert("json".to_string(), Arc::new(json::JsonFieldType));
         registry.insert("relation".to_string(), Arc::new(relation::RelationFieldType));
+        registry.insert("uuid".to_string(), Arc::new(uuid::UuidFieldType));
     }
 }
 

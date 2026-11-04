@@ -20,4 +20,8 @@ impl FieldTypeDefinition for JsonFieldType {
     fn validate_value(&self, _value: &Value, _props: &Value) -> Result<(), FieldTypeError> {
         Ok(())
     }
+
+    fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
+        Ok("JSONB".to_string())
+    }
 }

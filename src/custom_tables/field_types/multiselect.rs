@@ -62,4 +62,8 @@ impl FieldTypeDefinition for MultiSelectFieldType {
 
         Ok(())
     }
+
+    fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
+        Ok("JSONB".to_string())
+    }
 }

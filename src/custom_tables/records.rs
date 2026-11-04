@@ -1,13 +1,9 @@
-use std::{collections::BTreeMap, str::FromStr};
+use std::str::FromStr;
 
-use chrono::Utc;
 use sea_orm::{
-    sea_query::Expr,
-    ActiveModelTrait,
-    ColumnTrait,
-    EntityTrait,
-    QueryFilter,
-    Set,
+    ConnectionTrait,
+    DatabaseBackend,
+    Statement,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -18,7 +14,7 @@ use crate::{
         field_types::resolve_field_definition,
         repository::CustomTableRepository,
     },
-    entities::{custom_table_fields, custom_table_records},
+    entities::{custom_table_fields},
     error::AppError,
 };
 
@@ -40,28 +36,112 @@ where
         table_uuid: Uuid,
         filters: Option<Value>,
     ) -> Result<Vec<CustomTableRecordResponse>, AppError> {
-        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
 
-        let mut query = custom_table_records::Entity::find()
-            .filter(custom_table_records::Column::TableUuid.eq(table_uuid));
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+
+        let select_columns = fields
+            .iter()
+            .map(|field| {
+                let column_name = sanitize_sql_identifier(&field.normalized_name);
+                format!("{column_name}::text AS \"{column_name}\"")
+            })
+            .collect::<Vec<_>>();
+
+        let mut sql = format!(
+            "SELECT {} FROM {safe_table_name}",
+            select_columns.join(", ")
+        );
 
         if let Some(filter_expr) = filters {
-            let sql = build_sql_filter_expression(&fields, &filter_expr)?;
-            query = query.filter(Expr::cust(sql.as_str()));
+            let where_clause = build_sql_filter_expression(&fields, &filter_expr)?;
+            sql.push_str(&format!(" WHERE {where_clause}"));
         }
 
-        let records = query.all(self.repository.db()).await.map_err(AppError::from)?;
-        Ok(records.into_iter().map(CustomTableRecordResponse::from).collect())
+        let rows = self
+            .repository
+            .db()
+            .query_all(Statement::from_string(DatabaseBackend::Postgres, sql))
+            .await
+            .map_err(AppError::from)?;
+
+        let mut records = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut object = serde_json::Map::new();
+            let mut id_value = None;
+
+            for field in &fields {
+                let column_name = sanitize_sql_identifier(&field.normalized_name);
+                let raw: Option<String> = row.try_get("", &column_name).map_err(AppError::from)?;
+                let value = raw
+                    .map(|raw| parse_sql_value_for_field(&field, &raw))
+                    .unwrap_or(serde_json::Value::Null);
+
+                if field.normalized_name == "id" {
+                    id_value = value.as_str().map(str::to_owned);
+                }
+
+                object.insert(field.normalized_name.clone(), value);
+            }
+
+            let uuid = id_value
+                .and_then(|value| Uuid::parse_str(&value).ok())
+                .unwrap_or_else(Uuid::new_v4);
+
+            records.push(CustomTableRecordResponse {
+                uuid,
+                table_uuid,
+                values: serde_json::Value::Object(object),
+            });
+        }
+
+        Ok(records)
     }
 
-    pub async fn get_record(&self, record_uuid: Uuid) -> Result<CustomTableRecordResponse, AppError> {
-        let record = custom_table_records::Entity::find_by_id(record_uuid)
-            .one(self.repository.db())
+    pub async fn get_record(
+        &self,
+        table_uuid: Uuid,
+        record_uuid: Uuid,
+    ) -> Result<CustomTableRecordResponse, AppError> {
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
+
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let select_columns = fields
+            .iter()
+            .map(|field| {
+                let column_name = sanitize_sql_identifier(&field.normalized_name);
+                format!("{column_name}::text AS \"{column_name}\"")
+            })
+            .collect::<Vec<_>>();
+        let sql = format!(
+            "SELECT {} FROM {safe_table_name} WHERE id = '{}' LIMIT 1",
+            select_columns.join(", "),
+            record_uuid
+        );
+
+        let rows = self
+            .repository
+            .db()
+            .query_all(Statement::from_string(DatabaseBackend::Postgres, sql))
             .await
-            .map_err(AppError::from)?
+            .map_err(AppError::from)?;
+
+        let row = rows
+            .into_iter()
+            .next()
             .ok_or_else(|| AppError::Validation(format!("record {} not found", record_uuid)))?;
 
-        Ok(record.into())
+        record_from_row(&fields, table_uuid, &row)
     }
 
     pub async fn create_record(
@@ -69,67 +149,146 @@ where
         table_uuid: Uuid,
         payload: serde_json::Value,
     ) -> Result<CustomTableRecordResponse, AppError> {
-        let _table = self
+        let table = self
             .repository
             .find_table_by_uuid(table_uuid)
             .await?
             .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
 
         let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
-        validate_record_against_fields(&payload, &fields)?;
+        validate_record_against_fields(&payload, &fields, true)?;
 
-        let mut map = std::collections::BTreeMap::new();
-        if let Value::Object(obj) = &payload {
-            for (key, value) in obj {
-                map.insert(key.clone(), value.clone());
+        let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+
+        let mut payload_obj = payload
+            .as_object()
+            .cloned()
+            .ok_or_else(|| AppError::Validation("record payload must be a JSON object".to_string()))?;
+
+        let record_uuid = payload_obj
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .unwrap_or_else(Uuid::new_v4);
+
+        payload_obj.insert("id".to_string(), serde_json::Value::String(record_uuid.to_string()));
+        validate_record_against_fields(&serde_json::Value::Object(payload_obj.clone()), &fields, true)?;
+
+        let mut column_names = Vec::new();
+        let mut value_literals = Vec::new();
+        let mut has_id_column = false;
+
+        for field in &fields {
+            let key = field.normalized_name.clone();
+            let value = payload_obj
+                .get(&key)
+                .or_else(|| payload_obj.get(&field.name));
+
+            if field.normalized_name == "id" {
+                has_id_column = true;
+                column_names.push(sanitize_sql_identifier(&key));
+                value_literals.push(format!("'{}'", record_uuid));
+                continue;
             }
+
+            let value = value.ok_or_else(|| {
+                AppError::Validation(format!("missing required field '{}' for table record", field.name))
+            })?;
+            column_names.push(sanitize_sql_identifier(&key));
+            value_literals.push(sql_literal_for_value(value)?);
         }
 
-        let record = custom_table_records::ActiveModel {
-            uuid: Set(Uuid::new_v4()),
-            table_uuid: Set(table_uuid),
-            values: Set(serde_json::Value::Object(serde_json::Map::from_iter(map.into_iter()))),
-            created_at: Set(Utc::now().fixed_offset()),
-            updated_at: Set(Utc::now().fixed_offset()),
-        };
+        if !has_id_column {
+            column_names.insert(0, sanitize_sql_identifier("id"));
+            value_literals.insert(0, format!("'{}'", record_uuid));
+        }
 
-        let saved = record.insert(self.repository.db()).await?;
+        let insert_sql = format!(
+            "INSERT INTO {table_name} ({}) VALUES ({})",
+            column_names.join(", "),
+            value_literals.join(", ")
+        );
 
-        Ok(CustomTableRecordResponse::from(saved))
+        self.repository
+            .db()
+            .execute(Statement::from_string(DatabaseBackend::Postgres, insert_sql))
+            .await
+            .map_err(AppError::from)?;
+
+        self.get_record(table_uuid, record_uuid).await
     }
 
     pub async fn update_record(
         &self,
+        table_uuid: Uuid,
         record_uuid: Uuid,
         payload: serde_json::Value,
     ) -> Result<CustomTableRecordResponse, AppError> {
-        let record = custom_table_records::Entity::find_by_id(record_uuid)
-            .one(self.repository.db())
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        validate_record_against_fields(&payload, &fields, false)?;
+
+        let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let mut assignments = Vec::new();
+        let payload_obj = payload.as_object().ok_or_else(|| {
+            AppError::Validation("record payload must be a JSON object".to_string())
+        })?;
+
+        for field in &fields {
+            if field.normalized_name == "id" {
+                continue;
+            }
+
+            let value = payload_obj
+                .get(&field.normalized_name)
+                .or_else(|| payload_obj.get(&field.name));
+
+            if let Some(value) = value {
+                let column = sanitize_sql_identifier(&field.normalized_name);
+                assignments.push(format!("{column} = {}", sql_literal_for_value(value)?));
+            }
+        }
+
+        if assignments.is_empty() {
+            return self.get_record(table_uuid, record_uuid).await;
+        }
+
+        let set_clause = assignments.join(", ");
+        let sql = format!(
+            "UPDATE {table_name} SET {set_clause} WHERE id = '{}'",
+            record_uuid
+        );
+
+        self.repository
+            .db()
+            .execute(Statement::from_string(DatabaseBackend::Postgres, sql))
             .await
-            .map_err(AppError::from)?
-            .ok_or_else(|| AppError::Validation(format!("record {} not found", record_uuid)))?;
+            .map_err(AppError::from)?;
 
-        let fields = self.repository.list_fields_by_table_uuid(record.table_uuid).await?;
-        validate_record_against_fields(&payload, &fields)?;
-
-        let mut active: custom_table_records::ActiveModel = record.into();
-        active.values = Set(payload.clone());
-        active.updated_at = Set(Utc::now().fixed_offset());
-
-        let saved = active.update(self.repository.db()).await?;
-        Ok(CustomTableRecordResponse::from(saved))
+        self.get_record(table_uuid, record_uuid).await
     }
 
-    pub async fn delete_record(&self, record_uuid: Uuid) -> Result<(), AppError> {
-        let record = custom_table_records::Entity::find_by_id(record_uuid)
-            .one(self.repository.db())
-            .await
-            .map_err(AppError::from)?
-            .ok_or_else(|| AppError::Validation(format!("record {} not found", record_uuid)))?;
+    pub async fn delete_record(&self, table_uuid: Uuid, record_uuid: Uuid) -> Result<(), AppError> {
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
 
-        let _ = record;
-        custom_table_records::Entity::delete_by_id(record_uuid)
-            .exec(self.repository.db())
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let sql = format!(
+            "DELETE FROM {safe_table_name} WHERE id = '{}'",
+            record_uuid
+        );
+
+        self.repository
+            .db()
+            .execute(Statement::from_string(DatabaseBackend::Postgres, sql))
             .await
             .map_err(AppError::from)?;
 
@@ -142,21 +301,8 @@ pub struct CustomTableRecordResponse {
     pub uuid: Uuid,
     pub table_uuid: Uuid,
     pub values: serde_json::Value,
-    pub created_at: chrono::DateTime<chrono::FixedOffset>,
-    pub updated_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
-impl From<custom_table_records::Model> for CustomTableRecordResponse {
-    fn from(value: custom_table_records::Model) -> Self {
-        Self {
-            uuid: value.uuid,
-            table_uuid: value.table_uuid,
-            values: value.values,
-            created_at: value.created_at,
-            updated_at: value.updated_at,
-        }
-    }
-}
 
 fn normalize_filter_expression(filter: &Value) -> &Value {
     if let Some(inner) = filter.get("$filters") {
@@ -231,7 +377,8 @@ fn build_sql_filter_expression(
             let sub_clauses = operators
                 .iter()
                 .map(|(operator_name, expected_value)| {
-                    let operator = FieldFilterOperator::from_str(operator_name)
+                    let normalized_operator = operator_name.strip_prefix('$').unwrap_or(operator_name);
+                    let operator = FieldFilterOperator::from_str(normalized_operator)
                         .map_err(|err| AppError::Validation(err.to_string()))?;
                     definition
                         .build_sql_filter(&field.normalized_name, operator, expected_value)
@@ -260,13 +407,53 @@ fn validate_allowed_field_key(value: &str) -> Result<String, AppError> {
         .map_err(|err| AppError::Validation(err.to_string()))
 }
 
-fn jsonb_field_expr(field_name: &str) -> Result<String, AppError> {
-    let field_name = validate_allowed_field_key(field_name)?;
-    Ok(format!("values ->> '{}'", escape_sql_string(&field_name)))
+fn parse_sql_value_for_field(field: &custom_table_fields::Model, raw: &str) -> Value {
+    let field_type = FieldType::from_str(&field.r#type).unwrap_or(FieldType::Text);
+
+    match field_type {
+        FieldType::Boolean => raw
+            .parse::<bool>()
+            .map(serde_json::Value::Bool)
+            .unwrap_or(serde_json::Value::Null),
+        FieldType::Number | FieldType::Decimal => raw
+            .parse::<f64>()
+            .map(|value| {
+                let number = if value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64 {
+                    serde_json::Number::from(value as i64)
+                } else {
+                    serde_json::Number::from_f64(value).unwrap_or(serde_json::Number::from(0))
+                };
+                serde_json::Value::Number(number)
+            })
+            .unwrap_or(serde_json::Value::Null),
+        FieldType::Date | FieldType::DateTime | FieldType::Text | FieldType::Select
+        | FieldType::Uuid | FieldType::Relation => Value::String(raw.to_string()),
+        FieldType::MultiSelect | FieldType::Json => {
+            serde_json::from_str(raw).unwrap_or(Value::Null)
+        }
+    }
 }
 
 fn escape_sql_string(value: &str) -> String {
     value.replace("'", "''")
+}
+
+fn sanitize_sql_identifier(value: &str) -> String {
+    let cleaned = value
+        .trim()
+        .chars()
+        .map(|ch| match ch {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' => ch,
+            _ => '_',
+        })
+        .collect::<String>();
+
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() {
+        "value".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn sql_literal_for_value(value: &Value) -> Result<String, AppError> {
@@ -291,12 +478,17 @@ fn sql_literal_for_value(value: &Value) -> Result<String, AppError> {
 fn validate_record_against_fields(
     payload: &serde_json::Value,
     fields: &[custom_table_fields::Model],
+    require_all_fields: bool,
 ) -> Result<(), AppError> {
     let obj = payload.as_object().ok_or_else(|| {
         AppError::Validation("record payload must be a JSON object".to_string())
     })?;
 
     for field in fields {
+        if field.normalized_name == "id" {
+            continue;
+        }
+
         let name = field.normalized_name.clone();
         let field_type = FieldType::from_str(&field.r#type)
             .map_err(|err| AppError::Validation(err.to_string()))?;
@@ -308,7 +500,7 @@ fn validate_record_against_fields(
             field_type
                 .validate_value(value, &props)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
-        } else if field.is_required {
+        } else if field.is_required && require_all_fields {
             return Err(AppError::Validation(format!(
                 "missing required field '{}' for table record",
                 field.name
@@ -317,4 +509,37 @@ fn validate_record_against_fields(
     }
 
     Ok(())
+}
+
+fn record_from_row(
+    fields: &[custom_table_fields::Model],
+    table_uuid: Uuid,
+    row: &sea_orm::QueryResult,
+) -> Result<CustomTableRecordResponse, AppError> {
+    let mut object = serde_json::Map::new();
+    let mut id_value = None;
+
+    for field in fields {
+        let column_name = sanitize_sql_identifier(&field.normalized_name);
+        let raw: Option<String> = row.try_get("", &column_name).map_err(AppError::from)?;
+        let value = raw
+            .map(|raw| parse_sql_value_for_field(&field, &raw))
+            .unwrap_or(serde_json::Value::Null);
+
+        if field.normalized_name == "id" {
+            id_value = value.as_str().map(str::to_owned);
+        }
+
+        object.insert(field.normalized_name.clone(), value);
+    }
+
+    let uuid = id_value
+        .and_then(|value| Uuid::parse_str(&value).ok())
+        .unwrap_or_else(Uuid::new_v4);
+
+    Ok(CustomTableRecordResponse {
+        uuid,
+        table_uuid,
+        values: serde_json::Value::Object(object),
+    })
 }
