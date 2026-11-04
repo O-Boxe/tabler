@@ -1,0 +1,44 @@
+use uuid::Uuid;
+
+use crate::auth::dto::UserSessionResponse;
+
+#[derive(Clone, Debug)]
+pub struct RequestContext {
+    pub ip: String,
+    pub user_agent: Option<String>,
+    pub os: Option<String>,
+    pub browser: Option<String>,
+    pub device: Option<String>,
+    pub device_type: Option<String>,
+
+    pub user_session: Option<UserSessionResponse>,
+}
+
+impl RequestContext {
+    pub fn new(
+        ip: String,
+        user_agent: Option<String>,
+        os: Option<String>,
+        browser: Option<String>,
+        device: Option<String>,
+        device_type: Option<String>,
+    ) -> Self {
+        Self {
+            ip,
+            user_agent,
+            os,
+            browser,
+            device,
+            device_type,
+            user_session: None,
+        }
+    }
+
+    pub fn authenticate(&mut self, user_session: UserSessionResponse) {
+        self.user_session = Some(user_session);
+    }
+
+    pub fn is_authenticated(&self) -> bool {
+        self.user_session.is_some()
+    }
+}

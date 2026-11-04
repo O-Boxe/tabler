@@ -1,0 +1,73 @@
+use axum::middleware;
+use axum::routing::{delete, get, post, put};
+use axum::Router;
+
+use crate::auth::handler::{get_session, login, refresh};
+use crate::custom_tables::handler::{
+    create_custom_field, create_custom_table, create_custom_table_record,
+    delete_custom_field, delete_custom_table, delete_custom_table_record,
+    get_custom_table, get_custom_table_fields, get_custom_table_record,
+    get_custom_table_records, get_custom_tables, update_custom_field,
+    update_custom_table, update_custom_table_record,
+};
+use crate::state::AppState;
+use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
+
+pub fn create_routes(state: AppState) -> Router<AppState> {
+    let public_routes = Router::new()
+        .route("/", get(root))
+        .route("/health", get(health))
+        .route("/auth/login", post(login))
+        .route("/auth/refresh", post(refresh))
+        .route("/users", post(create_user))
+        .route("/custom-tables", get(get_custom_tables).post(create_custom_table));
+
+    let private_routes = Router::new()
+        .route("/users", get(get_users))
+        .route(
+            "/users/{id}",
+            get(get_user).put(update_user).delete(delete_user),
+        )
+        .route("/auth/account", delete(delete_user))
+        .route("/auth/session", get(get_session))
+        .route(
+            "/custom-tables/{uuid}",
+            get(get_custom_table).put(update_custom_table).delete(delete_custom_table),
+        )
+        .route(
+            "/custom-tables/{uuid}/fields",
+            get(get_custom_table_fields).post(create_custom_field),
+        )
+        .route(
+            "/custom-fields/{field_uuid}",
+            put(update_custom_field).delete(delete_custom_field),
+        )
+        .route(
+            "/custom-tables/{uuid}/records",
+            get(get_custom_table_records).post(create_custom_table_record),
+        )
+        .route(
+            "/custom-tables/{uuid}/records/{record_uuid}",
+            get(get_custom_table_record)
+                .put(update_custom_table_record)
+                .delete(delete_custom_table_record),
+        )
+        .layer(middleware::from_fn(crate::middleware::require_auth));
+
+    Router::new()
+        .merge(public_routes)
+        .merge(private_routes)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::middleware::session,
+        ))
+        .layer(middleware::from_fn(crate::middleware::request_context))
+}
+
+async fn root() -> &'static str {
+    "Hello from Axum!"
+}
+
+async fn health() -> &'static str {
+    "OK"
+}

@@ -1,0 +1,257 @@
+use async_trait::async_trait;
+use chrono::Utc;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set,
+};
+use uuid::Uuid;
+
+use crate::entities::{custom_table_fields, custom_tables};
+
+#[async_trait]
+pub trait CustomTableRepository {
+    fn db(&self) -> &DatabaseConnection;
+
+    async fn list_tables(&self) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr>;
+
+    async fn find_table_by_uuid(&self, uuid: Uuid)
+        -> Result<Option<custom_tables::Model>, sea_orm::DbErr>;
+
+    async fn create_table(
+        &self,
+        plural_name: String,
+        singular_name: String,
+        symbol: String,
+        normalized_name: String,
+        slug: String,
+    ) -> Result<custom_tables::Model, sea_orm::DbErr>;
+
+    async fn update_table(
+        &self,
+        model: custom_tables::Model,
+        plural_name: Option<String>,
+        singular_name: Option<String>,
+        symbol: Option<String>,
+        normalized_name: Option<String>,
+        slug: Option<String>,
+    ) -> Result<custom_tables::Model, sea_orm::DbErr>;
+
+    async fn delete_table(&self, uuid: Uuid) -> Result<(), sea_orm::DbErr>;
+
+    async fn list_fields_by_table_uuid(
+        &self,
+        table_uuid: Uuid,
+    ) -> Result<Vec<custom_table_fields::Model>, sea_orm::DbErr>;
+
+    async fn find_field_by_uuid(&self, uuid: Uuid)
+        -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr>;
+
+    async fn create_field(
+        &self,
+        table_uuid: Uuid,
+        name: String,
+        normalized_name: String,
+        field_type: String,
+        is_unique: bool,
+        is_required: bool,
+        props: serde_json::Value,
+    ) -> Result<custom_table_fields::Model, sea_orm::DbErr>;
+
+    async fn update_field(
+        &self,
+        field: custom_table_fields::Model,
+        name: Option<String>,
+        normalized_name: Option<String>,
+        field_type: Option<String>,
+        is_unique: Option<bool>,
+        is_required: Option<bool>,
+        props: Option<serde_json::Value>,
+    ) -> Result<custom_table_fields::Model, sea_orm::DbErr>;
+
+    async fn delete_field(&self, uuid: Uuid) -> Result<(), sea_orm::DbErr>;
+}
+
+#[derive(Clone)]
+pub struct SeaOrmCustomTableRepository {
+    db: DatabaseConnection,
+}
+
+impl SeaOrmCustomTableRepository {
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+}
+
+#[async_trait]
+impl CustomTableRepository for SeaOrmCustomTableRepository {
+    fn db(&self) -> &DatabaseConnection {
+        &self.db
+    }
+
+    async fn list_tables(&self) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr> {
+        custom_tables::Entity::find().all(&self.db).await
+    }
+
+    async fn find_table_by_uuid(
+        &self,
+        uuid: Uuid,
+    ) -> Result<Option<custom_tables::Model>, sea_orm::DbErr> {
+        custom_tables::Entity::find_by_id(uuid).one(&self.db).await
+    }
+
+    async fn create_table(
+        &self,
+        plural_name: String,
+        singular_name: String,
+        symbol: String,
+        normalized_name: String,
+        slug: String,
+    ) -> Result<custom_tables::Model, sea_orm::DbErr> {
+        let now = Utc::now().fixed_offset();
+
+        let model = custom_tables::ActiveModel {
+            uuid: Set(Uuid::new_v4()),
+            plural_name: Set(plural_name),
+            singular_name: Set(singular_name),
+            normalized_name: Set(normalized_name),
+            slug: Set(slug),
+            symbol: Set(symbol),
+            created_at: Set(now),
+            updated_at: Set(now),
+        };
+
+        model.insert(&self.db).await
+    }
+
+    async fn update_table(
+        &self,
+        model: custom_tables::Model,
+        plural_name: Option<String>,
+        singular_name: Option<String>,
+        symbol: Option<String>,
+        normalized_name: Option<String>,
+        slug: Option<String>,
+    ) -> Result<custom_tables::Model, sea_orm::DbErr> {
+        let mut active: custom_tables::ActiveModel = model.into();
+        let now = Utc::now().fixed_offset();
+
+        if let Some(value) = plural_name {
+            active.plural_name = Set(value);
+        }
+        if let Some(value) = singular_name {
+            active.singular_name = Set(value);
+        }
+        if let Some(value) = symbol {
+            active.symbol = Set(value);
+        }
+        if let Some(value) = normalized_name {
+            active.normalized_name = Set(value);
+        }
+        if let Some(value) = slug {
+            active.slug = Set(value);
+        }
+
+        active.updated_at = Set(now);
+        active.update(&self.db).await
+    }
+
+    async fn delete_table(&self, uuid: Uuid) -> Result<(), sea_orm::DbErr> {
+        custom_table_fields::Entity::delete_many()
+            .filter(custom_table_fields::Column::TableUuid.eq(uuid))
+            .exec(&self.db)
+            .await?;
+
+        custom_tables::Entity::delete_by_id(uuid)
+            .exec(&self.db)
+            .await?;
+
+        Ok(())
+    }
+
+    async fn list_fields_by_table_uuid(
+        &self,
+        table_uuid: Uuid,
+    ) -> Result<Vec<custom_table_fields::Model>, sea_orm::DbErr> {
+        custom_table_fields::Entity::find()
+            .filter(custom_table_fields::Column::TableUuid.eq(table_uuid))
+            .all(&self.db)
+            .await
+    }
+
+    async fn find_field_by_uuid(&self, uuid: Uuid)
+        -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr>
+    {
+        custom_table_fields::Entity::find_by_id(uuid).one(&self.db).await
+    }
+
+    async fn create_field(
+        &self,
+        table_uuid: Uuid,
+        name: String,
+        normalized_name: String,
+        field_type: String,
+        is_unique: bool,
+        is_required: bool,
+        props: serde_json::Value,
+    ) -> Result<custom_table_fields::Model, sea_orm::DbErr> {
+        let now = Utc::now().fixed_offset();
+
+        let model = custom_table_fields::ActiveModel {
+            uuid: Set(Uuid::new_v4()),
+            table_uuid: Set(table_uuid),
+            name: Set(name),
+            normalized_name: Set(normalized_name),
+            r#type: Set(field_type),
+            is_unique: Set(is_unique),
+            is_required: Set(is_required),
+            props: Set(props),
+            created_at: Set(now),
+            updated_at: Set(now),
+        };
+
+        model.insert(&self.db).await
+    }
+
+    async fn update_field(
+        &self,
+        field: custom_table_fields::Model,
+        name: Option<String>,
+        normalized_name: Option<String>,
+        field_type: Option<String>,
+        is_unique: Option<bool>,
+        is_required: Option<bool>,
+        props: Option<serde_json::Value>,
+    ) -> Result<custom_table_fields::Model, sea_orm::DbErr> {
+        let mut active: custom_table_fields::ActiveModel = field.into();
+        let now = Utc::now().fixed_offset();
+
+        if let Some(value) = name {
+            active.name = Set(value);
+        }
+        if let Some(value) = normalized_name {
+            active.normalized_name = Set(value);
+        }
+        if let Some(value) = field_type {
+            active.r#type = Set(value);
+        }
+        if let Some(value) = is_unique {
+            active.is_unique = Set(value);
+        }
+        if let Some(value) = is_required {
+            active.is_required = Set(value);
+        }
+        if let Some(value) = props {
+            active.props = Set(value);
+        }
+
+        active.updated_at = Set(now);
+        active.update(&self.db).await
+    }
+
+    async fn delete_field(&self, uuid: Uuid) -> Result<(), sea_orm::DbErr> {
+        custom_table_fields::Entity::delete_by_id(uuid)
+            .exec(&self.db)
+            .await?;
+
+        Ok(())
+    }
+}

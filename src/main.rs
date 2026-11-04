@@ -1,0 +1,77 @@
+mod auth;
+mod client;
+mod context;
+mod custom_tables;
+mod entities;
+mod error;
+mod middleware;
+mod routes;
+mod state;
+mod validation;
+use std::net::SocketAddr;
+mod users;
+
+
+use sea_orm::Database;
+use state::AppState;
+
+use crate::{
+    auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
+    custom_tables::{
+        records::CustomTableRecordService,
+        repository::SeaOrmCustomTableRepository,
+        service::CustomTableService,
+    },
+    users::{
+        repository::{SeaOrmUserRepository},
+        service::UserService,
+    },
+};
+
+#[tokio::main]
+async fn main() {
+    dotenvy::dotenv().ok();
+
+    let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+
+    let db = Database::connect(&database_url)
+        .await
+        .expect("Failed to connect to database");
+
+    println!("✅ Connected to PostgreSQL");
+
+    let user_repository = SeaOrmUserRepository::new(db.clone());
+    let user_service = UserService::new(user_repository);
+
+    let custom_table_repository = SeaOrmCustomTableRepository::new(db.clone());
+    let custom_table_service = CustomTableService::new(custom_table_repository.clone());
+    let custom_table_record_service = CustomTableRecordService::new(custom_table_repository.clone());
+
+    let repository = SeaOrmAuthRepository::new(db.clone());
+    let jwt_secret = std::env::var("JWT_SECRET").expect("JWT_SECRET must be set");
+    let token_service = TokenService::new(jwt_secret);
+    let auth = AuthService::new(repository, token_service, user_service.clone());
+
+    let state = AppState {
+        db,
+        auth,
+        user_service,
+        custom_table_service,
+        custom_table_record_service,
+    };
+
+    let app = routes::create_routes(state.clone()).with_state(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
+        .await
+        .unwrap();
+
+    println!("🚀 Server running on http://127.0.0.1:3000");
+
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .unwrap();
+}

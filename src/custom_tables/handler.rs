@@ -1,0 +1,166 @@
+use axum::{
+    extract::{Path, Query, State},
+    Json,
+};
+use uuid::Uuid;
+
+use crate::{
+    custom_tables::{
+        dto::{
+            CreateCustomFieldRequest, CreateCustomTableRequest, UpdateCustomTableRequest,
+        },
+        field_type::FieldType,
+        records::CustomTableRecordResponse,
+    },
+    error::AppError,
+    state::AppState,
+};
+
+pub async fn get_custom_tables(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::custom_tables::dto::CustomTableResponse>>, AppError> {
+    let tables = state.custom_table_service.list_tables().await?;
+    Ok(Json(tables))
+}
+
+pub async fn get_custom_table(
+    State(state): State<AppState>,
+    Path(uuid): Path<Uuid>,
+) -> Result<Json<crate::custom_tables::dto::CustomTableResponse>, AppError> {
+    let table = state.custom_table_service.get_table(uuid).await?;
+    Ok(Json(table))
+}
+
+pub async fn create_custom_table(
+    State(state): State<AppState>,
+    Json(payload): Json<CreateCustomTableRequest>,
+) -> Result<Json<crate::custom_tables::dto::CustomTableResponse>, AppError> {
+    let table = state.custom_table_service.create_table(payload).await?;
+    Ok(Json(table))
+}
+
+pub async fn update_custom_table(
+    State(state): State<AppState>,
+    Path(uuid): Path<Uuid>,
+    Json(payload): Json<UpdateCustomTableRequest>,
+) -> Result<Json<crate::custom_tables::dto::CustomTableResponse>, AppError> {
+    let table = state.custom_table_service.update_table(uuid, payload).await?;
+    Ok(Json(table))
+}
+
+pub async fn delete_custom_table(
+    State(state): State<AppState>,
+    Path(uuid): Path<Uuid>,
+) -> Result<(), AppError> {
+    state.custom_table_service.delete_table(uuid).await?;
+    Ok(())
+}
+
+pub async fn get_custom_table_fields(
+    State(state): State<AppState>,
+    Path(uuid): Path<Uuid>,
+) -> Result<Json<Vec<crate::custom_tables::dto::CustomFieldResponse>>, AppError> {
+    let fields = state.custom_table_service.list_fields_by_table_uuid(uuid).await?;
+    Ok(Json(fields))
+}
+
+pub async fn create_custom_field(
+    State(state): State<AppState>,
+    Path(uuid): Path<Uuid>,
+    Json(payload): Json<CreateCustomFieldRequest>,
+) -> Result<Json<crate::custom_tables::dto::CustomFieldResponse>, AppError> {
+    let field = state.custom_table_service.create_field(uuid, payload).await?;
+    Ok(Json(field))
+}
+
+pub async fn update_custom_field(
+    State(state): State<AppState>,
+    Path(field_uuid): Path<Uuid>,
+    Json(payload): Json<UpdateCustomFieldRequest>,
+) -> Result<Json<crate::custom_tables::dto::CustomFieldResponse>, AppError> {
+    let field = state
+        .custom_table_service
+        .update_field(
+            field_uuid,
+            payload.name,
+            payload.field_type,
+            payload.is_unique,
+            payload.is_required,
+            payload.props,
+        )
+        .await?;
+
+    Ok(Json(field))
+}
+
+pub async fn delete_custom_field(
+    State(state): State<AppState>,
+    Path(field_uuid): Path<Uuid>,
+) -> Result<(), AppError> {
+    state.custom_table_service.delete_field(field_uuid).await?;
+    Ok(())
+}
+
+pub async fn get_custom_table_records(
+    State(state): State<AppState>,
+    Path(uuid): Path<Uuid>,
+    Query(query): Query<CustomTableRecordsQuery>,
+) -> Result<Json<Vec<CustomTableRecordResponse>>, AppError> {
+    let records = state
+        .custom_table_record_service
+        .list_records_by_table(uuid, query.filters)
+        .await?;
+    Ok(Json(records))
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct CustomTableRecordsQuery {
+    #[serde(default, rename = "$filters")]
+    pub filters: Option<serde_json::Value>,
+}
+
+pub async fn get_custom_table_record(
+    State(state): State<AppState>,
+    Path((table_uuid, record_uuid)): Path<(Uuid, Uuid)>,
+) -> Result<Json<CustomTableRecordResponse>, AppError> {
+    let _ = table_uuid;
+    let record = state.custom_table_record_service.get_record(record_uuid).await?;
+    Ok(Json(record))
+}
+
+pub async fn create_custom_table_record(
+    State(state): State<AppState>,
+    Path(uuid): Path<Uuid>,
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<CustomTableRecordResponse>, AppError> {
+    let record = state.custom_table_record_service.create_record(uuid, payload).await?;
+    Ok(Json(record))
+}
+
+pub async fn update_custom_table_record(
+    State(state): State<AppState>,
+    Path((table_uuid, record_uuid)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<serde_json::Value>,
+) -> Result<Json<CustomTableRecordResponse>, AppError> {
+    let _ = table_uuid;
+    let record = state.custom_table_record_service.update_record(record_uuid, payload).await?;
+    Ok(Json(record))
+}
+
+pub async fn delete_custom_table_record(
+    State(state): State<AppState>,
+    Path((table_uuid, record_uuid)): Path<(Uuid, Uuid)>,
+) -> Result<(), AppError> {
+    let _ = table_uuid;
+    state.custom_table_record_service.delete_record(record_uuid).await?;
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+pub struct UpdateCustomFieldRequest {
+    pub name: Option<String>,
+    pub field_type: Option<FieldType>,
+    pub is_unique: Option<bool>,
+    pub is_required: Option<bool>,
+    pub props: Option<serde_json::Value>,
+}

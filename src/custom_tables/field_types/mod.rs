@@ -1,0 +1,173 @@
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
+};
+
+use serde_json::Value;
+
+use super::field_type::{FieldFilterOperator, FieldType, FieldTypeError};
+
+pub mod boolean;
+pub mod custom_email;
+pub mod date;
+pub mod datetime;
+pub mod decimal;
+pub mod json;
+pub mod multiselect;
+pub mod number;
+pub mod relation;
+pub mod select;
+pub mod text;
+
+pub trait FieldTypeDefinition: Send + Sync {
+    fn name(&self) -> &'static str;
+
+    fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError>;
+
+    fn validate_value(&self, value: &Value, props: &Value) -> Result<(), FieldTypeError> {
+        self.validate_props(props)?;
+        let _ = value;
+        Ok(())
+    }
+
+    fn before_create(&self, props: &Value) -> Result<(), FieldTypeError> {
+        self.validate_props(props)
+    }
+
+    fn after_create(&self, _props: &Value) -> Result<(), FieldTypeError> {
+        Ok(())
+    }
+
+    fn before_update(&self, _old_props: &Value, new_props: &Value) -> Result<(), FieldTypeError> {
+        self.validate_props(new_props)
+    }
+
+    fn after_update(
+        &self,
+        _old_props: &Value,
+        _new_props: &Value,
+    ) -> Result<(), FieldTypeError> {
+        Ok(())
+    }
+
+    fn before_delete(&self, props: &Value) -> Result<(), FieldTypeError> {
+        self.validate_props(props)
+    }
+
+    fn after_delete(&self, _props: &Value) -> Result<(), FieldTypeError> {
+        Ok(())
+    }
+
+    fn filter_value(&self, value: &Value, props: &Value) -> Result<(), FieldTypeError> {
+        self.validate_props(props)?;
+        let _ = value;
+        Ok(())
+    }
+
+    fn build_sql_filter(
+        &self,
+        field_name: &str,
+        operator: FieldFilterOperator,
+        expected: &Value,
+    ) -> Result<String, FieldTypeError> {
+        let _ = field_name;
+        let _ = operator;
+        let _ = expected;
+        Err(FieldTypeError::InvalidProps(format!(
+            "operator {} is not supported for this field type",
+            operator.as_str()
+        )))
+    }
+
+    fn matches_filter(&self, value: &Value, operator: FieldFilterOperator, expected: &Value) -> Result<bool, FieldTypeError> {
+        let _ = value;
+        let _ = operator;
+        let _ = expected;
+        Err(FieldTypeError::InvalidProps(format!(
+            "operator {} is not supported for this field type",
+            operator.as_str()
+        )))
+    }
+}
+
+pub type FieldDefinition = Arc<dyn FieldTypeDefinition + Send + Sync>;
+
+static FIELD_TYPE_REGISTRY: OnceLock<Mutex<HashMap<String, FieldDefinition>>> = OnceLock::new();
+
+fn registry() -> &'static Mutex<HashMap<String, FieldDefinition>> {
+    FIELD_TYPE_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn all_field_types() -> &'static [FieldType] {
+    &[
+        FieldType::Text,
+        FieldType::Number,
+        FieldType::Decimal,
+        FieldType::Boolean,
+        FieldType::Date,
+        FieldType::DateTime,
+        FieldType::Select,
+        FieldType::MultiSelect,
+        FieldType::Json,
+        FieldType::Relation,
+    ]
+}
+
+pub fn register_field_type<T>(definition: T)
+where
+    T: FieldTypeDefinition + 'static,
+{
+    let name = definition.name().to_string();
+    register_field_type_named(&name, definition);
+}
+
+pub fn register_field_type_named<T>(name: &str, definition: T)
+where
+    T: FieldTypeDefinition + 'static,
+{
+    let mut registry = registry().lock().unwrap();
+    registry.insert(name.trim().to_ascii_lowercase(), Arc::new(definition));
+}
+
+pub fn ensure_default_registry() {
+    let mut registry = registry().lock().unwrap();
+    if registry.is_empty() {
+        registry.insert("text".to_string(), Arc::new(text::TextFieldType));
+        registry.insert("number".to_string(), Arc::new(number::NumberFieldType));
+        registry.insert("decimal".to_string(), Arc::new(decimal::DecimalFieldType));
+        registry.insert("boolean".to_string(), Arc::new(boolean::BooleanFieldType));
+        registry.insert("date".to_string(), Arc::new(date::DateFieldType));
+        registry.insert("datetime".to_string(), Arc::new(datetime::DateTimeFieldType));
+        registry.insert("select".to_string(), Arc::new(select::SelectFieldType));
+        registry.insert("multiselect".to_string(), Arc::new(multiselect::MultiSelectFieldType));
+        registry.insert("json".to_string(), Arc::new(json::JsonFieldType));
+        registry.insert("relation".to_string(), Arc::new(relation::RelationFieldType));
+    }
+}
+
+pub fn get_field_definition(name: &str) -> Option<FieldDefinition> {
+    ensure_default_registry();
+    let normalized = name.trim().to_ascii_lowercase();
+    registry().lock().unwrap().get(&normalized).cloned()
+}
+
+pub fn resolve_field_definition(name: &str) -> Result<FieldDefinition, FieldTypeError> {
+    get_field_definition(name).ok_or_else(|| FieldTypeError::UnsupportedType(name.to_string()))
+}
+
+pub fn definition_for(field_type: FieldType) -> FieldDefinition {
+    let name = field_type.as_str();
+    get_field_definition(name).expect("standard field type should always be registered")
+}
+
+#[allow(dead_code)]
+pub fn register_demo_custom_type() {
+    register_field_type_named("email", custom_email::EmailFieldType);
+}
+
+#[allow(dead_code)]
+pub fn validate_demo_custom_email(value: &str) -> Result<(), FieldTypeError> {
+    register_demo_custom_type();
+    let definition = resolve_field_definition("email")?;
+    definition.validate_value(&Value::String(value.to_string()), &Value::Null)
+}
