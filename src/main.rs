@@ -12,8 +12,10 @@ use std::net::SocketAddr;
 mod users;
 
 
+use axum::http::{HeaderValue, Method, header};
 use sea_orm::Database;
 use state::AppState;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
     auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
@@ -60,7 +62,26 @@ async fn main() {
         custom_table_record_service,
     };
 
-    let app = routes::create_routes(state.clone()).with_state(state);
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::list([
+            "http://localhost:4040".parse::<HeaderValue>().unwrap(),
+        ]))
+        .allow_credentials(true)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            header::AUTHORIZATION
+        ]);
+
+    let app = routes::create_routes(state.clone()).with_state(state).layer(cors);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
         .await

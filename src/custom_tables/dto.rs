@@ -29,9 +29,11 @@ pub struct CustomTableResponse {
     pub normalized_name: String,
     pub slug: String,
     pub symbol: String,
+    pub custom_fields : Option<Vec<CustomFieldResponse>>,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
     pub updated_at: chrono::DateTime<chrono::FixedOffset>,
 }
+
 
 impl From<custom_tables::Model> for CustomTableResponse {
     fn from(value: custom_tables::Model) -> Self {
@@ -42,6 +44,7 @@ impl From<custom_tables::Model> for CustomTableResponse {
             normalized_name: value.normalized_name,
             slug: value.slug,
             symbol: value.symbol,
+            custom_fields: None,
             created_at: value.created_at,
             updated_at: value.updated_at,
         }

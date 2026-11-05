@@ -18,17 +18,44 @@ use crate::{
 
 pub async fn get_custom_tables(
     State(state): State<AppState>,
+    Query(query): Query<CustomTableQuery>,
 ) -> Result<Json<Vec<crate::custom_tables::dto::CustomTableResponse>>, AppError> {
-    let tables = state.custom_table_service.list_tables().await?;
-    Ok(Json(tables))
+     if query.include.as_deref() == Some("fields") {
+        let tables = state.custom_table_service.list_tables_with_fields().await?;
+        Ok(Json(tables))
+    } else {
+        let tables = state.custom_table_service.list_tables().await?;
+        Ok(Json(tables))
+    }
+    
 }
 
+// pub async fn get_custom_table(
+//     State(state): State<AppState>,
+//     Path(uuid): Path<Uuid>,
+// ) -> Result<Json<crate::custom_tables::dto::CustomTableResponse>, AppError> {
+//     let table = state.custom_table_service.get_table(uuid).await?;
+//     Ok(Json(table))
+// }
+// pub async fn get_custom_table_with_fields(
+//     State(state): State<AppState>,
+//     Path(uuid): Path<Uuid>,
+// ) -> Result<Json<crate::custom_tables::dto::CustomTableWithFieldsResponse>, AppError> {
+//     let table = state.custom_table_service.get_table_with_fields(uuid).await?;
+//     Ok(Json(table))
+// }
 pub async fn get_custom_table(
     State(state): State<AppState>,
     Path(uuid): Path<Uuid>,
+    Query(query): Query<CustomTableQuery>,
 ) -> Result<Json<crate::custom_tables::dto::CustomTableResponse>, AppError> {
-    let table = state.custom_table_service.get_table(uuid).await?;
-    Ok(Json(table))
+    if query.include.as_deref() == Some("fields") {
+        let table = state.custom_table_service.get_table_with_fields(uuid).await?;
+        Ok(Json(table))
+    } else {
+        let table = state.custom_table_service.get_table(uuid).await?;
+        Ok(Json(table))
+    }
 }
 
 pub async fn create_custom_table(
@@ -117,6 +144,11 @@ pub async fn get_custom_table_records(
 pub struct CustomTableRecordsQuery {
     #[serde(default, rename = "$filters")]
     pub filters: Option<serde_json::Value>,
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct CustomTableQuery {
+    pub include: Option<String>,
 }
 
 pub async fn get_custom_table_record(

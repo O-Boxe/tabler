@@ -1,14 +1,18 @@
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
-use axum::Extension;
-use chrono::{FixedOffset, Utc};
+use chrono::Utc;
 use sea_orm::Set;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
     auth::{
         dto::{SessionResponse, UserSessionResponse},
         repository::AuthRepository,
-    }, context::RequestContext, entities::sessions, error::AppError, users::{dto::UserResponse, repository::SeaOrmUserRepository, service::UserService},
+    },
+    context::RequestContext,
+    entities::sessions,
+    error::AppError,
+    users::{repository::SeaOrmUserRepository, service::UserService},
 };
 
 use super::{
@@ -32,6 +36,12 @@ pub struct AuthService<R> {
     user_service: UserService<SeaOrmUserRepository>,
 }
 
+/// Hash SHA-256 d'un token. Suffisant pour un refresh token aléatoire/long
+/// (pas besoin d'Argon2 comme pour un mot de passe).
+fn hash_token(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
 impl<R> AuthService<R>
 where
     R: AuthRepository,
@@ -53,31 +63,31 @@ where
         payload: LoginRequest,
         context: RequestContext,
     ) -> Result<LoginResponse, AppError> {
-        println!("IP: {}", context.ip);
-        println!(
-            "UA: {:?}",
-            context.user_agent.clone().unwrap_or("-".to_string())
-        );
+        // tracing::debug!(ip = %context.ip, user_agent = ?context.user_agent, "login attempt");
 
+        // Même erreur que le mot de passe incorrect : on ne révèle pas si l'email existe.
         let user = self
             .repository
             .find_user_by_email(&payload.email)
             .await?
-            .ok_or_else(|| AppError::Validation("invalid email".to_string()))?;
+            .ok_or(AppError::InvalidCredentials)?;
 
-        // Vérification du password ici.
         let is_valid = verify_password(&payload.password, &user.password_hash)?;
 
         if !is_valid {
             return Err(AppError::InvalidCredentials);
         }
 
-        let access = self.token_service.create_access_token(user.id)?;
+        // L'id de session est créé avant les tokens, car il est mis dans les claims de l'access token.
+        let session_id = Uuid::new_v4();
 
+        let access = self.token_service.create_access_token(user.id, session_id)?;
         let refresh = self.token_service.create_refresh_token(user.id)?;
 
+        let now = Utc::now().fixed_offset();
+
         let session = sessions::ActiveModel {
-            id: Set(Uuid::new_v4()),
+            id: Set(session_id),
             user_id: Set(user.id),
 
             user_agent: Set(context.user_agent),
@@ -87,16 +97,15 @@ where
             device_type: Set(context.device_type),
             ip: Set(Some(context.ip)),
 
-            access_token: Set(access.token.clone()),
-            access_token_expires_at: Set(access.expires_at.fixed_offset()),
-
-            refresh_token: Set(refresh.token.clone()),
+            // On ne stocke que le hash du refresh token, jamais le token en clair.
+            refresh_token_hash: Set(hash_token(&refresh.token)),
+            previous_refresh_token_hash: Set(None),
             refresh_token_expires_at: Set(refresh.expires_at.fixed_offset()),
 
             revoked_at: Set(None),
 
-            created_at: Set(Utc::now().fixed_offset()),
-            updated_at: Set(Utc::now().fixed_offset()),
+            created_at: Set(now),
+            updated_at: Set(now),
         };
 
         self.repository.create_session(session).await?;
@@ -108,44 +117,56 @@ where
     }
 
     pub async fn refresh(&self, refresh_token: &str) -> Result<LoginResponse, AppError> {
+        // Vérifie la signature et l'expiration du JWT.
         let claims = self.token_service.validate_refresh_token(refresh_token)?;
+        let hash = hash_token(refresh_token);
 
-        let session = self
-            .repository
-            .find_session_by_refresh_token(refresh_token)
-            .await?
-            .ok_or(AppError::InvalidToken)?;
+        let session = match self.repository.find_session_by_refresh_hash(&hash).await? {
+            Some(session) => session,
+            None => {
+                // Le token est valide (signature OK) mais ne correspond à aucune session active :
+                // s'il correspond à l'ancien token d'une session, il a déjà été roté
+                // => réutilisation, probable vol. On révoque la session.
+                if let Some(stolen) = self
+                    .repository
+                    .find_session_by_previous_refresh_hash(&hash)
+                    .await?
+                {
+                    self.repository.revoke_session(stolen.id).await?;
+                }
+
+                return Err(AppError::InvalidToken);
+            }
+        };
 
         if session.revoked_at.is_some() {
-            return Err(AppError::UserNotFound);
+            return Err(AppError::InvalidToken);
         }
 
-        let now: chrono::prelude::DateTime<FixedOffset> = Utc::now().fixed_offset();
-
-        if session.refresh_token_expires_at < now {
-            return Err(AppError::UserNotFound);
+        if session.refresh_token_expires_at < Utc::now().fixed_offset() {
+            return Err(AppError::InvalidToken);
         }
 
         if session.user_id != claims.sub {
             return Err(AppError::InvalidToken);
         }
 
-        let access = self.token_service.create_access_token(session.user_id)?;
-
+        let access = self
+            .token_service
+            .create_access_token(session.user_id, session.id)?;
         let refresh = self.token_service.create_refresh_token(session.user_id)?;
 
-        let mut session: sessions::ActiveModel = session.into();
+        let old_hash = session.refresh_token_hash.clone();
 
-        session.access_token = Set(access.token.clone());
-        session.access_token_expires_at = Set(access.expires_at.into());
+        let mut active: sessions::ActiveModel = session.into();
 
-        session.refresh_token = Set(refresh.token.clone());
+        // Rotation : l'ancien hash est conservé pour détecter une réutilisation.
+        active.previous_refresh_token_hash = Set(Some(old_hash));
+        active.refresh_token_hash = Set(hash_token(&refresh.token));
+        active.refresh_token_expires_at = Set(refresh.expires_at.fixed_offset());
+        active.updated_at = Set(Utc::now().fixed_offset());
 
-        session.refresh_token_expires_at = Set(refresh.expires_at.into());
-
-        session.updated_at = Set(Utc::now().into());
-
-        self.repository.update_session(session).await?;
+        self.repository.update_session(active).await?;
 
         Ok(LoginResponse {
             access_token: access.token,
@@ -153,12 +174,24 @@ where
         })
     }
 
+    pub async fn logout(&self, refresh_token: &str) -> Result<(), AppError> {
+        let hash = hash_token(refresh_token);
+
+        if let Some(session) = self.repository.find_session_by_refresh_hash(&hash).await? {
+            self.repository.revoke_session(session.id).await?;
+        }
+
+        Ok(())
+    }
+
     pub async fn get_session(&self, access_token: &str) -> Result<UserSessionResponse, AppError> {
+        // Vérifie la signature et l'expiration (exp) de l'access token.
         let claims = self.token_service.validate_access_token(access_token)?;
 
+        // L'access token n'est plus stocké en base : on retrouve la session via le `sid` des claims.
         let session = self
             .repository
-            .find_session_by_access_token(access_token)
+            .find_session_by_id(claims.sid)
             .await?
             .ok_or(AppError::InvalidToken)?;
 
@@ -166,9 +199,7 @@ where
             return Err(AppError::InvalidToken);
         }
 
-        let now: chrono::prelude::DateTime<FixedOffset> = Utc::now().fixed_offset();
-
-        if session.access_token_expires_at < now {
+        if session.refresh_token_expires_at < Utc::now().fixed_offset() {
             return Err(AppError::InvalidToken);
         }
 
@@ -176,7 +207,7 @@ where
             return Err(AppError::InvalidToken);
         }
 
-        let user_session = UserSessionResponse {
+        Ok(UserSessionResponse {
             user: self.user_service.get_user(session.user_id).await?,
             session: SessionResponse {
                 id: session.id,
@@ -187,9 +218,7 @@ where
                 device_type: session.device_type,
                 ip: session.ip,
             },
-        };
-
-        return Ok(user_session);
+        })
     }
 }
 

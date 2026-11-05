@@ -4,18 +4,14 @@ use crate::{
             CreateCustomFieldRequest, CreateCustomTableRequest, CustomFieldResponse,
             CustomTableResponse, UpdateCustomTableRequest,
         },
-        field_type::{
-            FieldLifecycleEvent, FieldType, FieldTypeRegistry,
-        },
+        field_type::{FieldLifecycleEvent, FieldType, FieldTypeRegistry},
         repository::CustomTableRepository,
     },
     entities::custom_table_fields,
     error::AppError,
 };
-use sea_orm::{
-    ConnectionTrait, DatabaseBackend, Statement, TransactionTrait,
-};
-use std::str::FromStr;
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
+use std::{fmt::format, str::FromStr};
 
 #[derive(Clone)]
 pub struct CustomTableService<R> {
@@ -36,6 +32,30 @@ where
         Ok(tables.into_iter().map(CustomTableResponse::from).collect())
     }
 
+    pub async fn list_tables_with_fields(&self) -> Result<Vec<CustomTableResponse>, AppError> {
+        let tables = self.repository.list_tables().await?;
+
+        let mut result = Vec::with_capacity(tables.len());
+
+        for table in tables {
+            let custom_fields = self.list_fields_by_table_uuid(table.uuid).await?;
+
+            result.push(CustomTableResponse {
+                uuid: table.uuid,
+                plural_name: table.plural_name,
+                singular_name: table.singular_name,
+                normalized_name: table.normalized_name,
+                slug: table.slug,
+                symbol: table.symbol,
+                custom_fields: Some(custom_fields),
+                created_at: table.created_at,
+                updated_at: table.updated_at,
+            });
+        }
+
+        Ok(result)
+    }
+
     pub async fn get_table(&self, uuid: uuid::Uuid) -> Result<CustomTableResponse, AppError> {
         let table = self
             .repository
@@ -44,6 +64,31 @@ where
             .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
 
         Ok(table.into())
+    }
+
+    pub async fn get_table_with_fields(
+        &self,
+        uuid: uuid::Uuid,
+    ) -> Result<CustomTableResponse, AppError> {
+        let table = self
+            .repository
+            .find_table_by_uuid(uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
+
+        let custom_table_fields: CustomTableResponse = CustomTableResponse {
+            uuid: table.uuid,
+            plural_name: table.plural_name,
+            singular_name: table.singular_name,
+            normalized_name: table.normalized_name,
+            slug: table.slug,
+            symbol: table.symbol,
+            custom_fields: Some(self.list_fields_by_table_uuid(table.uuid).await?),
+            created_at: table.created_at,
+            updated_at: table.updated_at,
+        };
+
+        Ok(custom_table_fields)
     }
 
     pub async fn create_table(
@@ -112,9 +157,7 @@ where
             .clone()
             .map(|value| normalize_name(&value))
             .or(Some(model.normalized_name.clone()));
-        let slug = normalized_name
-            .clone()
-            .map(|value| slugify(&value));
+        let slug = normalized_name.clone().map(|value| slugify(&value));
 
         let table = self
             .repository
@@ -159,7 +202,10 @@ where
         &self,
         table_uuid: uuid::Uuid,
     ) -> Result<Vec<CustomFieldResponse>, AppError> {
-        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let fields = self
+            .repository
+            .list_fields_by_table_uuid(table_uuid)
+            .await?;
 
         Ok(fields.into_iter().map(CustomFieldResponse::from).collect())
     }
@@ -172,7 +218,10 @@ where
         self.repository
             .find_table_by_uuid(table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                table_uuid
+            )))?;
 
         let name = payload.name.trim();
         if name.is_empty() {
@@ -239,7 +288,10 @@ where
             .repository
             .find_field_by_uuid(field_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("field {} not found", field_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "field {} not found",
+                field_uuid
+            )))?;
 
         let old_props = field.props.clone();
         let next_props = props.clone().unwrap_or_else(|| field.props.clone());
@@ -264,8 +316,13 @@ where
         let target_required = is_required.unwrap_or(field.is_required);
 
         if target_required && !field.is_required {
-            self.ensure_required_field_is_safe_for_table(field.table_uuid, &next_normalized.clone().unwrap_or_else(|| field.normalized_name.clone()))
-                .await?;
+            self.ensure_required_field_is_safe_for_table(
+                field.table_uuid,
+                &next_normalized
+                    .clone()
+                    .unwrap_or_else(|| field.normalized_name.clone()),
+            )
+            .await?;
         }
 
         let transaction = self.repository.db().begin().await?;
@@ -303,7 +360,10 @@ where
             .repository
             .find_field_by_uuid(field_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("field {} not found", field_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "field {} not found",
+                field_uuid
+            )))?;
 
         let props = field.props.clone();
         let field_type = FieldType::from_str(field.r#type.as_str())
@@ -323,7 +383,10 @@ where
             .repository
             .find_table_by_uuid(field.table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("table {} not found", field.table_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                field.table_uuid
+            )))?;
 
         let table_name = format!("custom_table_{}", table.slug);
         let safe_table_name = sanitize_sql_identifier(&table_name);
@@ -351,7 +414,10 @@ where
             .repository
             .find_table_by_uuid(previous.table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("table {} not found", previous.table_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                previous.table_uuid
+            )))?;
 
         let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let previous_name = sanitize_sql_identifier(&previous.normalized_name);
@@ -459,14 +525,16 @@ where
         let table_name = format!("custom_table_{}", table.slug);
         let safe_table_name = sanitize_sql_identifier(&table_name);
 
-        let create_table_sql = format!(
-            "CREATE TABLE IF NOT EXISTS {safe_table_name} ();"
-        );
+        let create_table_sql = format!("CREATE TABLE IF NOT EXISTS {safe_table_name} ();");
 
-        self.repository.db().execute(Statement::from_string(
-            DatabaseBackend::Postgres,
-            create_table_sql,
-        )).await.map_err(AppError::from)?;
+        self.repository
+            .db()
+            .execute(Statement::from_string(
+                DatabaseBackend::Postgres,
+                create_table_sql,
+            ))
+            .await
+            .map_err(AppError::from)?;
 
         Ok(())
     }
@@ -480,7 +548,10 @@ where
             .repository
             .find_table_by_uuid(table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                table_uuid
+            )))?;
 
         let field_type = FieldType::from_str(&field.r#type)
             .map_err(|err| AppError::Validation(err.to_string()))?;
@@ -488,7 +559,11 @@ where
         let sql_type = field_type
             .postgres_sql_type(&field.props)
             .map_err(|err| AppError::Validation(err.to_string()))?;
-        let nullability = if field.is_required { "NOT NULL" } else { "NULL" };
+        let nullability = if field.is_required {
+            "NOT NULL"
+        } else {
+            "NULL"
+        };
         let unique_clause = if field.is_unique { " UNIQUE" } else { "" };
 
         let alter_sql = format!(
@@ -496,10 +571,11 @@ where
             table.slug
         );
 
-        self.repository.db().execute(Statement::from_string(
-            DatabaseBackend::Postgres,
-            alter_sql,
-        )).await.map_err(AppError::from)?;
+        self.repository
+            .db()
+            .execute(Statement::from_string(DatabaseBackend::Postgres, alter_sql))
+            .await
+            .map_err(AppError::from)?;
 
         Ok(())
     }
@@ -518,7 +594,10 @@ where
             .repository
             .find_table_by_uuid(table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                table_uuid
+            )))?;
 
         let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let column_name = sanitize_sql_identifier(field_name);
@@ -529,7 +608,10 @@ where
         let exists = self
             .repository
             .db()
-            .query_one(Statement::from_string(DatabaseBackend::Postgres, exists_sql))
+            .query_one(Statement::from_string(
+                DatabaseBackend::Postgres,
+                exists_sql,
+            ))
             .await
             .map_err(AppError::from)?;
 
@@ -570,7 +652,10 @@ where
             .repository
             .find_table_by_uuid(table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                table_uuid
+            )))?;
 
         let field_type = FieldType::from_str(&field.r#type)
             .map_err(|err| AppError::Validation(err.to_string()))?;
@@ -578,7 +663,11 @@ where
         let sql_type = field_type
             .postgres_sql_type(&field.props)
             .map_err(|err| AppError::Validation(err.to_string()))?;
-        let nullability = if field.is_required { "NOT NULL" } else { "NULL" };
+        let nullability = if field.is_required {
+            "NOT NULL"
+        } else {
+            "NULL"
+        };
         let unique_clause = if field.is_unique { " UNIQUE" } else { "" };
 
         let alter_sql = format!(
@@ -605,7 +694,10 @@ where
             .repository
             .find_table_by_uuid(previous.table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("table {} not found", previous.table_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                previous.table_uuid
+            )))?;
 
         let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let previous_name = sanitize_sql_identifier(&previous.normalized_name);
@@ -749,20 +841,18 @@ fn sanitize_sql_identifier(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        custom_tables::{
-            dto::CreateCustomTableRequest,
-            records::CustomTableRecordService,
-            repository::SeaOrmCustomTableRepository,
-        },
+    use crate::custom_tables::{
+        dto::CreateCustomTableRequest, records::CustomTableRecordService,
+        repository::SeaOrmCustomTableRepository,
     };
     use sea_orm::Database;
     use serde_json::json;
 
     async fn test_db() -> sea_orm::DatabaseConnection {
         dotenvy::dotenv().ok();
-        let database_url = std::env::var("DATABASE_URL")
-            .unwrap_or_else(|_| "postgres://postgres:postgres@localhost:5432/seaorm_api".to_string());
+        let database_url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+            "postgres://postgres:postgres@localhost:5432/seaorm_api".to_string()
+        });
         Database::connect(&database_url)
             .await
             .expect("failed to connect to test PostgreSQL database")
@@ -884,7 +974,10 @@ mod tests {
             .expect("listing after delete should still work");
         assert!(empty.is_empty());
 
-        service.delete_table(table.uuid).await.expect("table cleanup should succeed");
+        service
+            .delete_table(table.uuid)
+            .await
+            .expect("table cleanup should succeed");
     }
 
     #[tokio::test]
@@ -984,7 +1077,10 @@ mod tests {
             .await
             .expect("record should be deleted");
 
-        service.delete_table(table.uuid).await.expect("table cleanup should succeed");
+        service
+            .delete_table(table.uuid)
+            .await
+            .expect("table cleanup should succeed");
     }
 
     #[tokio::test]
@@ -1090,8 +1186,13 @@ mod tests {
         println!("Filtered rows for clients table: {:#?}", filtered);
 
         assert_eq!(filtered.len(), 2);
-        assert!(filtered.iter().all(|record| record.values["age"].as_i64().unwrap_or(0) >= 30));
+        assert!(filtered
+            .iter()
+            .all(|record| record.values["age"].as_i64().unwrap_or(0) >= 30));
 
-        service.delete_table(table.uuid).await.expect("table cleanup should succeed");
+        service
+            .delete_table(table.uuid)
+            .await
+            .expect("table cleanup should succeed");
     }
 }

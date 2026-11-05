@@ -14,13 +14,13 @@ pub struct Model {
     pub device: Option<String>,
     pub device_type: Option<String>,
     pub ip: Option<String>,
-    pub access_token: String,
-    pub access_token_expires_at: DateTimeWithTimeZone,
-    pub refresh_token: String,
     pub refresh_token_expires_at: DateTimeWithTimeZone,
     pub revoked_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(unique)]
+    pub refresh_token_hash: String,
+    pub previous_refresh_token_hash: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
