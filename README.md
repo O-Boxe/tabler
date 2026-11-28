@@ -288,18 +288,18 @@ Ou, via le body/JSON de l’API si votre route le supporte :
 
 ### Implémentation technique
 
-Les filtres sont appliqués au niveau de la requête PostgreSQL sur le champ JSONB `values`, et non après récupération de toutes les lignes en mémoire.
+Les filtres sont appliqués au niveau de la requête PostgreSQL sur les champs, et non après récupération de toutes les lignes en mémoire.
 
 Exemple de condition générée côté base :
 
 ```sql
-(values ->> 'age')::numeric >= 18
+t.age >= 18
 ```
 
 ou :
 
 ```sql
-LOWER(values ->> 'nom') LIKE '%alice%'
+LOWER(t.name) LIKE '%alice%'
 ```
 
 Cela permet de garder la logique métier dans les fichiers de type (`text.rs`, `number.rs`, `date.rs`, etc.) tout en appliquant la condition directement dans PostgreSQL.
