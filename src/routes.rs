@@ -15,10 +15,9 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/health", get(health))
         .route("/auth/login", post(login))
         .route("/auth/refresh", post(refresh))
-        .route("/users", post(create_user))
-        .route("/custom-tables", get(get_custom_tables).post(create_custom_table));
-
-    let private_routes = Router::new()
+        .route("/users", post(create_user));
+        
+        let private_routes = Router::new()
         .route("/users", get(get_users))
         .route(
             "/users/{id}",
@@ -27,6 +26,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/auth/account", delete(delete_user))
         .route("/auth/session", get(get_session))
         .route("/auth/logout", post(logout))
+        .route("/custom-tables", get(get_custom_tables).post(create_custom_table))
         .route(
             "/custom-tables/{uuid}",
             get(get_custom_table).put(update_custom_table).delete(delete_custom_table),

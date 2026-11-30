@@ -54,6 +54,7 @@ impl From<custom_tables::Model> for CustomTableResponse {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CreateCustomFieldRequest {
     pub name: String,
+    pub normalized_name: Option<String>,
     #[serde(default)]
     pub field_type: FieldType,
     pub is_unique: Option<bool>,

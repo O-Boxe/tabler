@@ -1,8 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, Set,
-};
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, Set};
 use uuid::Uuid;
 
 use crate::entities::{custom_table_fields, custom_tables};
@@ -13,8 +11,10 @@ pub trait CustomTableRepository {
 
     async fn list_tables(&self) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr>;
 
-    async fn find_table_by_uuid(&self, uuid: Uuid)
-        -> Result<Option<custom_tables::Model>, sea_orm::DbErr>;
+    async fn find_table_by_uuid(
+        &self,
+        uuid: Uuid,
+    ) -> Result<Option<custom_tables::Model>, sea_orm::DbErr>;
 
     async fn create_table(
         &self,
@@ -42,11 +42,14 @@ pub trait CustomTableRepository {
         table_uuid: Uuid,
     ) -> Result<Vec<custom_table_fields::Model>, sea_orm::DbErr>;
 
-    async fn find_field_by_uuid(&self, uuid: Uuid)
-        -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr>;
+    async fn find_field_by_uuid(
+        &self,
+        uuid: Uuid,
+    ) -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr>;
 
     async fn create_field(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         table_uuid: Uuid,
         name: String,
         normalized_name: String,
@@ -177,14 +180,18 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
             .await
     }
 
-    async fn find_field_by_uuid(&self, uuid: Uuid)
-        -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr>
-    {
-        custom_table_fields::Entity::find_by_id(uuid).one(&self.db).await
+    async fn find_field_by_uuid(
+        &self,
+        uuid: Uuid,
+    ) -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr> {
+        custom_table_fields::Entity::find_by_id(uuid)
+            .one(&self.db)
+            .await
     }
 
     async fn create_field(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         table_uuid: Uuid,
         name: String,
         normalized_name: String,
@@ -208,7 +215,10 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
             updated_at: Set(now),
         };
 
-        model.insert(&self.db).await
+        match transaction {
+            Some(tx) => model.insert(tx).await,
+            None => model.insert(&self.db).await,
+        }
     }
 
     async fn update_field(

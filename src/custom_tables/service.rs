@@ -10,7 +10,12 @@ use crate::{
     entities::custom_table_fields,
     error::AppError,
 };
-use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
+use sea_orm::{
+    sqlx, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr, RuntimeErr, SqlxError,
+    Statement, TransactionTrait,
+};
+use std::ops::Deref;
+
 use std::{fmt::format, str::FromStr};
 
 #[derive(Clone)]
@@ -125,6 +130,7 @@ where
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "id".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Uuid,
                     is_unique: Some(true),
                     is_required: Some(true),
@@ -238,7 +244,9 @@ where
         )
         .map_err(|err| AppError::Validation(err.to_string()))?;
 
-        let normalized_name = normalize_name(name);
+        let normalized_name = payload
+            .normalized_name
+            .unwrap_or_else(|| normalize_name(name));
 
         if payload.is_required.unwrap_or(false) {
             self.ensure_required_field_is_safe_for_table(table_uuid, &normalized_name)
@@ -250,6 +258,7 @@ where
         let field = self
             .repository
             .create_field(
+                Some(&transaction),
                 table_uuid,
                 name.to_string(),
                 normalized_name,
@@ -659,26 +668,48 @@ where
 
         let field_type = FieldType::from_str(&field.r#type)
             .map_err(|err| AppError::Validation(err.to_string()))?;
+
         let safe_column_name = sanitize_sql_identifier(&field.normalized_name);
+
         let sql_type = field_type
             .postgres_sql_type(&field.props)
             .map_err(|err| AppError::Validation(err.to_string()))?;
+
         let nullability = if field.is_required {
             "NOT NULL"
         } else {
             "NULL"
         };
+
         let unique_clause = if field.is_unique { " UNIQUE" } else { "" };
 
         let alter_sql = format!(
-            "ALTER TABLE custom_table_{} ADD COLUMN IF NOT EXISTS {safe_column_name} {sql_type} {nullability}{unique_clause};",
-            table.slug
-        );
+        "ALTER TABLE custom_table_{} ADD COLUMN {safe_column_name} {sql_type} {nullability}{unique_clause};",
+        table.slug
+    );
 
         transaction
             .execute(Statement::from_string(DatabaseBackend::Postgres, alter_sql))
             .await
-            .map_err(AppError::from)?;
+            .map_err(|err| {
+                let is_duplicate_column = match &err {
+                    DbErr::Exec(RuntimeErr::SqlxError(error))
+                    | DbErr::Query(RuntimeErr::SqlxError(error)) => match error.deref() {
+                        SqlxError::Database(db_err) => db_err.code().as_deref() == Some("42701"),
+                        _ => false,
+                    },
+                    _ => false,
+                };
+
+                if is_duplicate_column {
+                    AppError::Validation(format!(
+                        "La colonne '{}' existe déjà dans la table '{}'.",
+                        field.normalized_name, table.slug
+                    ))
+                } else {
+                    AppError::from(err)
+                }
+            })?;
 
         Ok(())
     }
@@ -880,6 +911,7 @@ mod tests {
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "first_name".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Text,
                     is_unique: Some(false),
                     is_required: Some(true),
@@ -894,6 +926,7 @@ mod tests {
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "email".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Text,
                     is_unique: Some(true),
                     is_required: Some(true),
@@ -908,6 +941,7 @@ mod tests {
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "age".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Number,
                     is_unique: Some(false),
                     is_required: Some(true),
@@ -1002,6 +1036,7 @@ mod tests {
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "first_name".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Text,
                     is_unique: Some(false),
                     is_required: Some(true),
@@ -1016,6 +1051,7 @@ mod tests {
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "email".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Text,
                     is_unique: Some(true),
                     is_required: Some(true),
@@ -1030,6 +1066,7 @@ mod tests {
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "age".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Number,
                     is_unique: Some(false),
                     is_required: Some(true),
@@ -1105,6 +1142,7 @@ mod tests {
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "first_name".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Text,
                     is_unique: Some(false),
                     is_required: Some(true),
@@ -1119,6 +1157,7 @@ mod tests {
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "email".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Text,
                     is_unique: Some(true),
                     is_required: Some(true),
@@ -1133,6 +1172,7 @@ mod tests {
                 table.uuid,
                 CreateCustomFieldRequest {
                     name: "age".to_string(),
+                    normalized_name: None,
                     field_type: FieldType::Number,
                     is_unique: Some(false),
                     is_required: Some(true),

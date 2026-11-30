@@ -60,6 +60,14 @@ impl FieldTypeDefinition for TextFieldType {
             }
         }
 
+        if let Some(multiline) = props.get("multiline") {
+            if !multiline.is_boolean() {
+                return Err(FieldTypeError::InvalidProps(
+                    "text multiline must be an boolean".to_string(),
+                ));
+            }
+        }
+
         Ok(())
     }
 
