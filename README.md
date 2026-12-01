@@ -6,19 +6,17 @@ Le cœur du système repose sur :
 - une table de métadonnées `custom_tables` pour définir les objets métier
 - une table de métadonnées `custom_table_fields` pour définir les champs de chaque objet
 - un type Rust fort `FieldType` pour limiter les types autorisés (`text`, `number`, `decimal`, `boolean`, `date`, `datetime`, `select`, `multiselect`, `json`, `relation`)
-- une table JSON `custom_table_records` pour stocker les données dynamiques
+- un système qui crée une veritable table sur base des infos d'une custom table
 
 ## Architecture rapide
 
 ```text
 custom_tables
 └── custom_table_fields
-      └── custom_table_records
 ```
 
 - `custom_tables` : définit un objet métier (ex. `clients`, `fournisseurs`, `contrats`)
 - `custom_table_fields` : définit les colonnes de cet objet (nom, type, règles, props)
-- `custom_table_records` : stocke les lignes/réalisations de données pour chaque table
 
 ## Cas d’usage typiques
 
