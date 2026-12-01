@@ -339,6 +339,7 @@ where
         let updated = self
             .repository
             .update_field(
+                Some(&transaction),
                 field,
                 next_name,
                 next_normalized,
@@ -684,9 +685,9 @@ where
         let unique_clause = if field.is_unique { " UNIQUE" } else { "" };
 
         let alter_sql = format!(
-        "ALTER TABLE custom_table_{} ADD COLUMN {safe_column_name} {sql_type} {nullability}{unique_clause};",
-        table.slug
-    );
+            "ALTER TABLE custom_table_{} ADD COLUMN {safe_column_name} {sql_type} {nullability}{unique_clause};",
+            table.slug
+        );
 
         transaction
             .execute(Statement::from_string(DatabaseBackend::Postgres, alter_sql))

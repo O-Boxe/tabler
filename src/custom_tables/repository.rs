@@ -61,6 +61,7 @@ pub trait CustomTableRepository {
 
     async fn update_field(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         field: custom_table_fields::Model,
         name: Option<String>,
         normalized_name: Option<String>,
@@ -223,6 +224,7 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
 
     async fn update_field(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         field: custom_table_fields::Model,
         name: Option<String>,
         normalized_name: Option<String>,
@@ -254,7 +256,11 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
         }
 
         active.updated_at = Set(now);
-        active.update(&self.db).await
+
+        match transaction {
+            Some(tx) => active.update(tx).await,
+            None => active.update(&self.db).await,
+        }
     }
 
     async fn delete_field(&self, uuid: Uuid) -> Result<(), sea_orm::DbErr> {
