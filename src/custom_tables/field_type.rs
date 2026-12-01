@@ -275,6 +275,56 @@ impl FieldType {
         definition_for(*self).after_delete(props)
     }
 
+    pub fn before_record_create(
+        &self,
+        value: Option<&Value>,
+        props: &Value,
+    ) -> Result<Option<Value>, FieldTypeError> {
+        definition_for(*self).before_record_create(value, props)
+    }
+
+    pub fn after_record_create(
+        &self,
+        value: Option<&Value>,
+        props: &Value,
+    ) -> Result<(), FieldTypeError> {
+        definition_for(*self).after_record_create(value, props)
+    }
+
+    pub fn before_record_update(
+        &self,
+        previous: Option<&Value>,
+        next: Option<&Value>,
+        props: &Value,
+    ) -> Result<Option<Value>, FieldTypeError> {
+        definition_for(*self).before_record_update(previous, next, props)
+    }
+
+    pub fn after_record_update(
+        &self,
+        previous: Option<&Value>,
+        next: Option<&Value>,
+        props: &Value,
+    ) -> Result<(), FieldTypeError> {
+        definition_for(*self).after_record_update(previous, next, props)
+    }
+
+    pub fn before_record_delete(
+        &self,
+        value: Option<&Value>,
+        props: &Value,
+    ) -> Result<(), FieldTypeError> {
+        definition_for(*self).before_record_delete(value, props)
+    }
+
+    pub fn after_record_delete(
+        &self,
+        value: Option<&Value>,
+        props: &Value,
+    ) -> Result<(), FieldTypeError> {
+        definition_for(*self).after_record_delete(value, props)
+    }
+
     pub fn matches_filter(
         &self,
         value: &Value,

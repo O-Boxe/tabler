@@ -118,32 +118,12 @@ where
 
     pub async fn refresh(&self, refresh_token: &str) -> Result<LoginResponse, AppError> {
         let hash = hash_token(refresh_token);
-        log_refresh_hash("received", &hash);
 
         // Vérifie la signature et l'expiration du JWT.
-        let claims = match self.token_service.validate_refresh_token(refresh_token) {
-            Ok(claims) => claims,
-            Err(error) => {
-                #[cfg(debug_assertions)]
-                match self.repository.find_session_by_refresh_hash(&hash).await {
-                    Ok(Some(session)) => {
-                        log_refresh_hash("database current", &session.refresh_token_hash);
-                    }
-                    Ok(None) => log_refresh_hash("database lookup", "no matching session hash"),
-                    Err(db_error) => {
-                        eprintln!("[auth refresh] database diagnostic lookup failed: {db_error}");
-                    }
-                }
-
-                return Err(error);
-            }
-        };
+        let claims = self.token_service.validate_refresh_token(refresh_token)?;
 
         let session = match self.repository.find_session_by_refresh_hash(&hash).await? {
-            Some(session) => {
-                log_refresh_hash("database current", &session.refresh_token_hash);
-                session
-            }
+            Some(session) => session,
             None => {
                 // Le token est valide (signature OK) mais ne correspond à aucune session active :
                 // s'il correspond à l'ancien token d'une session, il a déjà été roté
@@ -153,13 +133,7 @@ where
                     .find_session_by_previous_refresh_hash(&hash)
                     .await?
                 {
-                    log_refresh_hash("database current", &stolen.refresh_token_hash);
-                    if let Some(previous_hash) = &stolen.previous_refresh_token_hash {
-                        log_refresh_hash("database previous", previous_hash);
-                    }
                     self.repository.revoke_session(stolen.id).await?;
-                } else {
-                    log_refresh_hash("database lookup", "no matching session hash");
                 }
 
                 return Err(AppError::InvalidToken);
@@ -248,14 +222,6 @@ where
         })
     }
 }
-
-#[cfg(debug_assertions)]
-fn log_refresh_hash(label: &str, hash: &str) {
-    eprintln!("[auth refresh] {label} hash: {hash}");
-}
-
-#[cfg(not(debug_assertions))]
-fn log_refresh_hash(_label: &str, _hash: &str) {}
 
 fn verify_password(password: &str, password_hash: &str) -> Result<bool, AppError> {
     let parsed_hash = PasswordHash::new(password_hash).map_err(|_| AppError::PasswordHash)?;

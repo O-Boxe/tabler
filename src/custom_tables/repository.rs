@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set};
 use uuid::Uuid;
 
 use crate::entities::{custom_table_fields, custom_tables};
@@ -177,6 +177,8 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
     ) -> Result<Vec<custom_table_fields::Model>, sea_orm::DbErr> {
         custom_table_fields::Entity::find()
             .filter(custom_table_fields::Column::TableUuid.eq(table_uuid))
+            .order_by_asc(custom_table_fields::Column::CreatedAt)
+            .order_by_asc(custom_table_fields::Column::Uuid)
             .all(&self.db)
             .await
     }

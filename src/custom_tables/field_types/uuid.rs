@@ -26,6 +26,31 @@ impl FieldTypeDefinition for UuidFieldType {
             .map_err(|_| FieldTypeError::InvalidProps("uuid value must be a valid UUID".to_string()))
     }
 
+    fn before_record_create(
+        &self,
+        value: Option<&Value>,
+        props: &Value,
+    ) -> Result<Option<Value>, FieldTypeError> {
+        let value = match value {
+            Some(Value::Null) | None => Value::String(Uuid::new_v4().to_string()),
+            Some(value) => value.clone(),
+        };
+        self.validate_value(&value, props)?;
+        Ok(Some(value))
+    }
+
+    fn before_record_update(
+        &self,
+        _previous: Option<&Value>,
+        next: Option<&Value>,
+        props: &Value,
+    ) -> Result<Option<Value>, FieldTypeError> {
+        if let Some(value) = next {
+            self.validate_value(value, props)?;
+        }
+        Ok(next.cloned())
+    }
+
     fn build_sql_filter(
         &self,
         field_name: &str,
@@ -120,4 +145,33 @@ fn sanitize_sql_field_name(field_name: &str) -> Result<String, FieldTypeError> {
 
 fn escape_sql_string(value: &str) -> String {
     value.replace("'", "''")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn before_record_create_generates_uuid_when_missing() {
+        let value = UuidFieldType
+            .before_record_create(None, &Value::Null)
+            .unwrap()
+            .unwrap();
+        let generated = Uuid::parse_str(value.as_str().unwrap()).unwrap();
+
+        assert_eq!(value, Value::String(generated.to_string()));
+    }
+
+    #[test]
+    fn before_record_create_preserves_and_validates_provided_uuid() {
+        let provided = Value::String(Uuid::new_v4().to_string());
+        let value = UuidFieldType
+            .before_record_create(Some(&provided), &Value::Null)
+            .unwrap();
+
+        assert_eq!(value, Some(provided));
+        assert!(UuidFieldType
+            .before_record_create(Some(&Value::String("invalid".to_string())), &Value::Null)
+            .is_err());
+    }
 }

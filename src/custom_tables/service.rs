@@ -927,6 +927,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn custom_table_fields_are_listed_in_creation_order() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db);
+        let service = CustomTableService::new(repository);
+
+        let table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("field_order_{}", uuid::Uuid::new_v4()),
+                singular_name: "record".to_string(),
+                symbol: "R".to_string(),
+            })
+            .await
+            .expect("create custom table should succeed");
+
+        for name in ["first_field", "second_field"] {
+            service
+                .create_field(
+                    table.uuid,
+                    CreateCustomFieldRequest {
+                        name: name.to_string(),
+                        normalized_name: None,
+                        field_type: FieldType::Text,
+                        is_unique: Some(false),
+                        is_required: Some(false),
+                        props: None,
+                    },
+                )
+                .await
+                .expect("field should be created");
+        }
+
+        let fields = service
+            .list_fields_by_table_uuid(table.uuid)
+            .await
+            .expect("fields should be listed");
+        let names = fields
+            .iter()
+            .map(|field| field.normalized_name.as_str())
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, ["id", "first_field", "second_field"]);
+
+        service
+            .delete_table(table.uuid)
+            .await
+            .expect("table cleanup should succeed");
+    }
+
+    #[tokio::test]
     async fn custom_table_clients_crud_round_trip() {
         let db = test_db().await;
         let repository = SeaOrmCustomTableRepository::new(db.clone());
@@ -1057,6 +1106,169 @@ mod tests {
             .expect("listing after delete should still work");
         assert!(empty.records.is_empty());
         assert_eq!(empty.total, 0);
+
+        service
+            .delete_table(table.uuid)
+            .await
+            .expect("table cleanup should succeed");
+    }
+
+    #[tokio::test]
+    async fn custom_table_records_sort_text_ids_numerically_descending() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository);
+
+        let table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("record_order_{}", uuid::Uuid::new_v4()),
+                singular_name: "record".to_string(),
+                symbol: "R".to_string(),
+            })
+            .await
+            .expect("create custom table should succeed");
+
+        for _ in 0..13 {
+            records
+                .create_record(table.uuid, json!({}))
+                .await
+                .expect("record should be inserted");
+        }
+
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        db.execute(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!("ALTER TABLE {safe_table_name} ALTER COLUMN id DROP IDENTITY"),
+        ))
+        .await
+        .expect("identity should be removed for legacy schema simulation");
+        db.execute(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!(
+                "ALTER TABLE {safe_table_name} ALTER COLUMN id TYPE TEXT USING id::text"
+            ),
+        ))
+        .await
+        .expect("id column should be converted to text");
+
+        let listed = records
+            .list_records_by_table(table.uuid, None, None, None)
+            .await
+            .expect("list should return records");
+        let ids = listed
+            .records
+            .iter()
+            .map(|record| record.id.as_i64().unwrap())
+            .collect::<Vec<_>>();
+
+        assert_eq!(ids, (1..=13).rev().collect::<Vec<_>>());
+
+        service
+            .delete_table(table.uuid)
+            .await
+            .expect("table cleanup should succeed");
+    }
+
+    #[tokio::test]
+    async fn optional_select_field_accepts_null_on_create_and_update() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository);
+
+        let table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("optional_select_{}", uuid::Uuid::new_v4()),
+                singular_name: "record".to_string(),
+                symbol: "R".to_string(),
+            })
+            .await
+            .expect("create custom table should succeed");
+
+        service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "choice".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Select,
+                    is_unique: Some(false),
+                    is_required: Some(false),
+                    props: Some(json!({ "options": ["first", "second"] })),
+                },
+            )
+            .await
+            .expect("optional select field should be created");
+
+        let created = records
+            .create_record(table.uuid, json!({ "choice": null }))
+            .await
+            .expect("optional select should accept null on create");
+        assert_eq!(created.values["choice"], serde_json::Value::Null);
+
+        let updated = records
+            .update_record(
+                table.uuid,
+                created.id.to_string(),
+                json!({ "choice": null }),
+            )
+            .await
+            .expect("optional select should accept null on update");
+        assert_eq!(updated.values["choice"], serde_json::Value::Null);
+
+        service
+            .delete_table(table.uuid)
+            .await
+            .expect("table cleanup should succeed");
+    }
+
+    #[tokio::test]
+    async fn multiselect_values_round_trip_as_jsonb_arrays() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository);
+
+        let table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("multiselect_values_{}", uuid::Uuid::new_v4()),
+                singular_name: "record".to_string(),
+                symbol: "R".to_string(),
+            })
+            .await
+            .expect("create custom table should succeed");
+
+        service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "selection".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::MultiSelect,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: Some(json!({ "options": ["first", "second"] })),
+                },
+            )
+            .await
+            .expect("multiselect field should be created");
+
+        let created = records
+            .create_record(table.uuid, json!({ "selection": ["first", "second"] }))
+            .await
+            .expect("multiselect array should be inserted as JSONB");
+        assert_eq!(created.values["selection"], json!(["first", "second"]));
+
+        let updated = records
+            .update_record(
+                table.uuid,
+                created.id.to_string(),
+                json!({ "selection": ["second"] }),
+            )
+            .await
+            .expect("multiselect array should be updated as JSONB");
+        assert_eq!(updated.values["selection"], json!(["second"]));
 
         service
             .delete_table(table.uuid)

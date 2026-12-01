@@ -64,6 +64,56 @@ pub trait FieldTypeDefinition: Send + Sync {
         Ok(())
     }
 
+    fn before_record_create(
+        &self,
+        value: Option<&Value>,
+        _props: &Value,
+    ) -> Result<Option<Value>, FieldTypeError> {
+        Ok(value.cloned())
+    }
+
+    fn after_record_create(
+        &self,
+        _value: Option<&Value>,
+        _props: &Value,
+    ) -> Result<(), FieldTypeError> {
+        Ok(())
+    }
+
+    fn before_record_update(
+        &self,
+        _previous: Option<&Value>,
+        next: Option<&Value>,
+        _props: &Value,
+    ) -> Result<Option<Value>, FieldTypeError> {
+        Ok(next.cloned())
+    }
+
+    fn after_record_update(
+        &self,
+        _previous: Option<&Value>,
+        _next: Option<&Value>,
+        _props: &Value,
+    ) -> Result<(), FieldTypeError> {
+        Ok(())
+    }
+
+    fn before_record_delete(
+        &self,
+        _value: Option<&Value>,
+        _props: &Value,
+    ) -> Result<(), FieldTypeError> {
+        Ok(())
+    }
+
+    fn after_record_delete(
+        &self,
+        _value: Option<&Value>,
+        _props: &Value,
+    ) -> Result<(), FieldTypeError> {
+        Ok(())
+    }
+
     fn filter_value(&self, value: &Value, props: &Value) -> Result<(), FieldTypeError> {
         self.validate_props(props)?;
         let _ = value;

@@ -38,6 +38,10 @@ impl FieldTypeDefinition for SelectFieldType {
     fn validate_value(&self, value: &Value, props: &Value) -> Result<(), FieldTypeError> {
         self.validate_props(props)?;
 
+        if value.is_null() {
+            return Ok(());
+        }
+
         let options = props.get("options").unwrap();
         let matches_option = options.as_array().unwrap().iter().any(|option| {
             if let Some(option_value) = option.get("value") {
@@ -128,4 +132,27 @@ fn sanitize_sql_field_name(field_name: &str) -> Result<String, FieldTypeError> {
 
 fn escape_sql_string(value: &str) -> String {
     value.replace("'", "''")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn null_is_a_valid_select_value() {
+        assert!(SelectFieldType
+            .validate_value(&Value::Null, &json!({ "options": ["a", "b"] }))
+            .is_ok());
+    }
+
+    #[test]
+    fn non_null_select_values_must_match_an_option() {
+        assert!(SelectFieldType
+            .validate_value(
+                &json!("missing"),
+                &json!({ "options": ["a", "b"] })
+            )
+            .is_err());
+    }
 }
