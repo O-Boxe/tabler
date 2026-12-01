@@ -44,7 +44,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
             get(get_custom_table_records).post(create_custom_table_record),
         )
         .route(
-            "/custom-tables/{uuid}/records/{record_uuid}",
+            "/custom-tables/{uuid}/records/{record_id}",
             get(get_custom_table_record)
                 .put(update_custom_table_record)
                 .delete(delete_custom_table_record),

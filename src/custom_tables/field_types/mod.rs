@@ -11,6 +11,7 @@ pub mod boolean;
 pub mod custom_email;
 pub mod date;
 pub mod datetime;
+pub mod id;
 pub mod decimal;
 pub mod json;
 pub mod multiselect;
@@ -116,6 +117,7 @@ pub fn all_field_types() -> &'static [FieldType] {
         FieldType::Json,
         FieldType::Relation,
         FieldType::Uuid,
+        FieldType::Id,
     ]
 }
 
@@ -149,6 +151,7 @@ pub fn ensure_default_registry() {
         registry.insert("json".to_string(), Arc::new(json::JsonFieldType));
         registry.insert("relation".to_string(), Arc::new(relation::RelationFieldType));
         registry.insert("uuid".to_string(), Arc::new(uuid::UuidFieldType));
+        registry.insert("id".to_string(), Arc::new(id::IdFieldType));
     }
 }
 

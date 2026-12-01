@@ -1,4 +1,8 @@
-use axum::{Extension, Json, extract::State, http::StatusCode};
+use axum::{
+    Extension, Json,
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use time::Duration;
 
@@ -21,7 +25,9 @@ const ACCESS_MAX_AGE: Duration = Duration::minutes(15);
 const REFRESH_MAX_AGE: Duration = Duration::days(30);
 
 fn cookie_secure() -> bool {
-    std::env::var("COOKIE_SECURE").map(|v| v != "false").unwrap_or(true)
+    std::env::var("COOKIE_SECURE")
+        .map(|v| v != "false")
+        .unwrap_or(!cfg!(debug_assertions))
 }
 
 fn build_cookie(
@@ -60,6 +66,17 @@ fn clear_auth_cookies(jar: CookieJar) -> CookieJar {
         .remove(Cookie::build((REFRESH_COOKIE, "")).path(REFRESH_PATH).build())
 }
 
+fn first_cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|header| header.to_str().ok())
+        .flat_map(|header| header.split(';'))
+        .filter_map(|cookie| Cookie::parse_encoded(cookie.trim().to_owned()).ok())
+        .find(|cookie| cookie.name() == name)
+        .map(|cookie| cookie.value().to_owned())
+}
+
 pub async fn login(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
@@ -74,11 +91,10 @@ pub async fn login(
 
 pub async fn refresh(
     State(state): State<AppState>,
+    headers: HeaderMap,
     jar: CookieJar,
 ) -> Result<(CookieJar, StatusCode), AppError> {
-    let refresh_token = jar
-        .get(REFRESH_COOKIE)
-        .map(|c| c.value().to_owned())
+    let refresh_token = first_cookie_value(&headers, REFRESH_COOKIE)
         .ok_or(AppError::InvalidToken)?;
 
     let tokens = state.auth.refresh(&refresh_token).await?;
@@ -88,14 +104,33 @@ pub async fn refresh(
 
 pub async fn logout(
     State(state): State<AppState>,
+    headers: HeaderMap,
     jar: CookieJar,
 ) -> Result<(CookieJar, StatusCode), AppError> {
-    if let Some(cookie) = jar.get(REFRESH_COOKIE) {
+    if let Some(refresh_token) = first_cookie_value(&headers, REFRESH_COOKIE) {
         // On ignore l'erreur : même si la révocation échoue, on supprime les cookies.
-        let _ = state.auth.logout(cookie.value()).await;
+        let _ = state.auth.logout(&refresh_token).await;
     }
 
     Ok((clear_auth_cookies(jar), StatusCode::NO_CONTENT))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_cookie_uses_first_duplicate_from_request() {
+        let headers = HeaderMap::from_iter([(
+            header::COOKIE,
+            "refresh_token=current; refresh_token=legacy".parse().unwrap(),
+        )]);
+
+        assert_eq!(
+            first_cookie_value(&headers, REFRESH_COOKIE).as_deref(),
+            Some("current")
+        );
+    }
 }
 
 pub async fn get_session(

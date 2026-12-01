@@ -81,6 +81,7 @@ pub enum FieldType {
     Json,
     Relation,
     Uuid,
+    Id,
 }
 
 impl Default for FieldType {
@@ -130,6 +131,7 @@ impl FieldTypeRegistry {
                 "json" => Ok(FieldType::Json),
                 "relation" => Ok(FieldType::Relation),
                 "uuid" => Ok(FieldType::Uuid),
+                "id" => Ok(FieldType::Id),
                 _ => Err(FieldTypeError::UnsupportedType(name.to_string())),
             }
         } else {
@@ -191,6 +193,7 @@ impl FieldType {
             Self::Json => "json",
             Self::Relation => "relation",
             Self::Uuid => "uuid",
+            Self::Id => "id",
         }
     }
 
@@ -221,6 +224,14 @@ impl FieldType {
                 FieldFilterOperator::Eq,
                 FieldFilterOperator::Ne,
                 FieldFilterOperator::In,
+            ],
+            Self::Id => &[
+                FieldFilterOperator::Eq,
+                FieldFilterOperator::Ne,
+                FieldFilterOperator::Gt,
+                FieldFilterOperator::Gte,
+                FieldFilterOperator::Lt,
+                FieldFilterOperator::Lte,
             ],
             Self::MultiSelect => &[
                 FieldFilterOperator::Eq,
@@ -319,6 +330,7 @@ impl FromStr for FieldType {
             "json" => Ok(Self::Json),
             "relation" => Ok(Self::Relation),
             "uuid" => Ok(Self::Uuid),
+            "id" => Ok(Self::Id),
             _ => Err(FieldTypeError::UnsupportedType(value.to_string())),
         }
     }
@@ -392,3 +404,19 @@ impl std::fmt::Display for FieldTypeError {
 }
 
 impl std::error::Error for FieldTypeError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn id_field_type_is_registered_as_bigint() {
+        assert_eq!(FieldType::from_str("id").unwrap(), FieldType::Id);
+        assert_eq!(
+            FieldType::Id.postgres_sql_type(&Value::Null).unwrap(),
+            "BIGINT"
+        );
+        assert!(FieldType::Id.validate_value(&serde_json::json!(1), &Value::Null).is_ok());
+        assert!(FieldType::Id.validate_value(&serde_json::json!(0), &Value::Null).is_err());
+    }
+}
