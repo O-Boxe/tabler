@@ -58,31 +58,46 @@ impl FieldTypeDefinition for UuidFieldType {
         expected: &Value,
     ) -> Result<String, FieldTypeError> {
         let expr = sanitize_sql_field_name(field_name)?;
-        let value = expected.as_str().ok_or_else(|| {
-            FieldTypeError::InvalidProps(format!(
-                "operator {} requires a string value",
-                operator.as_str()
-            ))
-        })?;
-        let literal = format!("'{}'", escape_sql_string(value));
 
         match operator {
-            FieldFilterOperator::Eq => Ok(format!("{expr} = {literal}")),
-            FieldFilterOperator::Ne => Ok(format!("{expr} <> {literal}")),
+            FieldFilterOperator::Eq | FieldFilterOperator::Ne => {
+                let value = parse_filter_uuid(expected)?;
+                let comparison = if operator == FieldFilterOperator::Eq {
+                    "="
+                } else {
+                    "<>"
+                };
+                Ok(format!("{expr} {comparison} '{value}'"))
+            }
             FieldFilterOperator::In => {
                 let values = expected.as_array().ok_or_else(|| {
                     FieldTypeError::InvalidProps("in filter requires an array".to_string())
                 })?;
                 let items = values
                     .iter()
-                    .map(|item| {
-                        let value = item.as_str().ok_or_else(|| {
-                            FieldTypeError::InvalidProps("in filter array must contain UUID strings".to_string())
-                        })?;
-                        Ok(format!("'{}'", escape_sql_string(value)))
-                    })
+                    .map(|item| parse_filter_uuid(item).map(|value| format!("'{value}'")))
                     .collect::<Result<Vec<_>, FieldTypeError>>()?;
                 Ok(format!("{expr} IN ({})", items.join(", ")))
+            }
+            FieldFilterOperator::Contains
+            | FieldFilterOperator::StartsWith
+            | FieldFilterOperator::EndsWith => {
+                let value = expected.as_str().ok_or_else(|| {
+                    FieldTypeError::InvalidProps(format!(
+                        "operator {} requires a string value",
+                        operator.as_str()
+                    ))
+                })?;
+                let escaped = escape_sql_string(&value.to_ascii_lowercase());
+                let pattern = match operator {
+                    FieldFilterOperator::Contains => format!("%{escaped}%"),
+                    FieldFilterOperator::StartsWith => format!("{escaped}%"),
+                    FieldFilterOperator::EndsWith => format!("%{escaped}"),
+                    _ => unreachable!(),
+                };
+                Ok(format!(
+                    "LOWER(CAST({expr} AS TEXT)) LIKE '{pattern}'"
+                ))
             }
             _ => Err(FieldTypeError::InvalidProps(format!(
                 "operator {} is not supported for uuid filters",
@@ -102,13 +117,63 @@ impl FieldTypeDefinition for UuidFieldType {
         expected: &Value,
     ) -> Result<bool, FieldTypeError> {
         match operator {
-            FieldFilterOperator::Eq => Ok(value == expected),
-            FieldFilterOperator::Ne => Ok(value != expected),
+            FieldFilterOperator::Eq | FieldFilterOperator::Ne => {
+                let expected = parse_filter_uuid(expected)?;
+                let value = value
+                    .as_str()
+                    .and_then(|value| Uuid::parse_str(value).ok())
+                    .ok_or_else(|| {
+                        FieldTypeError::InvalidProps(
+                            "uuid filter value must be a valid UUID".to_string(),
+                        )
+                    })?;
+                let matches = value == expected;
+                Ok(if operator == FieldFilterOperator::Eq {
+                    matches
+                } else {
+                    !matches
+                })
+            }
             FieldFilterOperator::In => {
                 let values = expected.as_array().ok_or_else(|| {
                     FieldTypeError::InvalidProps("in filter requires an array".to_string())
                 })?;
-                Ok(values.iter().any(|candidate| value == candidate))
+                let value = value
+                    .as_str()
+                    .and_then(|value| Uuid::parse_str(value).ok())
+                    .ok_or_else(|| {
+                        FieldTypeError::InvalidProps(
+                            "uuid filter value must be a valid UUID".to_string(),
+                        )
+                    })?;
+                values
+                    .iter()
+                    .map(parse_filter_uuid)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|candidates| candidates.contains(&value))
+            }
+            FieldFilterOperator::Contains
+            | FieldFilterOperator::StartsWith
+            | FieldFilterOperator::EndsWith => {
+                let value = value.as_str().ok_or_else(|| {
+                    FieldTypeError::InvalidProps(
+                        "uuid filter value must be a valid UUID".to_string(),
+                    )
+                })?;
+                let expected = expected.as_str().ok_or_else(|| {
+                    FieldTypeError::InvalidProps(format!(
+                        "operator {} requires a string value",
+                        operator.as_str()
+                    ))
+                })?;
+                let value = value.to_ascii_lowercase();
+                let expected = expected.to_ascii_lowercase();
+                Ok(match operator {
+                    FieldFilterOperator::Contains => value.contains(&expected),
+                    FieldFilterOperator::StartsWith => value.starts_with(&expected),
+                    FieldFilterOperator::EndsWith => value.ends_with(&expected),
+                    _ => unreachable!(),
+                })
             }
             _ => Err(FieldTypeError::InvalidProps(format!(
                 "operator {} is not supported for uuid filters",
@@ -147,6 +212,15 @@ fn escape_sql_string(value: &str) -> String {
     value.replace("'", "''")
 }
 
+fn parse_filter_uuid(value: &Value) -> Result<Uuid, FieldTypeError> {
+    let value = value.as_str().ok_or_else(|| {
+        FieldTypeError::InvalidProps("uuid filter value must be a valid UUID".to_string())
+    })?;
+    Uuid::parse_str(value).map_err(|_| {
+        FieldTypeError::InvalidProps("uuid filter value must be a valid UUID".to_string())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +246,31 @@ mod tests {
         assert_eq!(value, Some(provided));
         assert!(UuidFieldType
             .before_record_create(Some(&Value::String("invalid".to_string())), &Value::Null)
+            .is_err());
+    }
+
+    #[test]
+    fn contains_filter_compares_uuid_as_text() {
+        assert_eq!(
+            UuidFieldType
+                .build_sql_filter(
+                    "mon_uuid",
+                    FieldFilterOperator::Contains,
+                    &Value::String("mon".to_string())
+                )
+                .unwrap(),
+            "LOWER(CAST(mon_uuid AS TEXT)) LIKE '%mon%'"
+        );
+    }
+
+    #[test]
+    fn equality_filter_rejects_malformed_uuid_without_building_sql() {
+        assert!(UuidFieldType
+            .build_sql_filter(
+                "mon_uuid",
+                FieldFilterOperator::Eq,
+                &Value::String("mon".to_string())
+            )
             .is_err());
     }
 }

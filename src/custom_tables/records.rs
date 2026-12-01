@@ -585,7 +585,12 @@ fn parse_sql_value_for_field(field: &custom_table_fields::Model, raw: &str) -> V
             .map(Value::Number)
             .unwrap_or(Value::Null),
         FieldType::Date | FieldType::DateTime | FieldType::Text | FieldType::Select
-        | FieldType::Uuid | FieldType::Relation => Value::String(raw.to_string()),
+        | FieldType::Uuid => Value::String(raw.to_string()),
+        FieldType::Relation => raw
+            .parse::<i64>()
+            .map(serde_json::Number::from)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
         FieldType::MultiSelect | FieldType::Json => {
             serde_json::from_str(raw).unwrap_or(Value::Null)
         }

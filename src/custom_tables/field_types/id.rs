@@ -31,7 +31,69 @@ impl FieldTypeDefinition for IdFieldType {
         operator: FieldFilterOperator,
         expected: &Value,
     ) -> Result<String, FieldTypeError> {
-        NumberFieldType.build_sql_filter(field_name, operator, expected)
+        let expr = sanitize_sql_field_name(field_name)?;
+        match operator {
+            FieldFilterOperator::Eq
+            | FieldFilterOperator::Ne
+            | FieldFilterOperator::Gt
+            | FieldFilterOperator::Gte
+            | FieldFilterOperator::Lt
+            | FieldFilterOperator::Lte => {
+                let id = expected.as_i64().ok_or_else(|| {
+                    FieldTypeError::InvalidProps("id filter requires an integer value".to_string())
+                })?;
+                let comparison = match operator {
+                    FieldFilterOperator::Eq => "=",
+                    FieldFilterOperator::Ne => "<>",
+                    FieldFilterOperator::Gt => ">",
+                    FieldFilterOperator::Gte => ">=",
+                    FieldFilterOperator::Lt => "<",
+                    FieldFilterOperator::Lte => "<=",
+                    _ => unreachable!(),
+                };
+                Ok(format!("{expr} {comparison} {id}"))
+            }
+            FieldFilterOperator::In => {
+                let values = expected.as_array().ok_or_else(|| {
+                    FieldTypeError::InvalidProps("in filter requires an array".to_string())
+                })?;
+                let items = values
+                    .iter()
+                    .map(|value| {
+                        value.as_i64().map(|id| id.to_string()).ok_or_else(|| {
+                            FieldTypeError::InvalidProps(
+                                "id in filter values must be integers".to_string(),
+                            )
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(if items.is_empty() {
+                    "FALSE".to_string()
+                } else {
+                    format!("{expr} IN ({})", items.join(", "))
+                })
+            }
+            FieldFilterOperator::Contains
+            | FieldFilterOperator::StartsWith
+            | FieldFilterOperator::EndsWith => {
+                let value = filter_text_value(expected).ok_or_else(|| {
+                    FieldTypeError::InvalidProps(format!(
+                        "operator {} requires a string or integer value",
+                        operator.as_str()
+                    ))
+                })?;
+                let escaped = value.replace("'", "''").to_ascii_lowercase();
+                let pattern = match operator {
+                    FieldFilterOperator::Contains => format!("%{escaped}%"),
+                    FieldFilterOperator::StartsWith => format!("{escaped}%"),
+                    FieldFilterOperator::EndsWith => format!("%{escaped}"),
+                    _ => unreachable!(),
+                };
+                Ok(format!(
+                    "LOWER(CAST({expr} AS TEXT)) LIKE '{pattern}'"
+                ))
+            }
+        }
     }
 
     fn matches_filter(
@@ -45,5 +107,63 @@ impl FieldTypeDefinition for IdFieldType {
 
     fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
         Ok("BIGINT".to_string())
+    }
+}
+
+fn filter_text_value(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| value.as_i64().map(|id| id.to_string()))
+}
+
+fn sanitize_sql_field_name(field_name: &str) -> Result<String, FieldTypeError> {
+    let name = field_name.trim();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+        || name.starts_with(|ch: char| ch.is_ascii_digit())
+    {
+        return Err(FieldTypeError::InvalidProps(format!(
+            "invalid field name '{}'",
+            field_name
+        )));
+    }
+
+    Ok(name.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn id_filters_support_numeric_and_text_matching_operators() {
+        assert_eq!(
+            IdFieldType
+                .build_sql_filter("id", FieldFilterOperator::Gte, &json!(12))
+                .unwrap(),
+            "id >= 12"
+        );
+        assert_eq!(
+            IdFieldType
+                .build_sql_filter("id", FieldFilterOperator::Contains, &json!("2"))
+                .unwrap(),
+            "LOWER(CAST(id AS TEXT)) LIKE '%2%'"
+        );
+        assert_eq!(
+            IdFieldType
+                .build_sql_filter("id", FieldFilterOperator::StartsWith, &json!(12))
+                .unwrap(),
+            "LOWER(CAST(id AS TEXT)) LIKE '12%'"
+        );
+        assert_eq!(
+            IdFieldType
+                .build_sql_filter("id", FieldFilterOperator::EndsWith, &json!("3"))
+                .unwrap(),
+            "LOWER(CAST(id AS TEXT)) LIKE '%3'"
+        );
     }
 }

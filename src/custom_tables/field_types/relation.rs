@@ -30,13 +30,13 @@ impl FieldTypeDefinition for RelationFieldType {
     fn validate_value(&self, value: &Value, props: &Value) -> Result<(), FieldTypeError> {
         self.validate_props(props)?;
 
-        if !value.is_string() && !value.is_number() && !value.is_null() {
-            return Err(FieldTypeError::InvalidProps(
-                "relation value must be a string, a number, or null".to_string(),
-            ));
+        if value.is_null() || value.as_i64().is_some_and(|id| id > 0) {
+            return Ok(());
         }
 
-        Ok(())
+        Err(FieldTypeError::InvalidProps(
+            "relation value must be a positive integer or null".to_string(),
+        ))
     }
 
     fn build_sql_filter(
@@ -46,17 +46,21 @@ impl FieldTypeDefinition for RelationFieldType {
         expected: &Value,
     ) -> Result<String, FieldTypeError> {
         let expr = sanitize_sql_field_name(field_name)?;
-        let value = expected.as_str().ok_or_else(|| {
-            FieldTypeError::InvalidProps(format!(
-                "operator {} requires a string value",
-                operator.as_str()
-            ))
-        })?;
-        let literal = format!("'{}'", escape_sql_string(value));
-
         match operator {
-            FieldFilterOperator::Eq => Ok(format!("{expr} = {literal}")),
-            FieldFilterOperator::Ne => Ok(format!("{expr} <> {literal}")),
+            FieldFilterOperator::Eq | FieldFilterOperator::Ne => {
+                let id = expected.as_i64().filter(|id| *id > 0).ok_or_else(|| {
+                    FieldTypeError::InvalidProps(format!(
+                        "operator {} requires a positive integer value",
+                        operator.as_str()
+                    ))
+                })?;
+                let comparison = if operator == FieldFilterOperator::Eq {
+                    "="
+                } else {
+                    "<>"
+                };
+                Ok(format!("{expr} {comparison} {id}"))
+            }
             FieldFilterOperator::In => {
                 let values = expected.as_array().ok_or_else(|| {
                     FieldTypeError::InvalidProps("in filter requires an array".to_string())
@@ -64,10 +68,14 @@ impl FieldTypeDefinition for RelationFieldType {
                 let items = values
                     .iter()
                     .map(|item| {
-                        let value = item.as_str().ok_or_else(|| {
-                            FieldTypeError::InvalidProps("in filter array must contain strings".to_string())
-                        })?;
-                        Ok(format!("'{}'", escape_sql_string(value)))
+                        item.as_i64()
+                            .filter(|id| *id > 0)
+                            .map(|id| id.to_string())
+                            .ok_or_else(|| {
+                                FieldTypeError::InvalidProps(
+                                    "in filter array must contain positive integers".to_string(),
+                                )
+                            })
                     })
                     .collect::<Result<Vec<_>, FieldTypeError>>()?;
                 Ok(format!("{expr} IN ({})", items.join(", ")))
@@ -80,7 +88,7 @@ impl FieldTypeDefinition for RelationFieldType {
     }
 
     fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
-        Ok("UUID".to_string())
+        Ok("BIGINT".to_string())
     }
 }
 
@@ -109,6 +117,48 @@ fn sanitize_sql_field_name(field_name: &str) -> Result<String, FieldTypeError> {
     Ok(name.to_string())
 }
 
-fn escape_sql_string(value: &str) -> String {
-    value.replace("'", "''")
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn relation_props() -> Value {
+        json!({ "table_uuid": "d3937125-dd6d-418c-bc5f-586359bd8142" })
+    }
+
+    #[test]
+    fn relation_values_must_be_positive_integer_ids() {
+        assert!(RelationFieldType
+            .validate_value(&json!(42), &relation_props())
+            .is_ok());
+        assert!(RelationFieldType
+            .validate_value(&Value::Null, &relation_props())
+            .is_ok());
+        assert!(RelationFieldType
+            .validate_value(&json!("42"), &relation_props())
+            .is_err());
+        assert!(RelationFieldType
+            .validate_value(&json!(0), &relation_props())
+            .is_err());
+    }
+
+    #[test]
+    fn relation_filters_use_numeric_ids() {
+        assert_eq!(
+            RelationFieldType
+                .build_sql_filter("related_record", FieldFilterOperator::Eq, &json!(42))
+                .unwrap(),
+            "related_record = 42"
+        );
+        assert_eq!(
+            RelationFieldType
+                .build_sql_filter(
+                    "related_record",
+                    FieldFilterOperator::In,
+                    &json!([4, 42])
+                )
+                .unwrap(),
+            "related_record IN (4, 42)"
+        );
+    }
 }

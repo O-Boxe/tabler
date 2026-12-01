@@ -67,17 +67,25 @@ impl FieldTypeDefinition for SelectFieldType {
         expected: &Value,
     ) -> Result<String, FieldTypeError> {
         let expr = sanitize_sql_field_name(field_name)?;
-        let value = expected.as_str().ok_or_else(|| {
-            FieldTypeError::InvalidProps(format!(
-                "operator {} requires a string value",
-                operator.as_str()
-            ))
-        })?;
-        let literal = format!("'{}'", escape_sql_string(value));
 
         match operator {
-            FieldFilterOperator::Eq => Ok(format!("{expr} = {literal}")),
-            FieldFilterOperator::Ne => Ok(format!("{expr} <> {literal}")),
+            FieldFilterOperator::Eq | FieldFilterOperator::Ne => {
+                let value = expected.as_str().ok_or_else(|| {
+                    FieldTypeError::InvalidProps(format!(
+                        "operator {} requires a string value",
+                        operator.as_str()
+                    ))
+                })?;
+                let comparison = if operator == FieldFilterOperator::Eq {
+                    "="
+                } else {
+                    "<>"
+                };
+                Ok(format!(
+                    "{expr} {comparison} '{}'",
+                    escape_sql_string(value)
+                ))
+            }
             FieldFilterOperator::In => {
                 let values = expected.as_array().ok_or_else(|| {
                     FieldTypeError::InvalidProps("in filter requires an array".to_string())
@@ -92,6 +100,17 @@ impl FieldTypeDefinition for SelectFieldType {
                     })
                     .collect::<Result<Vec<_>, FieldTypeError>>()?;
                 Ok(format!("{expr} IN ({})", items.join(", ")))
+            }
+            FieldFilterOperator::Contains => {
+                let value = expected.as_str().ok_or_else(|| {
+                    FieldTypeError::InvalidProps(
+                        "contains operator requires a string value".to_string(),
+                    )
+                })?;
+                Ok(format!(
+                    "LOWER({expr}) LIKE '%{}%'",
+                    escape_sql_string(&value.to_ascii_lowercase())
+                ))
             }
             _ => Err(FieldTypeError::InvalidProps(format!(
                 "operator {} is not supported for select filters",
@@ -154,5 +173,19 @@ mod tests {
                 &json!({ "options": ["a", "b"] })
             )
             .is_err());
+    }
+
+    #[test]
+    fn contains_filter_matches_partial_text_case_insensitively() {
+        assert_eq!(
+            SelectFieldType
+                .build_sql_filter(
+                    "status",
+                    FieldFilterOperator::Contains,
+                    &json!("Act")
+                )
+                .unwrap(),
+            "LOWER(status) LIKE '%act%'"
+        );
     }
 }

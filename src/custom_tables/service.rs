@@ -1217,6 +1217,21 @@ mod tests {
             .expect("optional select should accept null on update");
         assert_eq!(updated.values["choice"], serde_json::Value::Null);
 
+        records
+            .create_record(table.uuid, json!({ "choice": "first" }))
+            .await
+            .expect("select record should be created");
+        let filtered = records
+            .list_records_by_table(
+                table.uuid,
+                Some(json!({ "choice": { "contains": "irs" } })),
+                None,
+                None,
+            )
+            .await
+            .expect("select contains filter should execute in SQL");
+        assert_eq!(filtered.records.len(), 1);
+
         service
             .delete_table(table.uuid)
             .await
@@ -1269,6 +1284,147 @@ mod tests {
             .await
             .expect("multiselect array should be updated as JSONB");
         assert_eq!(updated.values["selection"], json!(["second"]));
+
+        let filtered = records
+            .list_records_by_table(
+                table.uuid,
+                Some(json!({ "selection": { "contains": "second" } })),
+                None,
+                None,
+            )
+            .await
+            .expect("multiselect contains filter should execute in SQL");
+        assert_eq!(filtered.records.len(), 1);
+
+        service
+            .delete_table(table.uuid)
+            .await
+            .expect("table cleanup should succeed");
+    }
+
+    #[tokio::test]
+    async fn relation_fields_store_and_return_numeric_record_ids() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db);
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository);
+
+        let target_table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("relation_target_{}", uuid::Uuid::new_v4()),
+                singular_name: "target".to_string(),
+                symbol: "T".to_string(),
+            })
+            .await
+            .expect("target table should be created");
+        let source_table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("relation_source_{}", uuid::Uuid::new_v4()),
+                singular_name: "source".to_string(),
+                symbol: "S".to_string(),
+            })
+            .await
+            .expect("source table should be created");
+
+        let target_record = records
+            .create_record(target_table.uuid, json!({}))
+            .await
+            .expect("target record should be created");
+
+        service
+            .create_field(
+                source_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "related_record".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Relation,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: Some(json!({ "table_uuid": target_table.uuid })),
+                },
+            )
+            .await
+            .expect("relation field should be created");
+
+        let source_record = records
+            .create_record(
+                source_table.uuid,
+                json!({ "related_record": target_record.id }),
+            )
+            .await
+            .expect("relation should store the target record ID");
+        assert_eq!(source_record.values["related_record"], target_record.id);
+
+        let filtered = records
+            .list_records_by_table(
+                source_table.uuid,
+                Some(json!({ "related_record": target_record.id })),
+                None,
+                None,
+            )
+            .await
+            .expect("relation should filter by numeric record ID");
+        assert_eq!(filtered.records.len(), 1);
+        assert_eq!(filtered.records[0].id, source_record.id);
+
+        service
+            .delete_table(source_table.uuid)
+            .await
+            .expect("source table cleanup should succeed");
+        service
+            .delete_table(target_table.uuid)
+            .await
+            .expect("target table cleanup should succeed");
+    }
+
+    #[tokio::test]
+    async fn uuid_contains_filter_searches_uuid_as_text() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db);
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository);
+
+        let table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("uuid_contains_{}", uuid::Uuid::new_v4()),
+                singular_name: "record".to_string(),
+                symbol: "R".to_string(),
+            })
+            .await
+            .expect("custom table should be created");
+
+        service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "mon_uuid".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Uuid,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: None,
+                },
+            )
+            .await
+            .expect("UUID field should be created");
+
+        let expected_uuid =
+            uuid::Uuid::parse_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap();
+        records
+            .create_record(table.uuid, json!({ "mon_uuid": expected_uuid }))
+            .await
+            .expect("record should be created");
+
+        let filtered = records
+            .list_records_by_table(
+                table.uuid,
+                Some(json!({ "mon_uuid": { "contains": "aaaa" } })),
+                None,
+                None,
+            )
+            .await
+            .expect("partial UUID search should not produce a UUID cast error");
+        assert_eq!(filtered.records.len(), 1);
 
         service
             .delete_table(table.uuid)

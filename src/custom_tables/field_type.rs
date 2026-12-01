@@ -220,10 +220,24 @@ impl FieldType {
                 FieldFilterOperator::Lte,
             ],
             Self::Boolean => &[FieldFilterOperator::Eq, FieldFilterOperator::Ne],
-            Self::Select | Self::Relation | Self::Uuid => &[
+            Self::Select => &[
                 FieldFilterOperator::Eq,
                 FieldFilterOperator::Ne,
                 FieldFilterOperator::In,
+                FieldFilterOperator::Contains,
+            ],
+            Self::Relation => &[
+                FieldFilterOperator::Eq,
+                FieldFilterOperator::Ne,
+                FieldFilterOperator::In,
+            ],
+            Self::Uuid => &[
+                FieldFilterOperator::Eq,
+                FieldFilterOperator::Ne,
+                FieldFilterOperator::In,
+                FieldFilterOperator::Contains,
+                FieldFilterOperator::StartsWith,
+                FieldFilterOperator::EndsWith,
             ],
             Self::Id => &[
                 FieldFilterOperator::Eq,
@@ -232,6 +246,10 @@ impl FieldType {
                 FieldFilterOperator::Gte,
                 FieldFilterOperator::Lt,
                 FieldFilterOperator::Lte,
+                FieldFilterOperator::In,
+                FieldFilterOperator::Contains,
+                FieldFilterOperator::StartsWith,
+                FieldFilterOperator::EndsWith,
             ],
             Self::MultiSelect => &[
                 FieldFilterOperator::Eq,

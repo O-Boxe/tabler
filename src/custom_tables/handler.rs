@@ -133,9 +133,10 @@ pub async fn get_custom_table_records(
     Path(uuid): Path<Uuid>,
     Query(query): Query<CustomTableRecordsQuery>,
 ) -> Result<Json<CustomTableRecordsResponse>, AppError> {
+    let filters = parse_record_filters(query.filters)?;
     let records = state
         .custom_table_record_service
-        .list_records_by_table(uuid, query.filters, query.offset, query.limit)
+        .list_records_by_table(uuid, filters, query.offset, query.limit)
         .await?;
     Ok(Json(records))
 }
@@ -143,9 +144,46 @@ pub async fn get_custom_table_records(
 #[derive(serde::Deserialize, Default)]
 pub struct CustomTableRecordsQuery {
     #[serde(default, rename = "$filters")]
-    pub filters: Option<serde_json::Value>,
+    pub filters: Option<String>,
     pub offset: Option<u64>,
     pub limit: Option<u64>,
+}
+
+fn parse_record_filters(
+    filters: Option<String>,
+) -> Result<Option<serde_json::Value>, AppError> {
+    filters
+        .map(|filters| {
+            serde_json::from_str(&filters).map_err(|error| {
+                AppError::Validation(format!("$filters must contain valid JSON: {error}"))
+            })
+        })
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn custom_table_record_filters_parse_json_objects() {
+        let filters = parse_record_filters(Some(
+            r#"{"$or":[{"mon_uuid":{"eq":"mon"}},{"mon_texte":{"contains":"mon"}}]}"#
+                .to_string(),
+        ))
+        .unwrap();
+
+        assert_eq!(
+            filters,
+            Some(json!({
+                "$or": [
+                    { "mon_uuid": { "eq": "mon" } },
+                    { "mon_texte": { "contains": "mon" } }
+                ]
+            }))
+        );
+    }
 }
 
 #[derive(serde::Deserialize, Default)]
