@@ -7,7 +7,8 @@ use uuid::Uuid;
 use crate::{
     custom_tables::{
         dto::{
-            CreateCustomFieldRequest, CreateCustomTableRequest, UpdateCustomTableRequest,
+            CreateCustomFieldRequest, CreateCustomTableRequest,
+            UpdateCustomTableRelationMetadataRequest, UpdateCustomTableRequest,
         },
         field_type::FieldType,
         records::{CustomTableRecordResponse, CustomTableRecordsResponse},
@@ -72,6 +73,18 @@ pub async fn update_custom_table(
     Json(payload): Json<UpdateCustomTableRequest>,
 ) -> Result<Json<crate::custom_tables::dto::CustomTableResponse>, AppError> {
     let table = state.custom_table_service.update_table(uuid, payload).await?;
+    Ok(Json(table))
+}
+
+pub async fn update_custom_table_relation_metadata(
+    State(state): State<AppState>,
+    Path(uuid): Path<Uuid>,
+    Json(payload): Json<UpdateCustomTableRelationMetadataRequest>,
+) -> Result<Json<crate::custom_tables::dto::CustomTableResponse>, AppError> {
+    let table = state
+        .custom_table_service
+        .update_relation_metadata(uuid, payload)
+        .await?;
     Ok(Json(table))
 }
 

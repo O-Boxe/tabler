@@ -14,6 +14,10 @@ pub struct Model {
     #[sea_orm(unique)]
     pub slug: String,
     pub symbol: String,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub relation_display_fields: Option<Json>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub relation_filter_fields: Option<Json>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

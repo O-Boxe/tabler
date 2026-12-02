@@ -35,6 +35,13 @@ pub trait CustomTableRepository {
         slug: Option<String>,
     ) -> Result<custom_tables::Model, sea_orm::DbErr>;
 
+    async fn update_relation_metadata(
+        &self,
+        model: custom_tables::Model,
+        relation_display_fields: Option<serde_json::Value>,
+        relation_filter_fields: Option<serde_json::Value>,
+    ) -> Result<custom_tables::Model, sea_orm::DbErr>;
+
     async fn delete_table(&self, uuid: Uuid) -> Result<(), sea_orm::DbErr>;
 
     async fn list_fields_by_table_uuid(
@@ -119,6 +126,8 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
             normalized_name: Set(normalized_name),
             slug: Set(slug),
             symbol: Set(symbol),
+            relation_display_fields: Set(None),
+            relation_filter_fields: Set(None),
             created_at: Set(now),
             updated_at: Set(now),
         };
@@ -155,6 +164,19 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
         }
 
         active.updated_at = Set(now);
+        active.update(&self.db).await
+    }
+
+    async fn update_relation_metadata(
+        &self,
+        model: custom_tables::Model,
+        relation_display_fields: Option<serde_json::Value>,
+        relation_filter_fields: Option<serde_json::Value>,
+    ) -> Result<custom_tables::Model, sea_orm::DbErr> {
+        let mut active: custom_tables::ActiveModel = model.into();
+        active.relation_display_fields = Set(relation_display_fields);
+        active.relation_filter_fields = Set(relation_filter_fields);
+        active.updated_at = Set(Utc::now().fixed_offset());
         active.update(&self.db).await
     }
 

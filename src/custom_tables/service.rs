@@ -2,7 +2,8 @@ use crate::{
     custom_tables::{
         dto::{
             CreateCustomFieldRequest, CreateCustomTableRequest, CustomFieldResponse,
-            CustomTableResponse, UpdateCustomTableRequest,
+            CustomTableResponse, UpdateCustomTableRelationMetadataRequest,
+            UpdateCustomTableRequest,
         },
         field_type::{FieldLifecycleEvent, FieldType, FieldTypeRegistry},
         repository::CustomTableRepository,
@@ -52,6 +53,8 @@ where
                 normalized_name: table.normalized_name,
                 slug: table.slug,
                 symbol: table.symbol,
+                relation_display_fields: table.relation_display_fields,
+                relation_filter_fields: table.relation_filter_fields,
                 custom_fields: Some(custom_fields),
                 created_at: table.created_at,
                 updated_at: table.updated_at,
@@ -88,6 +91,8 @@ where
             normalized_name: table.normalized_name,
             slug: table.slug,
             symbol: table.symbol,
+            relation_display_fields: table.relation_display_fields,
+            relation_filter_fields: table.relation_filter_fields,
             custom_fields: Some(self.list_fields_by_table_uuid(table.uuid).await?),
             created_at: table.created_at,
             updated_at: table.updated_at,
@@ -178,6 +183,59 @@ where
             .await?;
 
         Ok(table.into())
+    }
+
+    pub async fn update_relation_metadata(
+        &self,
+        uuid: uuid::Uuid,
+        payload: UpdateCustomTableRelationMetadataRequest,
+    ) -> Result<CustomTableResponse, AppError> {
+        let model = self
+            .repository
+            .find_table_by_uuid(uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
+
+        let field_uuids = self
+            .repository
+            .list_fields_by_table_uuid(uuid)
+            .await?
+            .into_iter()
+            .map(|field| field.uuid)
+            .collect::<std::collections::HashSet<_>>();
+
+        let display_fields = payload.relation_display_fields;
+        let filter_fields = payload.relation_filter_fields;
+
+        for field_uuid in display_fields.iter().flatten().flatten().chain(
+            filter_fields.iter().flatten(),
+        ) {
+            if !field_uuids.contains(field_uuid) {
+                return Err(AppError::Validation(format!(
+                    "field {} does not belong to custom table {}",
+                    field_uuid, uuid
+                )));
+            }
+        }
+
+        let relation_display_fields = display_fields
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        let relation_filter_fields = filter_fields
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+
+        self.repository
+            .update_relation_metadata(
+                model,
+                relation_display_fields,
+                relation_filter_fields,
+            )
+            .await
+            .map(Into::into)
+            .map_err(AppError::from)
     }
 
     pub async fn delete_table(&self, uuid: uuid::Uuid) -> Result<(), AppError> {

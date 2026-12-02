@@ -4,7 +4,7 @@ use axum::Router;
 
 use crate::auth::handler::{get_session, login, logout, refresh};
 use crate::custom_tables::handler::{
-    create_custom_field, create_custom_table, create_custom_table_record, delete_custom_field, delete_custom_table, delete_custom_table_record, get_custom_table, get_custom_table_fields, get_custom_table_record, get_custom_table_records, get_custom_tables, update_custom_field, update_custom_table, update_custom_table_record,
+    create_custom_field, create_custom_table, create_custom_table_record, delete_custom_field, delete_custom_table, delete_custom_table_record, get_custom_table, get_custom_table_fields, get_custom_table_record, get_custom_table_records, get_custom_tables, update_custom_field, update_custom_table, update_custom_table_relation_metadata, update_custom_table_record,
 };
 use crate::state::AppState;
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
@@ -30,6 +30,10 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route(
             "/custom-tables/{uuid}",
             get(get_custom_table).put(update_custom_table).delete(delete_custom_table),
+        )
+        .route(
+            "/custom-tables/{uuid}/relation-metadata",
+            put(update_custom_table_relation_metadata),
         )
         .route(
             "/custom-tables/{uuid}/fields",

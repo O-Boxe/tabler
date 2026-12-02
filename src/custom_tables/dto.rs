@@ -21,6 +21,43 @@ pub struct UpdateCustomTableRequest {
     pub symbol: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct UpdateCustomTableRelationMetadataRequest {
+    pub relation_display_fields: Option<Vec<Vec<Uuid>>>,
+    pub relation_filter_fields: Option<Vec<Uuid>>,
+}
+
+impl<'de> Deserialize<'de> for UpdateCustomTableRelationMetadataRequest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct RequiredRelationMetadata {
+            relation_display_fields: serde_json::Value,
+            relation_filter_fields: serde_json::Value,
+        }
+
+        fn parse_nullable<T, E>(value: serde_json::Value) -> Result<Option<T>, E>
+        where
+            T: serde::de::DeserializeOwned,
+            E: serde::de::Error,
+        {
+            if value.is_null() {
+                Ok(None)
+            } else {
+                serde_json::from_value(value).map(Some).map_err(E::custom)
+            }
+        }
+
+        let value = RequiredRelationMetadata::deserialize(deserializer)?;
+        Ok(Self {
+            relation_display_fields: parse_nullable(value.relation_display_fields)?,
+            relation_filter_fields: parse_nullable(value.relation_filter_fields)?,
+        })
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct CustomTableResponse {
     pub uuid: Uuid,
@@ -29,6 +66,8 @@ pub struct CustomTableResponse {
     pub normalized_name: String,
     pub slug: String,
     pub symbol: String,
+    pub relation_display_fields: Option<serde_json::Value>,
+    pub relation_filter_fields: Option<serde_json::Value>,
     pub custom_fields : Option<Vec<CustomFieldResponse>>,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
     pub updated_at: chrono::DateTime<chrono::FixedOffset>,
@@ -44,6 +83,8 @@ impl From<custom_tables::Model> for CustomTableResponse {
             normalized_name: value.normalized_name,
             slug: value.slug,
             symbol: value.symbol,
+            relation_display_fields: value.relation_display_fields,
+            relation_filter_fields: value.relation_filter_fields,
             custom_fields: None,
             created_at: value.created_at,
             updated_at: value.updated_at,
@@ -110,5 +151,37 @@ impl CustomFieldResponse {
             .map_err(|e| crate::custom_tables::field_type::FieldTypeError::UnsupportedType(e.to_string()))?;
 
         field_type.validate_props(&self.props)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relation_metadata_request_accepts_field_groups_and_null() {
+        let payload: UpdateCustomTableRelationMetadataRequest =
+            serde_json::from_value(serde_json::json!({
+                "relation_display_fields": [
+                    ["63d8b63d-23fa-46d4-bb29-d4ca945a3e48", "7f652d61-54bf-430b-976c-aa3caecc2274"],
+                    ["cbca8c5a-ddee-4f89-9d36-2a1085544319"]
+                ],
+                "relation_filter_fields": null
+            }))
+            .unwrap();
+
+        assert_eq!(
+            payload.relation_display_fields.unwrap().len(),
+            2
+        );
+        assert_eq!(payload.relation_filter_fields, None);
+    }
+
+    #[test]
+    fn relation_metadata_request_requires_both_properties() {
+        assert!(serde_json::from_value::<UpdateCustomTableRelationMetadataRequest>(
+            serde_json::json!({ "relation_display_fields": null })
+        )
+        .is_err());
     }
 }

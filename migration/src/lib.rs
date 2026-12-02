@@ -6,6 +6,7 @@ mod m20260908_120927_create_sessions;
 mod m20260908_141942_update_user_for_connexion_system;
 mod m20261104_002005_create_table_system;
 mod m20261104_145922_hash_session_tokens;
+mod m20261201_232000_add_relation_metadata_to_custom_tables;
 
 pub struct Migrator;
 
@@ -19,6 +20,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20260908_141942_update_user_for_connexion_system::Migration),
             Box::new(m20261104_002005_create_table_system::Migration),
             Box::new(m20261104_145922_hash_session_tokens::Migration),
+            Box::new(m20261201_232000_add_relation_metadata_to_custom_tables::Migration),
         ]
     }
 }
