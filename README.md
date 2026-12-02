@@ -238,14 +238,28 @@ Ou plus simplement :
 
 ### Opérateurs supportés
 
-Les opérateurs sont définis côté type métier, et chaque type ne supporte que les comparateurs qui lui conviennent.
+Les filtres sont construits en SQL par le type du champ. Le tableau ci-dessous décrit les opérateurs actuellement implémentés pour les requêtes SQL :
 
-- `text` : `eq`, `ne`, `contains`, `starts_with`, `ends_with`, `in`
-- `number` / `decimal` : `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`
-- `boolean` : `eq`, `ne`
-- `date` / `datetime` : `eq`, `ne`, `gt`, `gte`, `lt`, `lte`
-- `select` / `relation` : `eq`, `ne`, `in`
-- `multiselect` : `eq`, `ne`, `contains`, `in`
+| Type de champ | Opérateurs SQL |
+| --- | --- |
+| `text` | `eq`, `ne`, `contains`, `starts_with`, `ends_with` |
+| `number` | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` |
+| `decimal` | Aucun pour le moment |
+| `boolean` | `eq`, `ne` |
+| `date` | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` |
+| `datetime` | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` |
+| `select` | `eq`, `ne`, `in`, `contains` |
+| `multiselect` | `eq`, `ne`, `contains`, `in` |
+| `relation` | `eq`, `ne`, `in` |
+| `uuid` | `eq`, `ne`, `in`, `contains`, `starts_with`, `ends_with` |
+| `id` | `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `contains`, `starts_with`, `ends_with` |
+| `json` | Aucun pour le moment |
+
+`in` attend un tableau de valeurs. Les autres opérateurs attendent une seule valeur. Les comparaisons `contains`, `starts_with` et `ends_with` sur `text`, `select`, `uuid` et `id` sont insensibles à la casse. Pour `multiselect`, `contains` vérifie la présence exacte d’une valeur dans le tableau JSONB ; ce n’est pas une recherche partielle dans le texte d’une option.
+
+`in` fonctionne actuellement pour `select`, `multiselect`, `relation`, `uuid` et `id`. Bien que des branches SQL existent aussi pour `text`, `number`, `boolean`, `date` et `datetime`, leur validation attend une valeur simple avant d’atteindre ces branches ; elles rejettent donc les tableaux `in`.
+
+Les champs `decimal` et `json` sont actuellement exclus des filtres SQL, même si certaines comparaisons peuvent exister dans d’autres parties du système.
 
 ### Combinaisons
 
