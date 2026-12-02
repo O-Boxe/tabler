@@ -204,10 +204,14 @@ DELETE /custom-fields/{field_uuid}
 ```http
 GET /custom-tables/{uuid}/records
 POST /custom-tables/{uuid}/records
+DELETE /custom-tables/{uuid}/records
 GET /custom-tables/{uuid}/records/{record_uuid}
 PUT /custom-tables/{uuid}/records/{record_uuid}
 DELETE /custom-tables/{uuid}/records/{record_uuid}
+DELETE /custom-tables/{uuid}/fields/{field_uuid}/values
 ```
+
+`DELETE /custom-tables/{uuid}/records` supprime tous les enregistrements de la table sans réinitialiser la séquence des identifiants. `DELETE /custom-tables/{uuid}/fields/{field_uuid}/values` met à `NULL` toutes les valeurs d’un champ facultatif ; la requête est refusée pour un champ obligatoire ou le champ `id`.
 
 ## Système de filtres
 

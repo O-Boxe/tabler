@@ -1720,4 +1720,93 @@ mod tests {
             .await
             .expect("table cleanup should succeed");
     }
+
+    #[tokio::test]
+    async fn optional_field_values_and_all_table_records_can_be_cleared() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db);
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository);
+
+        let table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("clear_records_{}", uuid::Uuid::new_v4()),
+                singular_name: "record".to_string(),
+                symbol: "R".to_string(),
+            })
+            .await
+            .expect("create custom table should succeed");
+
+        let optional_field = service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "optional_note".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(false),
+                    props: None,
+                },
+            )
+            .await
+            .expect("optional field should be created");
+        let required_field = service
+            .create_field(
+                table.uuid,
+                CreateCustomFieldRequest {
+                    name: "required_note".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: None,
+                },
+            )
+            .await
+            .expect("required field should be created");
+
+        records
+            .create_record(
+                table.uuid,
+                json!({
+                    "optional_note": "clear me",
+                    "required_note": "keep required fields valid"
+                }),
+            )
+            .await
+            .expect("record should be created");
+
+        records
+            .clear_field_values(table.uuid, optional_field.uuid)
+            .await
+            .expect("optional field values should be cleared");
+        let listed = records
+            .list_records_by_table(table.uuid, None, None, None)
+            .await
+            .expect("records should remain after clearing one field");
+        assert_eq!(listed.total, 1);
+        assert_eq!(listed.records[0].values["optional_note"], serde_json::Value::Null);
+
+        assert!(records
+            .clear_field_values(table.uuid, required_field.uuid)
+            .await
+            .is_err());
+
+        records
+            .clear_records(table.uuid)
+            .await
+            .expect("all records should be cleared");
+        let listed = records
+            .list_records_by_table(table.uuid, None, None, None)
+            .await
+            .expect("empty table should still be queryable");
+        assert_eq!(listed.total, 0);
+        assert!(listed.records.is_empty());
+
+        service
+            .delete_table(table.uuid)
+            .await
+            .expect("table cleanup should succeed");
+    }
 }

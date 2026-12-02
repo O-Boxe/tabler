@@ -129,6 +129,75 @@ where
         Ok(CustomTableRecordsResponse { records, total })
     }
 
+    pub async fn clear_records(&self, table_uuid: Uuid) -> Result<(), AppError> {
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
+
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        self.repository
+            .db()
+            .execute(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("DELETE FROM {safe_table_name}"),
+            ))
+            .await
+            .map_err(AppError::from)?;
+
+        Ok(())
+    }
+
+    pub async fn clear_field_values(
+        &self,
+        table_uuid: Uuid,
+        field_uuid: Uuid,
+    ) -> Result<(), AppError> {
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let field = fields
+            .iter()
+            .find(|field| field.uuid == field_uuid)
+            .ok_or_else(|| {
+                AppError::Validation(format!(
+                    "field {} not found in table {}",
+                    field_uuid, table_uuid
+                ))
+            })?;
+
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        if field.normalized_name == "id" || field_type == FieldType::Id {
+            return Err(AppError::Validation(
+                "the id field cannot be cleared".to_string(),
+            ));
+        }
+        if field.is_required {
+            return Err(AppError::Validation(format!(
+                "required field '{}' cannot be cleared",
+                field.name
+            )));
+        }
+
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let safe_column_name = sanitize_sql_identifier(&field.normalized_name);
+        self.repository
+            .db()
+            .execute(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("UPDATE {safe_table_name} SET {safe_column_name} = NULL"),
+            ))
+            .await
+            .map_err(AppError::from)?;
+
+        Ok(())
+    }
+
     pub async fn get_record(
         &self,
         table_uuid: Uuid,

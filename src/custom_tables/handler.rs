@@ -154,6 +154,23 @@ pub async fn get_custom_table_records(
     Ok(Json(records))
 }
 
+pub async fn clear_custom_table_records(
+    State(state): State<AppState>,
+    Path(uuid): Path<Uuid>,
+) -> Result<(), AppError> {
+    state.custom_table_record_service.clear_records(uuid).await
+}
+
+pub async fn clear_custom_field_values(
+    State(state): State<AppState>,
+    Path((table_uuid, field_uuid)): Path<(Uuid, Uuid)>,
+) -> Result<(), AppError> {
+    state
+        .custom_table_record_service
+        .clear_field_values(table_uuid, field_uuid)
+        .await
+}
+
 #[derive(serde::Deserialize, Default)]
 pub struct CustomTableRecordsQuery {
     #[serde(default, rename = "$filters")]
