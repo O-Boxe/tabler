@@ -4,6 +4,7 @@ use std::{
 };
 
 use serde_json::Value;
+use ::uuid::Uuid;
 
 use super::field_type::{FieldFilterOperator, FieldType, FieldTypeError};
 
@@ -17,6 +18,7 @@ pub mod json;
 pub mod multiselect;
 pub mod number;
 pub mod relation;
+pub mod relation_multiple;
 pub mod select;
 pub mod text;
 pub mod uuid;
@@ -62,6 +64,10 @@ pub trait FieldTypeDefinition: Send + Sync {
 
     fn after_delete(&self, _props: &Value) -> Result<(), FieldTypeError> {
         Ok(())
+    }
+
+    fn cleanup_field_data_sql(&self, _field_uuid: Uuid) -> Option<String> {
+        None
     }
 
     fn before_record_create(
@@ -166,6 +172,7 @@ pub fn all_field_types() -> &'static [FieldType] {
         FieldType::MultiSelect,
         FieldType::Json,
         FieldType::Relation,
+        FieldType::RelationMultiple,
         FieldType::Uuid,
         FieldType::Id,
     ]
@@ -200,6 +207,10 @@ pub fn ensure_default_registry() {
         registry.insert("multiselect".to_string(), Arc::new(multiselect::MultiSelectFieldType));
         registry.insert("json".to_string(), Arc::new(json::JsonFieldType));
         registry.insert("relation".to_string(), Arc::new(relation::RelationFieldType));
+        registry.insert(
+            "relation_multiple".to_string(),
+            Arc::new(relation_multiple::RelationMultipleFieldType),
+        );
         registry.insert("uuid".to_string(), Arc::new(uuid::UuidFieldType));
         registry.insert("id".to_string(), Arc::new(id::IdFieldType));
     }

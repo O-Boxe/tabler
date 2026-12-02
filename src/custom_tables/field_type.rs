@@ -2,6 +2,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::custom_tables::field_types::{
     definition_for, ensure_default_registry, get_field_definition,
@@ -80,6 +81,7 @@ pub enum FieldType {
     MultiSelect,
     Json,
     Relation,
+    RelationMultiple,
     Uuid,
     Id,
 }
@@ -130,6 +132,7 @@ impl FieldTypeRegistry {
                 "multiselect" => Ok(FieldType::MultiSelect),
                 "json" => Ok(FieldType::Json),
                 "relation" => Ok(FieldType::Relation),
+                "relation_multiple" => Ok(FieldType::RelationMultiple),
                 "uuid" => Ok(FieldType::Uuid),
                 "id" => Ok(FieldType::Id),
                 _ => Err(FieldTypeError::UnsupportedType(name.to_string())),
@@ -192,6 +195,7 @@ impl FieldType {
             Self::MultiSelect => "multiselect",
             Self::Json => "json",
             Self::Relation => "relation",
+            Self::RelationMultiple => "relation_multiple",
             Self::Uuid => "uuid",
             Self::Id => "id",
         }
@@ -231,6 +235,7 @@ impl FieldType {
                 FieldFilterOperator::Ne,
                 FieldFilterOperator::In,
             ],
+            Self::RelationMultiple => &[FieldFilterOperator::Contains, FieldFilterOperator::In],
             Self::Uuid => &[
                 FieldFilterOperator::Eq,
                 FieldFilterOperator::Ne,
@@ -291,6 +296,10 @@ impl FieldType {
 
     pub fn after_delete(&self, props: &Value) -> Result<(), FieldTypeError> {
         definition_for(*self).after_delete(props)
+    }
+
+    pub fn cleanup_field_data_sql(&self, field_uuid: Uuid) -> Option<String> {
+        definition_for(*self).cleanup_field_data_sql(field_uuid)
     }
 
     pub fn before_record_create(
@@ -397,6 +406,7 @@ impl FromStr for FieldType {
             "multiselect" => Ok(Self::MultiSelect),
             "json" => Ok(Self::Json),
             "relation" => Ok(Self::Relation),
+            "relation_multiple" => Ok(Self::RelationMultiple),
             "uuid" => Ok(Self::Uuid),
             "id" => Ok(Self::Id),
             _ => Err(FieldTypeError::UnsupportedType(value.to_string())),

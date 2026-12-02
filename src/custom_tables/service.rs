@@ -374,6 +374,15 @@ where
                 "the id field type cannot be changed after creation".to_string(),
             ));
         }
+        if (current_type == FieldType::RelationMultiple
+            || field_type == Some(FieldType::RelationMultiple))
+            && field_type.is_some_and(|next_type| next_type != current_type)
+        {
+            return Err(AppError::Validation(
+                "relation_multiple fields cannot be converted to or from another field type"
+                    .to_string(),
+            ));
+        }
 
         let old_props = field.props.clone();
         let next_props = props.clone().unwrap_or_else(|| field.props.clone());
@@ -467,12 +476,6 @@ where
             .before_delete(&props)
             .map_err(|err| AppError::Validation(err.to_string()))?;
 
-        self.repository.delete_field(field_uuid).await?;
-
-        field_type
-            .after_delete(&props)
-            .map_err(|err| AppError::Validation(err.to_string()))?;
-
         let table = self
             .repository
             .find_table_by_uuid(field.table_uuid)
@@ -486,14 +489,32 @@ where
         let safe_table_name = sanitize_sql_identifier(&table_name);
         let safe_column_name = sanitize_sql_identifier(&field.normalized_name);
 
+        let transaction = self.repository.db().begin().await?;
+        if let Some(cleanup_sql) = field_type.cleanup_field_data_sql(field_uuid) {
+            transaction
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    cleanup_sql,
+                ))
+                .await
+                .map_err(AppError::from)?;
+        }
         self.repository
-            .db()
+            .delete_field(&transaction, field_uuid)
+            .await
+            .map_err(AppError::from)?;
+        transaction
             .execute(Statement::from_string(
                 DatabaseBackend::Postgres,
                 format!("ALTER TABLE {safe_table_name} DROP COLUMN IF EXISTS {safe_column_name};"),
             ))
             .await
             .map_err(AppError::from)?;
+        transaction.commit().await.map_err(AppError::from)?;
+
+        field_type
+            .after_delete(&props)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
 
         Ok(())
     }
@@ -971,7 +992,7 @@ mod tests {
         dto::CreateCustomTableRequest, records::CustomTableRecordService,
         repository::SeaOrmCustomTableRepository,
     };
-    use sea_orm::Database;
+    use sea_orm::{ConnectionTrait, Database, DatabaseBackend, Statement};
     use serde_json::json;
 
     async fn test_db() -> sea_orm::DatabaseConnection {
@@ -1808,5 +1829,442 @@ mod tests {
             .delete_table(table.uuid)
             .await
             .expect("table cleanup should succeed");
+    }
+
+    #[tokio::test]
+    async fn relation_filters_match_related_fields_and_preserve_id_equality() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db);
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository);
+
+        let people_table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("relation_filter_people_{}", uuid::Uuid::new_v4()),
+                singular_name: "person".to_string(),
+                symbol: "P".to_string(),
+            })
+            .await
+            .expect("create related table should succeed");
+        let name_field = service
+            .create_field(
+                people_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "full_name".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: None,
+                },
+            )
+            .await
+            .expect("related name field should be created");
+        let _private_field = service
+            .create_field(
+                people_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "private_note".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(false),
+                    props: None,
+                },
+            )
+            .await
+            .expect("second related field should be created");
+
+        service
+            .update_relation_metadata(
+                people_table.uuid,
+                UpdateCustomTableRelationMetadataRequest {
+                    relation_display_fields: None,
+                    relation_filter_fields: Some(vec![name_field.uuid]),
+                },
+            )
+            .await
+            .expect("related filter field should be configured");
+
+        let person = records
+            .create_record(people_table.uuid, json!({ "full_name": "Alice Martin" }))
+            .await
+            .expect("related record should be created");
+
+        let orders_table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("relation_filter_orders_{}", uuid::Uuid::new_v4()),
+                singular_name: "order".to_string(),
+                symbol: "O".to_string(),
+            })
+            .await
+            .expect("create source table should succeed");
+        service
+            .create_field(
+                orders_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "person".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Relation,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: Some(json!({ "table_uuid": people_table.uuid })),
+                },
+            )
+            .await
+            .expect("relation field should be created");
+        records
+            .create_record(
+                orders_table.uuid,
+                json!({ "person": person.id }),
+            )
+            .await
+            .expect("source record should be created");
+
+        let by_related_field = records
+            .list_records_by_table(
+                orders_table.uuid,
+                Some(json!({
+                    "person": {
+                        "full_name": { "contains": "alice" }
+                    }
+                })),
+                None,
+                None,
+            )
+            .await
+            .expect("related field filter should run in SQL");
+        assert_eq!(by_related_field.total, 1);
+
+        let by_related_id = records
+            .list_records_by_table(
+                orders_table.uuid,
+                Some(json!({ "person": { "eq": person.id } })),
+                None,
+                None,
+            )
+            .await
+            .expect("relation equality filter should still work");
+        assert_eq!(by_related_id.total, 1);
+
+        assert!(records
+            .list_records_by_table(
+                orders_table.uuid,
+                Some(json!({
+                    "person": {
+                        "private_note": { "contains": "secret" }
+                    }
+                })),
+                None,
+                None,
+            )
+            .await
+            .is_err());
+
+        service
+            .delete_table(orders_table.uuid)
+            .await
+            .expect("source table cleanup should succeed");
+        service
+            .delete_table(people_table.uuid)
+            .await
+            .expect("related table cleanup should succeed");
+
+    }
+
+    #[tokio::test]
+    async fn relation_multiple_round_trips_and_filters_linked_records() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository);
+
+        let people_table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("relation_multiple_people_{}", uuid::Uuid::new_v4()),
+                singular_name: "person".to_string(),
+                symbol: "P".to_string(),
+            })
+            .await
+            .expect("related table should be created");
+        let name_field = service
+            .create_field(
+                people_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "name".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: None,
+                },
+            )
+            .await
+            .expect("related name field should be created");
+        service
+            .update_relation_metadata(
+                people_table.uuid,
+                UpdateCustomTableRelationMetadataRequest {
+                    relation_display_fields: None,
+                    relation_filter_fields: Some(vec![name_field.uuid]),
+                },
+            )
+            .await
+            .expect("related filter field should be configured");
+
+        let alice = records
+            .create_record(people_table.uuid, json!({ "name": "Alice Martin" }))
+            .await
+            .expect("Alice should be created");
+        let bob = records
+            .create_record(people_table.uuid, json!({ "name": "Bob Martin" }))
+            .await
+            .expect("Bob should be created");
+        let alice_id = alice.id.as_i64().expect("Alice ID should be numeric");
+        let bob_id = bob.id.as_i64().expect("Bob ID should be numeric");
+
+        let source_table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("relation_multiple_source_{}", uuid::Uuid::new_v4()),
+                singular_name: "source".to_string(),
+                symbol: "S".to_string(),
+            })
+            .await
+            .expect("source table should be created");
+        service
+            .create_field(
+                source_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "label".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(true),
+                    props: None,
+                },
+            )
+            .await
+            .expect("required parent field should be created");
+        let people_field = service
+            .create_field(
+                source_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "people".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::RelationMultiple,
+                    is_unique: Some(false),
+                    is_required: Some(false),
+                    props: Some(json!({ "table_uuid": people_table.uuid })),
+                },
+            )
+            .await
+            .expect("relation_multiple field should be created");
+
+        let failed_nested_create = records
+            .create_record(
+                source_table.uuid,
+                json!({ "people": [{ "name": "Rolled back" }] }),
+            )
+            .await;
+        assert!(failed_nested_create.is_err());
+        let related_after_rollback = records
+            .list_records_by_table(people_table.uuid, None, None, None)
+            .await
+            .expect("related table should remain queryable after rollback");
+        assert_eq!(related_after_rollback.total, 2);
+
+        let source_record = records
+            .create_record(
+                source_table.uuid,
+                json!({ "label": "Parent", "people": [alice_id, bob_id] }),
+            )
+            .await
+            .expect("linked record should be created");
+        assert_eq!(source_record.values["people"], json!([alice_id, bob_id]));
+
+        let contains_filter = records
+            .list_records_by_table(
+                source_table.uuid,
+                Some(json!({ "people": { "contains": alice_id } })),
+                None,
+                None,
+            )
+            .await
+            .expect("contains filter should use relation links");
+        assert_eq!(contains_filter.total, 1);
+
+        let in_filter = records
+            .list_records_by_table(
+                source_table.uuid,
+                Some(json!({ "people": { "in": [bob_id] } })),
+                None,
+                None,
+            )
+            .await
+            .expect("in filter should use relation links");
+        assert_eq!(in_filter.total, 1);
+
+        let nested_filter = records
+            .list_records_by_table(
+                source_table.uuid,
+                Some(json!({
+                    "people": {
+                        "name": { "contains": "alice" }
+                    }
+                })),
+                None,
+                None,
+            )
+            .await
+            .expect("nested filter should match any linked record");
+        assert_eq!(nested_filter.total, 1);
+
+        let updated = records
+            .update_record(
+                source_table.uuid,
+                source_record.id.to_string(),
+                json!({ "people": [bob_id] }),
+            )
+            .await
+            .expect("relation links should update");
+        assert_eq!(updated.values["people"], json!([bob_id]));
+
+        let removed_link_filter = records
+            .list_records_by_table(
+                source_table.uuid,
+                Some(json!({ "people": { "contains": alice_id } })),
+                None,
+                None,
+            )
+            .await
+            .expect("updated relation link should be reflected in filters");
+        assert_eq!(removed_link_filter.total, 0);
+
+        assert!(records
+            .update_record(
+                source_table.uuid,
+                source_record.id.to_string(),
+                json!({
+                    "people": [{ "id": alice_id, "name": "Unauthorized edit" }]
+                }),
+            )
+            .await
+            .is_err());
+        let unchanged_alice = records
+            .get_record(people_table.uuid, alice_id.to_string())
+            .await
+            .expect("unlinked person should remain available");
+        assert_eq!(unchanged_alice.values["name"], "Alice Martin");
+
+        let updated_through_relation = records
+            .update_record(
+                source_table.uuid,
+                source_record.id.to_string(),
+                json!({
+                    "people": [{ "id": bob_id, "name": "Robert Martin" }]
+                }),
+            )
+            .await
+            .expect("linked record should be editable through the relation");
+        assert_eq!(updated_through_relation.values["people"], json!([bob_id]));
+        let updated_person = records
+            .get_record(people_table.uuid, bob_id.to_string())
+            .await
+            .expect("updated related record should be returned");
+        assert_eq!(updated_person.values["name"], "Robert Martin");
+
+        records
+            .clear_field_values(source_table.uuid, people_field.uuid)
+            .await
+            .expect("optional relation_multiple values should clear");
+        let cleared = records
+            .get_record(source_table.uuid, source_record.id.to_string())
+            .await
+            .expect("cleared relation_multiple record should still be available");
+        assert_eq!(cleared.values["people"], serde_json::Value::Null);
+        let cleared_link_filter = records
+            .list_records_by_table(
+                source_table.uuid,
+                Some(json!({ "people": { "contains": bob_id } })),
+                None,
+                None,
+            )
+            .await
+            .expect("cleared relation links should no longer match");
+        assert_eq!(cleared_link_filter.total, 0);
+
+        let created_from_relation = records
+            .create_record(
+                source_table.uuid,
+                json!({
+                    "label": "Created from relation",
+                    "people": [{ "name": "Charlie Martin" }]
+                }),
+            )
+            .await
+            .expect("relation object should create and link a related record");
+        let created_person_id = created_from_relation.values["people"][0]
+            .as_i64()
+            .expect("new related ID should be numeric");
+        let created_person = records
+            .get_record(people_table.uuid, created_person_id.to_string())
+            .await
+            .expect("new related record should exist");
+        assert_eq!(created_person.values["name"], "Charlie Martin");
+
+        assert!(
+            records
+                .create_record(
+                    source_table.uuid,
+                    json!({ "label": "Duplicate", "people": [alice_id, alice_id] }),
+                )
+                .await
+                .is_err()
+        );
+
+        let link_count = db
+            .query_one(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!(
+                    "SELECT COUNT(*) AS count FROM relation_multiple_values WHERE field_uuid = '{}'",
+                    people_field.uuid
+                ),
+            ))
+            .await
+            .expect("relation link count should be queried")
+            .expect("relation link count should be returned");
+        let link_count: i64 = link_count
+            .try_get("", "count")
+            .expect("relation link count should be an integer");
+        assert_eq!(link_count, 1);
+
+        service
+            .delete_field(people_field.uuid)
+            .await
+            .expect("deleting relation_multiple field should remove its links");
+        let remaining_links = db
+            .query_one(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!(
+                    "SELECT COUNT(*) AS count FROM relation_multiple_values WHERE field_uuid = '{}'",
+                    people_field.uuid
+                ),
+            ))
+            .await
+            .expect("remaining relation links should be queried")
+            .expect("remaining relation link count should be returned");
+        let remaining_links: i64 = remaining_links
+            .try_get("", "count")
+            .expect("remaining relation link count should be an integer");
+        assert_eq!(remaining_links, 0);
+
+        service
+            .delete_table(source_table.uuid)
+            .await
+            .expect("source table cleanup should succeed");
+        service
+            .delete_table(people_table.uuid)
+            .await
+            .expect("related table cleanup should succeed");
     }
 }

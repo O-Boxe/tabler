@@ -78,7 +78,11 @@ pub trait CustomTableRepository {
         props: Option<serde_json::Value>,
     ) -> Result<custom_table_fields::Model, sea_orm::DbErr>;
 
-    async fn delete_field(&self, uuid: Uuid) -> Result<(), sea_orm::DbErr>;
+    async fn delete_field(
+        &self,
+        transaction: &DatabaseTransaction,
+        uuid: Uuid,
+    ) -> Result<(), sea_orm::DbErr>;
 }
 
 #[derive(Clone)]
@@ -287,9 +291,13 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
         }
     }
 
-    async fn delete_field(&self, uuid: Uuid) -> Result<(), sea_orm::DbErr> {
+    async fn delete_field(
+        &self,
+        transaction: &DatabaseTransaction,
+        uuid: Uuid,
+    ) -> Result<(), sea_orm::DbErr> {
         custom_table_fields::Entity::delete_by_id(uuid)
-            .exec(&self.db)
+            .exec(transaction)
             .await?;
 
         Ok(())
