@@ -18,6 +18,11 @@ fictifs. Remplacez-les par les identifiants retournés par l'API.
 | `PUT` | `/custom-tables/{uuid}` | Modifie les propriétés de la table |
 | `DELETE` | `/custom-tables/{uuid}` | Supprime la table |
 | `PUT` | `/custom-tables/{uuid}/relation-metadata` | Remplace les métadonnées relationnelles |
+| `GET` | `/custom-tables/{table_uuid}/views` | Liste les vues d'enregistrements |
+| `POST` | `/custom-tables/{table_uuid}/views` | Crée une vue |
+| `GET` | `/custom-tables/{table_uuid}/views/{view_uuid}` | Lit une vue |
+| `PUT` | `/custom-tables/{table_uuid}/views/{view_uuid}` | Remplace partiellement le nom et/ou la mise en page |
+| `DELETE` | `/custom-tables/{table_uuid}/views/{view_uuid}` | Supprime une vue |
 
 Ajouter `?include=fields` aux deux routes `GET` pour inclure `custom_fields`.
 Sans cette option, `custom_fields` vaut `null`.
@@ -58,6 +63,10 @@ La création ajoute automatiquement le champ `id`. Exemple de table retournée :
   "updated_at": "2026-12-02T00:00:00Z"
 }
 ```
+
+Les vues sont associées à une table et plusieurs vues peuvent être créées pour
+la même table. Leur structure est décrite dans le
+[guide des vues d'enregistrement](views.md).
 
 ### Modifier ou supprimer une table
 

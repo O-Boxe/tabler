@@ -23,6 +23,7 @@ use crate::{
         records::CustomTableRecordService,
         repository::SeaOrmCustomTableRepository,
         service::CustomTableService,
+        views::CustomTableViewService,
     },
     users::{
         repository::{SeaOrmUserRepository},
@@ -48,6 +49,7 @@ async fn main() {
     let custom_table_repository = SeaOrmCustomTableRepository::new(db.clone());
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service = CustomTableRecordService::new(custom_table_repository.clone());
+    let custom_table_view_service = CustomTableViewService::new(custom_table_repository.clone());
 
     let repository = SeaOrmAuthRepository::new(db.clone());
     let jwt_secret = std::env::var("JWT_SECRET").expect("JWT_SECRET must be set");
@@ -60,6 +62,7 @@ async fn main() {
         user_service,
         custom_table_service,
         custom_table_record_service,
+        custom_table_view_service,
     };
 
     let cors = CorsLayer::new()

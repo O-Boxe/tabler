@@ -45,7 +45,8 @@ cargo run --manifest-path migration/Cargo.toml -- status
 
 Appliquez les migrations avant de lancer les routes qui dépendent du schéma
 correspondant. Par exemple, `relation_multiple` nécessite la table
-`relation_multiple_values` et ses index.
+`relation_multiple_values` et ses index. Les vues d'enregistrement nécessitent
+la table `custom_table_views`.
 
 Les custom tables créées par l'API sont différentes des migrations :
 

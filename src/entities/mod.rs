@@ -4,5 +4,6 @@ pub mod prelude;
 
 pub mod custom_table_fields;
 pub mod custom_tables;
+pub mod custom_table_views;
 pub mod sessions;
 pub mod users;

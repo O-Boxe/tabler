@@ -10,7 +10,7 @@ pub static DATETIME_FIELD_TYPE: DateTimeFieldType = DateTimeFieldType;
 
 impl FieldTypeDefinition for DateTimeFieldType {
     fn name(&self) -> &'static str {
-        "datetime"
+        "date_time"
     }
 
     fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {

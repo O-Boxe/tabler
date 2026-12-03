@@ -8,12 +8,13 @@ use crate::{
         field_type::{FieldLifecycleEvent, FieldType, FieldTypeRegistry},
         repository::CustomTableRepository,
     },
-    entities::custom_table_fields,
+    entities::{custom_table_fields, custom_table_views},
     error::AppError,
+    custom_tables::views::{layout_references_field, validate_layout},
 };
 use sea_orm::{
-    sqlx, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr, RuntimeErr, SqlxError,
-    Statement, TransactionTrait,
+    sqlx, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr, EntityTrait,
+    QueryFilter, RuntimeErr, SqlxError, Statement, TransactionTrait,
 };
 use std::ops::Deref;
 
@@ -411,6 +412,39 @@ where
         let previous_field = field.clone();
         let target_required = is_required.unwrap_or(field.is_required);
 
+        if field_type.is_some() || props.is_some() {
+            let mut next_fields = self
+                .repository
+                .list_fields_by_table_uuid(field.table_uuid)
+                .await?;
+            let next_field = next_fields
+                .iter_mut()
+                .find(|candidate| candidate.uuid == field_uuid)
+                .ok_or_else(|| {
+                    AppError::Validation(format!("field {} not found", field_uuid))
+                })?;
+            if let Some(next_type) = field_type {
+                next_field.r#type = next_type.as_str().to_string();
+            }
+            if let Some(next_props) = &props {
+                next_field.props = next_props.clone();
+            }
+
+            let views = custom_table_views::Entity::find()
+                .filter(custom_table_views::Column::TableUuid.eq(field.table_uuid))
+                .all(self.repository.db())
+                .await
+                .map_err(AppError::from)?;
+            for view in views {
+                validate_layout(&view.layout, &next_fields).map_err(|error| {
+                    AppError::Validation(format!(
+                        "field update would invalidate saved view '{}': {}",
+                        view.name, error
+                    ))
+                })?;
+            }
+        }
+
         if target_required && !field.is_required {
             self.ensure_required_field_is_safe_for_table(
                 field.table_uuid,
@@ -465,6 +499,20 @@ where
         if field.normalized_name == "id" {
             return Err(AppError::Validation(
                 "the id field cannot be deleted".to_string(),
+            ));
+        }
+
+        let views = custom_table_views::Entity::find()
+            .filter(custom_table_views::Column::TableUuid.eq(field.table_uuid))
+            .all(self.repository.db())
+            .await
+            .map_err(AppError::from)?;
+        if views
+            .iter()
+            .any(|view| layout_references_field(&view.layout, field_uuid))
+        {
+            return Err(AppError::Validation(
+                "field is referenced by a saved view; update or delete that view first".to_string(),
             ));
         }
 

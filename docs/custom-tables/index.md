@@ -10,7 +10,8 @@ enregistrements avec l'API HTTP.
 2. [Types de champs](field-types.md) — valeurs acceptées et propriétés.
 3. [Filtres](filters.md) — filtrage SQL, pagination et opérateurs.
 4. [Relations](relations.md) — relations simples, multiples et entrées imbriquées.
-5. [Configuration et migrations](operations.md) — environnement, migrations SeaORM et lancement.
+5. [Vues d'enregistrement](views.md) — mise en page et composants associés aux champs.
+6. [Configuration et migrations](operations.md) — environnement, migrations SeaORM et lancement.
 
 ## Modèle de données
 

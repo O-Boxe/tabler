@@ -4,8 +4,43 @@ use uuid::Uuid;
 
 use crate::{
     custom_tables::field_type::FieldType,
-    entities::{custom_table_fields, custom_tables},
+    entities::{custom_table_fields, custom_table_views, custom_tables},
 };
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CreateCustomTableViewRequest {
+    pub name: String,
+    pub layout: serde_json::Value,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct UpdateCustomTableViewRequest {
+    pub name: Option<String>,
+    pub layout: Option<serde_json::Value>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct CustomTableViewResponse {
+    pub uuid: Uuid,
+    pub table_uuid: Uuid,
+    pub name: String,
+    pub layout: serde_json::Value,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
+    pub updated_at: chrono::DateTime<chrono::FixedOffset>,
+}
+
+impl From<custom_table_views::Model> for CustomTableViewResponse {
+    fn from(value: custom_table_views::Model) -> Self {
+        Self {
+            uuid: value.uuid,
+            table_uuid: value.table_uuid,
+            name: value.name,
+            layout: value.layout,
+            created_at: value.created_at,
+            updated_at: value.updated_at,
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CreateCustomTableRequest {

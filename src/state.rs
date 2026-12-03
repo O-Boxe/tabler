@@ -6,6 +6,7 @@ use crate::{
         records::CustomTableRecordService,
         repository::SeaOrmCustomTableRepository,
         service::CustomTableService,
+        views::CustomTableViewService,
     },
     users::{repository::SeaOrmUserRepository, service::UserService},
 };
@@ -17,4 +18,5 @@ pub struct AppState {
     pub user_service: UserService<SeaOrmUserRepository>,
     pub custom_table_service: CustomTableService<SeaOrmCustomTableRepository>,
     pub custom_table_record_service: CustomTableRecordService<SeaOrmCustomTableRepository>,
+    pub custom_table_view_service: CustomTableViewService<SeaOrmCustomTableRepository>,
 }

@@ -7,8 +7,9 @@ use uuid::Uuid;
 use crate::{
     custom_tables::{
         dto::{
-            CreateCustomFieldRequest, CreateCustomTableRequest,
+            CreateCustomFieldRequest, CreateCustomTableRequest, CreateCustomTableViewRequest,
             UpdateCustomTableRelationMetadataRequest, UpdateCustomTableRequest,
+            UpdateCustomTableViewRequest,
         },
         field_type::FieldType,
         records::{CustomTableRecordResponse, CustomTableRecordsResponse},
@@ -86,6 +87,59 @@ pub async fn update_custom_table_relation_metadata(
         .update_relation_metadata(uuid, payload)
         .await?;
     Ok(Json(table))
+}
+
+pub async fn get_custom_table_views(
+    State(state): State<AppState>,
+    Path(table_uuid): Path<Uuid>,
+) -> Result<Json<Vec<crate::custom_tables::dto::CustomTableViewResponse>>, AppError> {
+    let views = state.custom_table_view_service.list_views(table_uuid).await?;
+    Ok(Json(views))
+}
+
+pub async fn create_custom_table_view(
+    State(state): State<AppState>,
+    Path(table_uuid): Path<Uuid>,
+    Json(payload): Json<CreateCustomTableViewRequest>,
+) -> Result<Json<crate::custom_tables::dto::CustomTableViewResponse>, AppError> {
+    let view = state
+        .custom_table_view_service
+        .create_view(table_uuid, payload)
+        .await?;
+    Ok(Json(view))
+}
+
+pub async fn get_custom_table_view(
+    State(state): State<AppState>,
+    Path((table_uuid, view_uuid)): Path<(Uuid, Uuid)>,
+) -> Result<Json<crate::custom_tables::dto::CustomTableViewResponse>, AppError> {
+    let view = state
+        .custom_table_view_service
+        .get_view(table_uuid, view_uuid)
+        .await?;
+    Ok(Json(view))
+}
+
+pub async fn update_custom_table_view(
+    State(state): State<AppState>,
+    Path((table_uuid, view_uuid)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<UpdateCustomTableViewRequest>,
+) -> Result<Json<crate::custom_tables::dto::CustomTableViewResponse>, AppError> {
+    let view = state
+        .custom_table_view_service
+        .update_view(table_uuid, view_uuid, payload)
+        .await?;
+    Ok(Json(view))
+}
+
+pub async fn delete_custom_table_view(
+    State(state): State<AppState>,
+    Path((table_uuid, view_uuid)): Path<(Uuid, Uuid)>,
+) -> Result<(), AppError> {
+    state
+        .custom_table_view_service
+        .delete_view(table_uuid, view_uuid)
+        .await
 }
 
 pub async fn delete_custom_table(

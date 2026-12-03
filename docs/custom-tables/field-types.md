@@ -11,9 +11,9 @@ Les filtres sont documentés séparément dans [Filtres](filters.md).
 | `decimal` | `NUMERIC(precision, scale)` | nombre | `precision` par défaut `18`, `scale` par défaut `2`; `min` et `max` sont validés comme props mais ne sont pas appliqués aux valeurs actuellement |
 | `boolean` | `BOOLEAN` | booléen | Pas de prop spécifique |
 | `date` | `DATE` | chaîne `YYYY-MM-DD` | Pas de prop spécifique |
-| `datetime` | `TIMESTAMPTZ` | chaîne RFC3339 avec fuseau | Pas de prop spécifique |
+| `date_time` | `TIMESTAMPTZ` | chaîne RFC3339 avec fuseau | Pas de prop spécifique |
 | `select` | `TEXT` | valeur d'option | `options` requis |
-| `multiselect` | `JSONB` | tableau de valeurs d'option | `options` requis |
+| `multi_select` | `JSONB` | tableau de valeurs d'option | `options` requis |
 | `json` | `JSONB` | toute valeur JSON | Pas de validation de forme spécifique |
 | `relation` | `BIGINT` | ID entier positif ou `null` | `table_uuid` requis |
 | `relation_multiple` | `JSONB` | tableau d'IDs, objet `null` ou objets imbriqués en écriture | `table_uuid` requis; IDs positifs et sans doublons |
@@ -62,7 +62,7 @@ SQL, par exemple `nom_complet`, `date_creation` ou `client_id`.
 
 ## Types avec options
 
-`select` et `multiselect` exigent une propriété `options`, qui doit être un
+`select` et `multi_select` exigent une propriété `options`, qui doit être un
 tableau de chaînes ou d'objets :
 
 ```json
@@ -84,7 +84,7 @@ chaînes simples sont également acceptées comme options :
 ```
 
 Avec `select`, fournissez une seule option, par exemple `"client"`. Avec
-`multiselect`, fournissez un tableau, par exemple `["client", "vip"]`.
+`multi_select`, fournissez un tableau, par exemple `["client", "vip"]`.
 
 ## Types de relation
 

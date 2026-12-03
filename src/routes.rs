@@ -5,10 +5,12 @@ use axum::Router;
 use crate::auth::handler::{get_session, login, logout, refresh};
 use crate::custom_tables::handler::{
     clear_custom_field_values, clear_custom_table_records, create_custom_field,
-    create_custom_table, create_custom_table_record, delete_custom_field, delete_custom_table,
-    delete_custom_table_record, get_custom_table, get_custom_table_fields, get_custom_table_record,
-    get_custom_table_records, get_custom_tables, update_custom_field, update_custom_table,
-    update_custom_table_relation_metadata, update_custom_table_record,
+    create_custom_table, create_custom_table_record, create_custom_table_view,
+    delete_custom_field, delete_custom_table, delete_custom_table_record,
+    delete_custom_table_view, get_custom_table, get_custom_table_fields, get_custom_table_record,
+    get_custom_table_records, get_custom_table_view, get_custom_table_views, get_custom_tables,
+    update_custom_field, update_custom_table, update_custom_table_relation_metadata,
+    update_custom_table_record, update_custom_table_view,
 };
 use crate::state::AppState;
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
@@ -38,6 +40,16 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route(
             "/custom-tables/{uuid}/relation-metadata",
             put(update_custom_table_relation_metadata),
+        )
+        .route(
+            "/custom-tables/{table_uuid}/views",
+            get(get_custom_table_views).post(create_custom_table_view),
+        )
+        .route(
+            "/custom-tables/{table_uuid}/views/{view_uuid}",
+            get(get_custom_table_view)
+                .put(update_custom_table_view)
+                .delete(delete_custom_table_view),
         )
         .route(
             "/custom-tables/{uuid}/fields",

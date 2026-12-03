@@ -77,9 +77,9 @@ champ à `null` n'est pas pris en charge.
 | `decimal` | Aucun actuellement |
 | `boolean` | `eq`, `ne` |
 | `date` | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` |
-| `datetime` | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` |
+| `date_time` | `eq`, `ne`, `gt`, `gte`, `lt`, `lte` |
 | `select` | `eq`, `ne`, `in`, `contains` |
-| `multiselect` | `eq`, `ne`, `contains`, `in` |
+| `multi_select` | `eq`, `ne`, `contains`, `in` |
 | `json` | Aucun actuellement |
 | `relation` | `eq`, `ne`, `in`, ou filtre imbriqué |
 | `relation_multiple` | `contains`, `in`, ou filtre imbriqué |
@@ -88,7 +88,7 @@ champ à `null` n'est pas pris en charge.
 
 Les opérateurs `in` n'acceptent pas actuellement tous les types pour lesquels
 une branche SQL existe : ils sont notamment rejetés pour `text`, `number`,
-`boolean`, `date` et `datetime`. `decimal` et `json` n'ont pas de générateur de
+`boolean`, `date` et `date_time`. `decimal` et `json` n'ont pas de générateur de
 filtre SQL opérationnel.
 
 ## Sens précis des opérateurs
@@ -98,7 +98,7 @@ filtre SQL opérationnel.
 - Pour `select`, `contains` est une recherche partielle insensible à la casse
   sur la valeur texte de l'option. `in` vérifie si la valeur est dans le tableau
   transmis.
-- Pour `multiselect`, `contains` vérifie la présence exacte d'une valeur dans
+- Pour `multi_select`, `contains` vérifie la présence exacte d'une valeur dans
   le tableau JSONB. Un scalaire vérifie un élément; un tableau avec plusieurs
   éléments vérifie qu'ils sont tous présents. `eq` et `ne` comparent le tableau
   entier. `in` réussit lorsqu'au moins l'une des valeurs fournies est présente.

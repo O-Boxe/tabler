@@ -202,9 +202,9 @@ pub fn ensure_default_registry() {
         registry.insert("decimal".to_string(), Arc::new(decimal::DecimalFieldType));
         registry.insert("boolean".to_string(), Arc::new(boolean::BooleanFieldType));
         registry.insert("date".to_string(), Arc::new(date::DateFieldType));
-        registry.insert("datetime".to_string(), Arc::new(datetime::DateTimeFieldType));
+        registry.insert("date_time".to_string(), Arc::new(datetime::DateTimeFieldType));
         registry.insert("select".to_string(), Arc::new(select::SelectFieldType));
-        registry.insert("multiselect".to_string(), Arc::new(multiselect::MultiSelectFieldType));
+        registry.insert("multi_select".to_string(), Arc::new(multiselect::MultiSelectFieldType));
         registry.insert("json".to_string(), Arc::new(json::JsonFieldType));
         registry.insert("relation".to_string(), Arc::new(relation::RelationFieldType));
         registry.insert(

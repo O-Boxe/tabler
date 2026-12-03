@@ -16,6 +16,7 @@ enregistrements. Les migrations sont gérées par SeaORM.
 | [Types de champs](docs/custom-tables/field-types.md) | Types SQL, valeurs, options et validation |
 | [Filtres](docs/custom-tables/filters.md) | Syntaxe, opérateurs effectifs et filtres relationnels |
 | [Relations](docs/custom-tables/relations.md) | Métadonnées, payloads imbriqués et transactions |
+| [Vues d'enregistrement](docs/custom-tables/views.md) | Vues multiples par table, composants imbriqués et étapes `select` |
 | [Configuration et migrations](docs/custom-tables/operations.md) | Variables d'environnement, migrations SeaORM et lancement |
 
 ## À retenir

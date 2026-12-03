@@ -10,7 +10,7 @@ pub static MULTISELECT_FIELD_TYPE: MultiSelectFieldType = MultiSelectFieldType;
 
 impl FieldTypeDefinition for MultiSelectFieldType {
     fn name(&self) -> &'static str {
-        "multiselect"
+        "multi_select"
     }
 
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {

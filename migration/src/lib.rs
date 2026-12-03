@@ -8,6 +8,7 @@ mod m20261104_002005_create_table_system;
 mod m20261104_145922_hash_session_tokens;
 mod m20261201_232000_add_relation_metadata_to_custom_tables;
 mod m20261202_021000_add_relation_multiple_values;
+mod m20261202_214300_create_custom_table_views;
 
 pub struct Migrator;
 
@@ -23,6 +24,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261104_145922_hash_session_tokens::Migration),
             Box::new(m20261201_232000_add_relation_metadata_to_custom_tables::Migration),
             Box::new(m20261202_021000_add_relation_multiple_values::Migration),
+            Box::new(m20261202_214300_create_custom_table_views::Migration),
         ]
     }
 }
