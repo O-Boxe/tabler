@@ -77,6 +77,9 @@ pub enum FieldType {
     Boolean,
     Date,
     DateTime,
+    CreatedAt,
+    UpdatedAt,
+    Calculation,
     Select,
     MultiSelect,
     Json,
@@ -128,6 +131,9 @@ impl FieldTypeRegistry {
                 "boolean" => Ok(FieldType::Boolean),
                 "date" => Ok(FieldType::Date),
                 "date_time" => Ok(FieldType::DateTime),
+                "created_at" => Ok(FieldType::CreatedAt),
+                "updated_at" => Ok(FieldType::UpdatedAt),
+                "calculation" => Ok(FieldType::Calculation),
                 "select" => Ok(FieldType::Select),
                 "multi_select" => Ok(FieldType::MultiSelect),
                 "json" => Ok(FieldType::Json),
@@ -191,6 +197,9 @@ impl FieldType {
             Self::Boolean => "boolean",
             Self::Date => "date",
             Self::DateTime => "date_time",
+            Self::CreatedAt => "created_at",
+            Self::UpdatedAt => "updated_at",
+            Self::Calculation => "calculation",
             Self::Select => "select",
             Self::MultiSelect => "multi_select",
             Self::Json => "json",
@@ -205,6 +214,10 @@ impl FieldType {
         definition_for(*self).postgres_sql_type(props)
     }
 
+    pub fn postgres_sql_default(&self, props: &Value) -> Result<Option<String>, FieldTypeError> {
+        definition_for(*self).postgres_sql_default(props)
+    }
+
     pub fn supported_filters(&self) -> &'static [FieldFilterOperator] {
         match self {
             Self::Text => &[
@@ -215,7 +228,11 @@ impl FieldType {
                 FieldFilterOperator::EndsWith,
                 FieldFilterOperator::In,
             ],
-            Self::Number | Self::Decimal | Self::Date | Self::DateTime => &[
+            Self::Number
+            | Self::Decimal
+            | Self::Date
+            | Self::DateTime
+            => &[
                 FieldFilterOperator::Eq,
                 FieldFilterOperator::Ne,
                 FieldFilterOperator::Gt,
@@ -223,6 +240,7 @@ impl FieldType {
                 FieldFilterOperator::Lt,
                 FieldFilterOperator::Lte,
             ],
+            Self::CreatedAt | Self::UpdatedAt | Self::Calculation => &[],
             Self::Boolean => &[FieldFilterOperator::Eq, FieldFilterOperator::Ne],
             Self::Select => &[
                 FieldFilterOperator::Eq,
@@ -402,6 +420,9 @@ impl FromStr for FieldType {
             "boolean" => Ok(Self::Boolean),
             "date" => Ok(Self::Date),
             "date_time" => Ok(Self::DateTime),
+            "created_at" => Ok(Self::CreatedAt),
+            "updated_at" => Ok(Self::UpdatedAt),
+            "calculation" => Ok(Self::Calculation),
             "select" => Ok(Self::Select),
             "multi_select" => Ok(Self::MultiSelect),
             "json" => Ok(Self::Json),
@@ -496,5 +517,20 @@ mod tests {
         );
         assert!(FieldType::Id.validate_value(&serde_json::json!(1), &Value::Null).is_ok());
         assert!(FieldType::Id.validate_value(&serde_json::json!(0), &Value::Null).is_err());
+    }
+
+    #[test]
+    fn new_field_types_are_registered() {
+        assert_eq!(FieldType::from_str("created_at").unwrap(), FieldType::CreatedAt);
+        assert_eq!(FieldType::from_str("updated_at").unwrap(), FieldType::UpdatedAt);
+        assert_eq!(FieldType::from_str("calculation").unwrap(), FieldType::Calculation);
+        assert_eq!(
+            FieldType::CreatedAt.postgres_sql_type(&Value::Null).unwrap(),
+            "TIMESTAMPTZ"
+        );
+        assert_eq!(
+            FieldType::Calculation.postgres_sql_type(&Value::Null).unwrap(),
+            "DOUBLE PRECISION"
+        );
     }
 }

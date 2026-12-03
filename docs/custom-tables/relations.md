@@ -50,6 +50,13 @@ Les IDs doivent être des entiers positifs et sans doublons. Les IDs fournis
 directement doivent exister dans la table cible. La liste vide signifie
 « aucun lien »; `null` est également accepté par le type.
 
+Les props peuvent aussi activer `line_management` pour décrire un affichage en
+lignes avec plusieurs colonnes, des champs empilés et des champs masqués
+visuellement (`hidden: true`), avec la possibilité de masquer les libellés de
+colonnes et de champs. Chaque champ configuré doit appartenir à la table cible.
+Le format complet est documenté dans
+[Types de champs](field-types.md#types-de-relation).
+
 ## Créer et modifier des lignes liées en ligne
 
 Lors d'une création ou d'une mise à jour de l'enregistrement parent, chaque
@@ -115,6 +122,15 @@ La création ou mise à jour du parent et toutes les créations/mises à jour
 imbriquées réutilisent une même transaction SQL. Si une validation ou une
 opération imbriquée échoue, l'ensemble est annulé : aucun parent ni enfant
 partiel n'est conservé.
+
+Quand `line_management.enabled` vaut `true`, une mise à jour remplace aussi
+les lignes liées : tout ID présent auparavant mais absent de la nouvelle liste
+est supprimé de la table cible, dans la même transaction que la mise à jour du
+parent. La suppression passe par le traitement normal de suppression de
+l'enregistrement; ses propres relations multiples avec `line_management`
+activé sont également supprimées récursivement. Toute la cascade reste dans la
+même transaction. Ce mode convient aux lignes possédées par le parent, pas aux
+enregistrements partagés.
 
 Les valeurs ordonnées sont conservées dans la colonne `JSONB`. Les liens de
 recherche sont également indexés dans `relation_multiple_values`; les deux

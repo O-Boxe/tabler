@@ -19,10 +19,125 @@ impl FieldTypeDefinition for RelationMultipleFieldType {
             .get("table_uuid")
             .ok_or_else(|| FieldTypeError::MissingRequiredProp("table_uuid".to_string()))?;
 
-        if !table_uuid.is_string() {
+        let table_uuid = table_uuid.as_str().ok_or_else(|| {
+            FieldTypeError::InvalidProps("relation table_uuid must be a string".to_string())
+        })?;
+        if Uuid::parse_str(table_uuid).is_err() {
             return Err(FieldTypeError::InvalidProps(
-                "relation table_uuid must be a string".to_string(),
+                "relation table_uuid must be a valid UUID".to_string(),
             ));
+        }
+
+        let Some(line_management) = props.get("line_management") else {
+            return Ok(());
+        };
+        if line_management.is_null() {
+            return Ok(());
+        }
+
+        let line_management = line_management.as_object().ok_or_else(|| {
+            FieldTypeError::InvalidProps("line_management must be an object".to_string())
+        })?;
+        let enabled = line_management
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| {
+                FieldTypeError::InvalidProps(
+                    "line_management.enabled must be a boolean".to_string(),
+                )
+            })?;
+        for boolean_option in [
+            "hide_column_labels",
+            "hide_field_labels",
+            "show_row_numbers",
+        ] {
+            if line_management
+                .get(boolean_option)
+                .is_some_and(|value| !value.is_boolean())
+            {
+                return Err(FieldTypeError::InvalidProps(format!(
+                    "line_management.{boolean_option} must be a boolean"
+                )));
+            }
+        }
+
+        match line_management.get("columns") {
+            Some(columns) => {
+                let columns = columns.as_array().ok_or_else(|| {
+                    FieldTypeError::InvalidProps(
+                        "line_management.columns must be an array".to_string(),
+                    )
+                })?;
+                if enabled && columns.is_empty() {
+                    return Err(FieldTypeError::InvalidProps(
+                        "enabled line_management requires at least one column".to_string(),
+                    ));
+                }
+
+                for column in columns {
+                    let column = column.as_object().ok_or_else(|| {
+                        FieldTypeError::InvalidProps(
+                            "line_management columns must be objects".to_string(),
+                        )
+                    })?;
+                    if column
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .is_none_or(|label| label.trim().is_empty())
+                    {
+                        return Err(FieldTypeError::InvalidProps(
+                            "line_management column label must be a non-empty string".to_string(),
+                        ));
+                    }
+
+                    let fields =
+                        column
+                            .get("fields")
+                            .and_then(Value::as_array)
+                            .ok_or_else(|| {
+                                FieldTypeError::InvalidProps(
+                                    "line_management column fields must be an array".to_string(),
+                                )
+                            })?;
+                    if enabled && fields.is_empty() {
+                        return Err(FieldTypeError::InvalidProps(
+                            "enabled line_management columns must contain at least one field"
+                                .to_string(),
+                        ));
+                    }
+
+                    for field in fields {
+                        let field = field.as_object().ok_or_else(|| {
+                            FieldTypeError::InvalidProps(
+                                "line_management fields must be objects".to_string(),
+                            )
+                        })?;
+                        validate_field_uuid(field.get("field_uuid"), "field_uuid")?;
+                        if field
+                            .get("hidden")
+                            .is_some_and(|hidden| !hidden.is_boolean())
+                        {
+                            return Err(FieldTypeError::InvalidProps(
+                                "line_management field hidden must be a boolean".to_string(),
+                            ));
+                        }
+                    }
+                }
+            }
+            None if enabled => {
+                return Err(FieldTypeError::MissingRequiredProp(
+                    "line_management.columns".to_string(),
+                ));
+            }
+            None => {}
+        }
+
+        for field_prop in ["header_field_uuid", "footer_field_uuid"] {
+            if let Some(field_uuid) = line_management.get(field_prop) {
+                if !field_uuid.is_null() {
+                    validate_field_uuid(Some(field_uuid), field_prop)?;
+                }
+            }
         }
 
         Ok(())
@@ -115,5 +230,166 @@ impl FieldTypeDefinition for RelationMultipleFieldType {
                 operator.as_str()
             ))),
         }
+    }
+}
+
+pub fn configured_line_management_field_uuids(
+    props: &Value,
+) -> Result<Option<Vec<Uuid>>, FieldTypeError> {
+    let Some(line_management) = props.get("line_management") else {
+        return Ok(None);
+    };
+    if line_management.is_null() {
+        return Ok(None);
+    }
+
+    let line_management = line_management.as_object().ok_or_else(|| {
+        FieldTypeError::InvalidProps("line_management must be an object".to_string())
+    })?;
+    let mut field_uuids = Vec::new();
+
+    if let Some(columns) = line_management.get("columns") {
+        let columns = columns.as_array().ok_or_else(|| {
+            FieldTypeError::InvalidProps("line_management.columns must be an array".to_string())
+        })?;
+        for column in columns {
+            let fields = column
+                .get("fields")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    FieldTypeError::InvalidProps(
+                        "line_management column fields must be an array".to_string(),
+                    )
+                })?;
+            for field in fields {
+                field_uuids.push(parse_field_uuid(field.get("field_uuid"), "field_uuid")?);
+            }
+        }
+    }
+
+    for field_prop in ["header_field_uuid", "footer_field_uuid"] {
+        if let Some(field_uuid) = line_management.get(field_prop) {
+            if !field_uuid.is_null() {
+                field_uuids.push(parse_field_uuid(Some(field_uuid), field_prop)?);
+            }
+        }
+    }
+
+    Ok(Some(field_uuids))
+}
+
+fn validate_field_uuid(value: Option<&Value>, prop_name: &str) -> Result<(), FieldTypeError> {
+    parse_field_uuid(value, prop_name).map(|_| ())
+}
+
+fn parse_field_uuid(value: Option<&Value>, prop_name: &str) -> Result<Uuid, FieldTypeError> {
+    value
+        .and_then(Value::as_str)
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| {
+            FieldTypeError::InvalidProps(format!(
+                "line_management {prop_name} must be a valid UUID"
+            ))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn relation_props() -> Value {
+        json!({ "table_uuid": "d3937125-dd6d-418c-bc5f-586359bd8142" })
+    }
+
+    #[test]
+    fn validates_line_management_columns_and_hidden_fields() {
+        let props = json!({
+            "table_uuid": "d3937125-dd6d-418c-bc5f-586359bd8142",
+            "line_management": {
+                "enabled": true,
+                "hide_column_labels": true,
+                "hide_field_labels": true,
+                "show_row_numbers": true,
+                "columns": [{
+                    "label": "Description",
+                    "fields": [{
+                        "field_uuid": "48265144-5217-4a32-b76e-c68a1eb56651",
+                        "hidden": true
+                    }]
+                }],
+                "header_field_uuid": "48265144-5217-4a32-b76e-c68a1eb56651",
+                "footer_field_uuid": "48265144-5217-4a32-b76e-c68a1eb56651"
+            }
+        });
+
+        assert!(RelationMultipleFieldType.validate_props(&props).is_ok());
+        assert_eq!(
+            configured_line_management_field_uuids(&props).unwrap(),
+            Some(vec![
+                Uuid::parse_str("48265144-5217-4a32-b76e-c68a1eb56651").unwrap(),
+                Uuid::parse_str("48265144-5217-4a32-b76e-c68a1eb56651").unwrap(),
+                Uuid::parse_str("48265144-5217-4a32-b76e-c68a1eb56651").unwrap(),
+            ])
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_line_management_props() {
+        let mut props = relation_props();
+        props["line_management"] = json!({
+            "enabled": true,
+            "columns": [{
+                "label": "Description",
+                "fields": [{ "field_uuid": "not-a-uuid", "hidden": true }]
+            }]
+        });
+        assert!(RelationMultipleFieldType.validate_props(&props).is_err());
+
+        props["line_management"] = json!({
+            "enabled": true,
+            "columns": [{
+                "label": "Description",
+                "fields": [{
+                    "field_uuid": "48265144-5217-4a32-b76e-c68a1eb56651",
+                    "hidden": "yes"
+                }]
+            }]
+        });
+        assert!(RelationMultipleFieldType.validate_props(&props).is_err());
+
+        props["line_management"] = json!({
+            "enabled": true,
+            "hide_column_labels": "yes",
+            "columns": [{
+                "label": "Description",
+                "fields": [{
+                    "field_uuid": "48265144-5217-4a32-b76e-c68a1eb56651"
+                }]
+            }]
+        });
+        assert!(RelationMultipleFieldType.validate_props(&props).is_err());
+
+        props["line_management"] = json!({
+            "enabled": true,
+            "show_row_numbers": "yes",
+            "columns": [{
+                "label": "Description",
+                "fields": [{
+                    "field_uuid": "48265144-5217-4a32-b76e-c68a1eb56651"
+                }]
+            }]
+        });
+        assert!(RelationMultipleFieldType.validate_props(&props).is_err());
+
+        props["line_management"] = json!({ "enabled": true, "columns": [] });
+        assert!(RelationMultipleFieldType.validate_props(&props).is_err());
+    }
+
+    #[test]
+    fn relation_multiple_without_line_management_remains_valid() {
+        assert!(RelationMultipleFieldType
+            .validate_props(&relation_props())
+            .is_ok());
     }
 }

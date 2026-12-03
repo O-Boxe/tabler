@@ -30,15 +30,44 @@ impl FieldTypeDefinition for DecimalFieldType {
             }
         }
 
+        if let (Some(min), Some(max)) = (
+            props.get("min").and_then(Value::as_f64),
+            props.get("max").and_then(Value::as_f64),
+        ) {
+            if min > max {
+                return Err(FieldTypeError::InvalidProps(
+                    "decimal min must be less than or equal to max".to_string(),
+                ));
+            }
+        }
+
         Ok(())
     }
 
     fn validate_value(&self, value: &Value, props: &Value) -> Result<(), FieldTypeError> {
         self.validate_props(props)?;
 
-        if !value.is_number() {
+        let value = value.as_f64().ok_or_else(|| {
+            FieldTypeError::InvalidProps("decimal value must be numeric".to_string())
+        })?;
+
+        if props
+            .get("min")
+            .and_then(Value::as_f64)
+            .is_some_and(|min| value < min)
+        {
             return Err(FieldTypeError::InvalidProps(
-                "decimal value must be numeric".to_string(),
+                "decimal must be greater than or equal to min".to_string(),
+            ));
+        }
+
+        if props
+            .get("max")
+            .and_then(Value::as_f64)
+            .is_some_and(|max| value > max)
+        {
+            return Err(FieldTypeError::InvalidProps(
+                "decimal must be less than or equal to max".to_string(),
             ));
         }
 
@@ -93,5 +122,24 @@ impl FieldTypeDefinition for DecimalFieldType {
             .unwrap_or(2);
 
         Ok(format!("NUMERIC({precision}, {scale})"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn decimal_values_respect_configured_minimum_and_maximum() {
+        assert!(DecimalFieldType
+            .validate_value(&json!(0.75), &json!({"min": 0, "max": 1}))
+            .is_ok());
+        assert!(DecimalFieldType
+            .validate_value(&json!(1.01), &json!({"min": 0, "max": 1}))
+            .is_err());
+        assert!(DecimalFieldType
+            .validate_value(&json!(100.01), &json!({"min": 0, "max": 100}))
+            .is_err());
     }
 }

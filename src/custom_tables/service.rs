@@ -6,6 +6,7 @@ use crate::{
             UpdateCustomTableRequest,
         },
         field_type::{FieldLifecycleEvent, FieldType, FieldTypeRegistry},
+        field_types::relation_multiple::configured_line_management_field_uuids,
         repository::CustomTableRepository,
     },
     entities::{custom_table_fields, custom_table_views},
@@ -16,9 +17,11 @@ use sea_orm::{
     sqlx, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr, EntityTrait,
     QueryFilter, RuntimeErr, SqlxError, Statement, TransactionTrait,
 };
+use std::collections::HashSet;
 use std::ops::Deref;
 
 use std::{fmt::format, str::FromStr};
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct CustomTableService<R> {
@@ -302,6 +305,9 @@ where
             &props,
         )
         .map_err(|err| AppError::Validation(err.to_string()))?;
+        if payload.field_type == FieldType::RelationMultiple {
+            self.validate_relation_multiple_layout_props(&props).await?;
+        }
 
         let normalized_name = payload
             .normalized_name
@@ -348,6 +354,56 @@ where
         Ok(field_response)
     }
 
+    async fn validate_relation_multiple_layout_props(
+        &self,
+        props: &serde_json::Value,
+    ) -> Result<(), AppError> {
+        let Some(field_uuids) = configured_line_management_field_uuids(props)
+            .map_err(|err| AppError::Validation(err.to_string()))?
+        else {
+            return Ok(());
+        };
+        if field_uuids.is_empty() {
+            return Ok(());
+        }
+
+        let table_uuid = props
+            .get("table_uuid")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .ok_or_else(|| {
+                AppError::Validation(
+                    "relation_multiple table_uuid must be a valid UUID".to_string(),
+                )
+            })?;
+        self.repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or(AppError::Validation(format!(
+                "related table {} not found",
+                table_uuid
+            )))?;
+
+        let related_fields = self
+            .repository
+            .list_fields_by_table_uuid(table_uuid)
+            .await?
+            .into_iter()
+            .map(|field| field.uuid)
+            .collect::<HashSet<_>>();
+        if let Some(field_uuid) = field_uuids
+            .into_iter()
+            .find(|field_uuid| !related_fields.contains(field_uuid))
+        {
+            return Err(AppError::Validation(format!(
+                "line_management field {} does not belong to related table {}",
+                field_uuid, table_uuid
+            )));
+        }
+
+        Ok(())
+    }
+
     pub async fn update_field(
         &self,
         field_uuid: uuid::Uuid,
@@ -388,14 +444,19 @@ where
         let old_props = field.props.clone();
         let next_props = props.clone().unwrap_or_else(|| field.props.clone());
 
-        if let Some(field_type) = &field_type {
+        let next_type = field_type.unwrap_or(current_type);
+        if field_type.is_some() || props.is_some() {
             FieldTypeRegistry::run_hook(
-                field_type.as_str(),
+                next_type.as_str(),
                 FieldLifecycleEvent::BeforeUpdate,
                 Some(&old_props),
                 &next_props,
             )
             .map_err(|err| AppError::Validation(err.to_string()))?;
+            if next_type == FieldType::RelationMultiple {
+                self.validate_relation_multiple_layout_props(&next_props)
+                    .await?;
+            }
         }
 
         let next_name = name.map(|n| n.trim().to_string());
@@ -546,6 +607,7 @@ where
                 ))
                 .await
                 .map_err(AppError::from)?;
+
         }
         self.repository
             .delete_field(&transaction, field_uuid)
@@ -675,6 +737,26 @@ where
                 ))
                 .await
                 .map_err(AppError::from)?;
+
+            let default_sql = match next_type
+                .postgres_sql_default(&response.props)
+                .map_err(|err| AppError::Validation(err.to_string()))?
+            {
+                Some(default) => format!(
+                    "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} SET DEFAULT {default};"
+                ),
+                None => format!(
+                    "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} DROP DEFAULT;"
+                ),
+            };
+            self.repository
+                .db()
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    default_sql,
+                ))
+                .await
+                .map_err(AppError::from)?;
         }
 
         let _ = field_uuid;
@@ -722,6 +804,11 @@ where
         let sql_type = field_type
             .postgres_sql_type(&field.props)
             .map_err(|err| AppError::Validation(err.to_string()))?;
+        let default_clause = field_type
+            .postgres_sql_default(&field.props)
+            .map_err(|err| AppError::Validation(err.to_string()))?
+            .map(|default| format!(" DEFAULT {default}"))
+            .unwrap_or_default();
         let nullability = if field.is_required {
             "NOT NULL"
         } else {
@@ -735,7 +822,7 @@ where
         };
 
         let alter_sql = format!(
-            "ALTER TABLE custom_table_{} ADD COLUMN IF NOT EXISTS {safe_column_name} {sql_type}{identity_clause} {nullability}{unique_clause};",
+            "ALTER TABLE custom_table_{} ADD COLUMN IF NOT EXISTS {safe_column_name} {sql_type}{default_clause}{identity_clause} {nullability}{unique_clause};",
             table.slug
         );
 
@@ -833,6 +920,11 @@ where
         let sql_type = field_type
             .postgres_sql_type(&field.props)
             .map_err(|err| AppError::Validation(err.to_string()))?;
+        let default_clause = field_type
+            .postgres_sql_default(&field.props)
+            .map_err(|err| AppError::Validation(err.to_string()))?
+            .map(|default| format!(" DEFAULT {default}"))
+            .unwrap_or_default();
 
         let nullability = if field.is_required {
             "NOT NULL"
@@ -848,7 +940,7 @@ where
         };
 
         let alter_sql = format!(
-            "ALTER TABLE custom_table_{} ADD COLUMN {safe_column_name} {sql_type}{identity_clause} {nullability}{unique_clause};",
+            "ALTER TABLE custom_table_{} ADD COLUMN {safe_column_name} {sql_type}{default_clause}{identity_clause} {nullability}{unique_clause};",
             table.slug
         );
 
@@ -978,6 +1070,25 @@ where
                     format!(
                         "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} TYPE {next_sql_type};"
                     ),
+                ))
+                .await
+                .map_err(AppError::from)?;
+
+            let default_sql = match next_type
+                .postgres_sql_default(&response.props)
+                .map_err(|err| AppError::Validation(err.to_string()))?
+            {
+                Some(default) => format!(
+                    "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} SET DEFAULT {default};"
+                ),
+                None => format!(
+                    "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} DROP DEFAULT;"
+                ),
+            };
+            transaction
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    default_sql,
                 ))
                 .await
                 .map_err(AppError::from)?;
@@ -2021,6 +2132,183 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn enabled_line_management_deletes_removed_related_records_on_update() {
+        let db = test_db().await;
+        let repository = SeaOrmCustomTableRepository::new(db);
+        let service = CustomTableService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository);
+
+        let details_table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("managed_details_{}", uuid::Uuid::new_v4()),
+                singular_name: "managed_detail".to_string(),
+                symbol: "D".to_string(),
+            })
+            .await
+            .expect("nested table should be created");
+        let detail_description_field = service
+            .create_field(
+                details_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "description".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(false),
+                    props: None,
+                },
+            )
+            .await
+            .expect("nested description field should be created");
+
+        let lines_table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("managed_lines_{}", uuid::Uuid::new_v4()),
+                singular_name: "managed_line".to_string(),
+                symbol: "L".to_string(),
+            })
+            .await
+            .expect("related table should be created");
+        let description_field = service
+            .create_field(
+                lines_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "description".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::Text,
+                    is_unique: Some(false),
+                    is_required: Some(false),
+                    props: None,
+                },
+            )
+            .await
+            .expect("line description field should be created");
+        service
+            .create_field(
+                lines_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "details".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::RelationMultiple,
+                    is_unique: Some(false),
+                    is_required: Some(false),
+                    props: Some(json!({
+                        "table_uuid": details_table.uuid,
+                        "line_management": {
+                            "enabled": true,
+                            "columns": [{
+                                "label": "Description",
+                                "fields": [{
+                                    "field_uuid": detail_description_field.uuid
+                                }]
+                            }]
+                        }
+                    })),
+                },
+            )
+            .await
+            .expect("nested managed relation field should be created");
+
+        let invoices_table = service
+            .create_table(CreateCustomTableRequest {
+                plural_name: format!("managed_invoices_{}", uuid::Uuid::new_v4()),
+                singular_name: "managed_invoice".to_string(),
+                symbol: "I".to_string(),
+            })
+            .await
+            .expect("parent table should be created");
+        service
+            .create_field(
+                invoices_table.uuid,
+                CreateCustomFieldRequest {
+                    name: "lines".to_string(),
+                    normalized_name: None,
+                    field_type: FieldType::RelationMultiple,
+                    is_unique: Some(false),
+                    is_required: Some(false),
+                    props: Some(json!({
+                        "table_uuid": lines_table.uuid,
+                        "line_management": {
+                            "enabled": true,
+                            "columns": [{
+                                "label": "Description",
+                                "fields": [{
+                                    "field_uuid": description_field.uuid
+                                }]
+                            }]
+                        }
+                    })),
+                },
+            )
+            .await
+            .expect("managed relation field should be created");
+
+        let removed_line = records
+            .create_record(
+                lines_table.uuid,
+                json!({
+                    "description": "removed",
+                    "details": [{ "description": "nested detail" }]
+                }),
+            )
+            .await
+            .expect("removed line should be created");
+        let nested_detail_id = removed_line.values["details"][0].as_i64().unwrap();
+        let kept_line = records
+            .create_record(lines_table.uuid, json!({ "description": "kept" }))
+            .await
+            .expect("kept line should be created");
+        let invoice = records
+            .create_record(
+                invoices_table.uuid,
+                json!({ "lines": [removed_line.id, kept_line.id] }),
+            )
+            .await
+            .expect("invoice should be created with linked lines");
+
+        let updated_invoice = records
+            .update_record(
+                invoices_table.uuid,
+                invoice.id.to_string(),
+                json!({
+                    "lines": [
+                        kept_line.id,
+                        { "description": "new line" }
+                    ]
+                }),
+            )
+            .await
+            .expect("invoice lines should be updated");
+
+        assert_eq!(updated_invoice.values["lines"].as_array().unwrap().len(), 2);
+        assert!(records
+            .get_record(lines_table.uuid, removed_line.id.to_string())
+            .await
+            .is_err());
+        assert!(records
+            .get_record(details_table.uuid, nested_detail_id.to_string())
+            .await
+            .is_err());
+        assert!(records
+            .get_record(lines_table.uuid, kept_line.id.to_string())
+            .await
+            .is_ok());
+
+        service
+            .delete_table(invoices_table.uuid)
+            .await
+            .expect("parent table should be deleted");
+        service
+            .delete_table(lines_table.uuid)
+            .await
+            .expect("related table should be deleted");
+        service
+            .delete_table(details_table.uuid)
+            .await
+            .expect("nested table should be deleted");
+    }
+
+    #[tokio::test]
     async fn relation_multiple_round_trips_and_filters_linked_records() {
         let db = test_db().await;
         let repository = SeaOrmCustomTableRepository::new(db.clone());
@@ -2079,7 +2367,7 @@ mod tests {
             })
             .await
             .expect("source table should be created");
-        service
+        let label_field = service
             .create_field(
                 source_table.uuid,
                 CreateCustomFieldRequest {
@@ -2107,6 +2395,57 @@ mod tests {
             )
             .await
             .expect("relation_multiple field should be created");
+        let line_management_props = json!({
+            "table_uuid": people_table.uuid,
+            "line_management": {
+                "enabled": false,
+                "columns": [{
+                    "label": "Description",
+                    "fields": [{
+                        "field_uuid": name_field.uuid,
+                        "hidden": true
+                    }]
+                }],
+                "footer_field_uuid": name_field.uuid
+            }
+        });
+        let people_field = service
+            .update_field(
+                people_field.uuid,
+                None,
+                None,
+                None,
+                None,
+                Some(line_management_props),
+            )
+            .await
+            .expect("line-management props should be accepted on field update");
+        assert_eq!(
+            people_field.props["line_management"]["columns"][0]["fields"][0]["hidden"],
+            json!(true)
+        );
+
+        let invalid_line_management_props = json!({
+            "table_uuid": people_table.uuid,
+            "line_management": {
+                "enabled": true,
+                "columns": [{
+                    "label": "Wrong table",
+                    "fields": [{ "field_uuid": label_field.uuid }]
+                }]
+            }
+        });
+        assert!(service
+            .update_field(
+                people_field.uuid,
+                None,
+                None,
+                None,
+                None,
+                Some(invalid_line_management_props)
+            )
+            .await
+            .is_err());
 
         let failed_nested_create = records
             .create_record(

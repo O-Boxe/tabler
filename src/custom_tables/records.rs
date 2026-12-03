@@ -122,6 +122,7 @@ where
                 let raw: Option<String> = row.try_get("", &column_name).map_err(AppError::from)?;
                 let value = raw
                     .map(|raw| parse_sql_value_for_field(&field, &raw))
+                    .transpose()?
                     .unwrap_or(serde_json::Value::Null);
 
                 object.insert(field.normalized_name.clone(), value);
@@ -429,9 +430,13 @@ where
                     value
                 };
                 payload_obj.insert(field.normalized_name.clone(), value);
+            } else {
+                payload_obj.remove(&field.normalized_name);
+                payload_obj.remove(&field.name);
             }
         }
 
+        calculate_record_fields(&fields, &mut payload_obj)?;
         validate_record_against_fields(&serde_json::Value::Object(payload_obj.clone()), &fields, true)?;
 
         let mut column_names = Vec::new();
@@ -450,7 +455,9 @@ where
                 .or_else(|| payload_obj.get(&field.name));
 
             let Some(value) = value else {
-                if field.is_required {
+                if field.is_required
+                    && !matches!(field_type, FieldType::CreatedAt | FieldType::UpdatedAt)
+                {
                     return Err(AppError::Validation(format!(
                         "missing required field '{}' for table record",
                         field.name
@@ -679,6 +686,7 @@ where
             AppError::Validation("record payload must be a JSON object".to_string())
         })?;
         let mut next_values = serde_json::Map::new();
+        let mut line_records_to_delete = Vec::new();
 
         for field in &fields {
             if field.normalized_name == "id" {
@@ -707,13 +715,39 @@ where
                         .flatten()
                         .filter_map(Value::as_i64)
                         .collect::<HashSet<_>>();
-                    self.resolve_relation_multiple_value(
-                        field,
-                        &next,
-                        transaction,
-                        Some(&linked_record_ids),
-                    )
-                    .await?
+                    let resolved = self
+                        .resolve_relation_multiple_value(
+                            field,
+                            &next,
+                            transaction,
+                            Some(&linked_record_ids),
+                        )
+                        .await?;
+                    if is_line_management_enabled(&field.props)? {
+                        let retained_ids = resolved
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_i64)
+                            .collect::<HashSet<_>>();
+                        let related_table_uuid = field
+                            .props
+                            .get("table_uuid")
+                            .and_then(Value::as_str)
+                            .and_then(|value| Uuid::parse_str(value).ok())
+                            .ok_or_else(|| {
+                                AppError::Validation(format!(
+                                    "relation_multiple field '{}' has an invalid table_uuid",
+                                    field.name
+                                ))
+                            })?;
+                        line_records_to_delete.extend(
+                            linked_record_ids
+                                .difference(&retained_ids)
+                                .map(|record_id| (related_table_uuid, *record_id)),
+                        );
+                    }
+                    resolved
                 } else {
                     next
                 };
@@ -721,6 +755,20 @@ where
                     .validate_value(&next, &field.props)
                     .map_err(|err| AppError::Validation(err.to_string()))?;
                 next_values.insert(field.normalized_name.clone(), next);
+            }
+        }
+
+        let mut calculated_values = existing.values.as_object().cloned().unwrap_or_default();
+        calculated_values.extend(next_values.clone());
+        calculate_record_fields(&fields, &mut calculated_values)?;
+        for field in &fields {
+            if FieldType::from_str(&field.r#type)
+                .map_err(|err| AppError::Validation(err.to_string()))?
+                == FieldType::Calculation
+            {
+                if let Some(value) = calculated_values.get(&field.normalized_name) {
+                    next_values.insert(field.normalized_name.clone(), value.clone());
+                }
             }
         }
 
@@ -778,6 +826,16 @@ where
         let updated = self
             .get_record_on_connection(transaction, table_uuid, record_id)
             .await?;
+        let mut deleted_line_records = HashSet::new();
+        for (related_table_uuid, related_record_id) in line_records_to_delete {
+            self.delete_record_in_transaction(
+                related_table_uuid,
+                related_record_id.to_string(),
+                transaction,
+                &mut deleted_line_records,
+            )
+            .await?;
+        }
         for field in &fields {
             let Some(next) = next_values.get(&field.normalized_name) else {
                 continue;
@@ -797,6 +855,31 @@ where
     }
 
     pub async fn delete_record(&self, table_uuid: Uuid, record_id: String) -> Result<(), AppError> {
+        let transaction = self.repository.db().begin().await?;
+        let mut deleted_records = HashSet::new();
+        self.delete_record_in_transaction(
+            table_uuid,
+            record_id,
+            &transaction,
+            &mut deleted_records,
+        )
+        .await?;
+        transaction.commit().await.map_err(AppError::from)?;
+        Ok(())
+    }
+
+    async fn delete_record_in_transaction(
+        &self,
+        table_uuid: Uuid,
+        record_id: String,
+        transaction: &DatabaseTransaction,
+        deleted_records: &mut HashSet<(Uuid, i64)>,
+    ) -> Result<(), AppError> {
+        let record_id_value = parse_record_id(&record_id)?;
+        if !deleted_records.insert((table_uuid, record_id_value)) {
+            return Ok(());
+        }
+
         let table = self
             .repository
             .find_table_by_uuid(table_uuid)
@@ -804,7 +887,9 @@ where
             .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
 
         let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
-        let record = self.get_record(table_uuid, record_id.clone()).await?;
+        let record = self
+            .get_record_on_connection(transaction, table_uuid, record_id.clone())
+            .await?;
         for field in &fields {
             if field.normalized_name == "id" {
                 continue;
@@ -819,22 +904,66 @@ where
                 .map_err(|err| AppError::Validation(err.to_string()))?;
         }
 
-        let id_literal = parse_record_id(&record_id)?;
+        for field in &fields {
+            if FieldType::from_str(&field.r#type)
+                .map_err(|err| AppError::Validation(err.to_string()))?
+                != FieldType::RelationMultiple
+                || !is_line_management_enabled(&field.props)?
+            {
+                continue;
+            }
+
+            let Some(value) = record.values.get(&field.normalized_name) else {
+                continue;
+            };
+            if value.is_null() {
+                continue;
+            }
+            let child_ids = value.as_array().ok_or_else(|| {
+                AppError::Validation(format!(
+                    "line-managed relation '{}' must contain an array of record IDs",
+                    field.name
+                ))
+            })?;
+            let child_table_uuid = field
+                .props
+                .get("table_uuid")
+                .and_then(Value::as_str)
+                .and_then(|value| Uuid::parse_str(value).ok())
+                .ok_or_else(|| {
+                    AppError::Validation(format!(
+                        "relation_multiple field '{}' has an invalid table_uuid",
+                        field.name
+                    ))
+                })?;
+
+            for child_id in child_ids {
+                let child_id = child_id.as_i64().filter(|id| *id > 0).ok_or_else(|| {
+                    AppError::Validation(format!(
+                        "line-managed relation '{}' contains an invalid record ID",
+                        field.name
+                    ))
+                })?;
+                Box::pin(self.delete_record_in_transaction(
+                    child_table_uuid,
+                    child_id.to_string(),
+                    transaction,
+                    deleted_records,
+                ))
+                .await?;
+            }
+        }
+
+        let id_literal = record_id_value;
         let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let sql = format!("DELETE FROM {safe_table_name} WHERE id = {id_literal}");
 
-        let transaction = self.repository.db().begin().await?;
-        delete_relation_multiple_links_for_fields(
-            &transaction,
-            &fields,
-            Some(parse_record_id(&record_id)?),
-        )
-        .await?;
+        delete_relation_multiple_links_for_fields(transaction, &fields, Some(record_id_value))
+            .await?;
         transaction
             .execute(Statement::from_string(DatabaseBackend::Postgres, sql))
             .await
             .map_err(AppError::from)?;
-        transaction.commit().await.map_err(AppError::from)?;
 
         for field in &fields {
             if field.normalized_name == "id" {
@@ -851,6 +980,19 @@ where
         }
 
         Ok(())
+    }
+}
+
+fn is_line_management_enabled(props: &Value) -> Result<bool, AppError> {
+    match props.get("line_management") {
+        None | Some(Value::Null) => Ok(false),
+        Some(config) => config
+            .as_object()
+            .and_then(|config| config.get("enabled"))
+            .and_then(Value::as_bool)
+            .ok_or_else(|| {
+                AppError::Validation("line_management.enabled must be a boolean".to_string())
+            }),
     }
 }
 
@@ -1264,15 +1406,131 @@ fn parse_record_id(record_id: &str) -> Result<i64, AppError> {
         .ok_or_else(|| AppError::Validation("record id must be a positive integer".to_string()))
 }
 
-fn parse_sql_value_for_field(field: &custom_table_fields::Model, raw: &str) -> Value {
+fn calculate_record_fields(
+    fields: &[custom_table_fields::Model],
+    values: &mut serde_json::Map<String, Value>,
+) -> Result<(), AppError> {
+    let mut resolved = HashSet::new();
+    let mut resolving = HashSet::new();
+
+    for field in fields {
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        if field_type == FieldType::Calculation {
+            resolve_calculation_field(
+                &field.normalized_name,
+                fields,
+                values,
+                &mut resolved,
+                &mut resolving,
+            )?;
+        }
+    }
+
+    Ok(())
+}
+
+fn resolve_calculation_field(
+    field_name: &str,
+    fields: &[custom_table_fields::Model],
+    values: &mut serde_json::Map<String, Value>,
+    resolved: &mut HashSet<String>,
+    resolving: &mut HashSet<String>,
+) -> Result<(), AppError> {
+    if resolved.contains(field_name) {
+        return Ok(());
+    }
+    if !resolving.insert(field_name.to_string()) {
+        return Err(AppError::Validation(format!(
+            "circular calculation dependency involving field '{}'",
+            field_name
+        )));
+    }
+
+    let field = fields
+        .iter()
+        .find(|field| field.normalized_name == field_name)
+        .ok_or_else(|| {
+            AppError::Validation(format!("calculation field '{}' was not found", field_name))
+        })?;
+    let field_type = FieldType::from_str(&field.r#type)
+        .map_err(|error| AppError::Validation(error.to_string()))?;
+    field_type
+        .validate_props(&field.props)
+        .map_err(|error| AppError::Validation(error.to_string()))?;
+
+    let left_name = crate::custom_tables::field_types::calculation::required_field_name(
+        &field.props,
+        "left_field",
+    )
+    .map_err(|error| AppError::Validation(error.to_string()))?;
+    let right_name = crate::custom_tables::field_types::calculation::required_field_name(
+        &field.props,
+        "right_field",
+    )
+    .map_err(|error| AppError::Validation(error.to_string()))?;
+
+    for operand_name in [left_name, right_name] {
+        let operand = fields
+            .iter()
+            .find(|candidate| candidate.normalized_name == operand_name)
+            .ok_or_else(|| {
+                AppError::Validation(format!(
+                    "calculation field '{}' references unknown field '{}'",
+                    field_name, operand_name
+                ))
+            })?;
+        let operand_type = FieldType::from_str(&operand.r#type)
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        match operand_type {
+            FieldType::Number | FieldType::Decimal | FieldType::Id => {}
+            FieldType::Calculation => resolve_calculation_field(
+                operand_name,
+                fields,
+                values,
+                resolved,
+                resolving,
+            )?,
+            _ => {
+                return Err(AppError::Validation(format!(
+                    "calculation operand '{}' must be a number, decimal, id, or calculation field",
+                    operand_name
+                )))
+            }
+        }
+    }
+
+    let right_max = fields
+        .iter()
+        .find(|candidate| candidate.normalized_name == right_name)
+        .and_then(|operand| operand.props.get("max"))
+        .and_then(Value::as_f64);
+    let result = crate::custom_tables::field_types::calculation::calculate_value(
+        &field.props,
+        values.get(left_name),
+        values.get(right_name),
+        right_max,
+    )
+    .map_err(|error| AppError::Validation(error.to_string()))?;
+    values.insert(field.normalized_name.clone(), result);
+    resolving.remove(field_name);
+    resolved.insert(field_name.to_string());
+
+    Ok(())
+}
+
+fn parse_sql_value_for_field(
+    field: &custom_table_fields::Model,
+    raw: &str,
+) -> Result<Value, AppError> {
     let field_type = FieldType::from_str(&field.r#type).unwrap_or(FieldType::Text);
 
-    match field_type {
+    Ok(match field_type {
         FieldType::Boolean => raw
             .parse::<bool>()
             .map(serde_json::Value::Bool)
             .unwrap_or(serde_json::Value::Null),
-        FieldType::Number | FieldType::Decimal => raw
+        FieldType::Number | FieldType::Decimal | FieldType::Calculation => raw
             .parse::<f64>()
             .map(|value| {
                 let number = if value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64 {
@@ -1288,8 +1546,24 @@ fn parse_sql_value_for_field(field: &custom_table_fields::Model, raw: &str) -> V
             .map(serde_json::Number::from)
             .map(Value::Number)
             .unwrap_or(Value::Null),
+        FieldType::CreatedAt | FieldType::UpdatedAt => {
+            let timestamp = chrono::DateTime::parse_from_rfc3339(raw).or_else(|_| {
+                chrono::DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f%#z")
+            });
+            timestamp
+                .map(|value| {
+                    Value::String(value.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+                })
+                .map_err(|error| {
+                    AppError::Validation(format!(
+                        "database returned an invalid timestamp value: {error}"
+                    ))
+                })?
+        }
         FieldType::Date | FieldType::DateTime | FieldType::Text | FieldType::Select
-        | FieldType::Uuid => Value::String(raw.to_string()),
+        | FieldType::Uuid => {
+            Value::String(raw.to_string())
+        }
         FieldType::Relation => raw
             .parse::<i64>()
             .map(serde_json::Number::from)
@@ -1298,7 +1572,7 @@ fn parse_sql_value_for_field(field: &custom_table_fields::Model, raw: &str) -> V
         FieldType::MultiSelect | FieldType::Json | FieldType::RelationMultiple => {
             serde_json::from_str(raw).unwrap_or(Value::Null)
         }
-    }
+    })
 }
 
 fn escape_sql_string(value: &str) -> String {
@@ -1389,7 +1663,10 @@ fn validate_record_against_fields(
             field_type
                 .validate_value(value, &props)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
-        } else if field.is_required && require_all_fields {
+        } else if field.is_required
+            && require_all_fields
+            && !matches!(field_type, FieldType::CreatedAt | FieldType::UpdatedAt)
+        {
             return Err(AppError::Validation(format!(
                 "missing required field '{}' for table record",
                 field.name
@@ -1412,6 +1689,7 @@ fn record_from_row(
         let raw: Option<String> = row.try_get("", &column_name).map_err(AppError::from)?;
         let value = raw
             .map(|raw| parse_sql_value_for_field(&field, &raw))
+            .transpose()?
             .unwrap_or(serde_json::Value::Null);
 
         object.insert(field.normalized_name.clone(), value);
@@ -1428,4 +1706,93 @@ fn record_from_row(
         table_uuid,
         values: serde_json::Value::Object(object),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use serde_json::json;
+
+    fn field(name: &str, field_type: &str, props: Value) -> custom_table_fields::Model {
+        custom_table_fields::Model {
+            uuid: Uuid::new_v4(),
+            table_uuid: Uuid::new_v4(),
+            name: name.to_string(),
+            normalized_name: name.to_string(),
+            r#type: field_type.to_string(),
+            is_unique: false,
+            is_required: false,
+            props,
+            created_at: Utc::now().fixed_offset(),
+            updated_at: Utc::now().fixed_offset(),
+        }
+    }
+
+    #[test]
+    fn calculation_fields_resolve_dependencies_before_their_consumers() {
+        let fields = vec![
+            field(
+                "total",
+                "calculation",
+                json!({
+                    "left_field": "subtotal",
+                    "right_field": "shipping",
+                    "operation": "add"
+                }),
+            ),
+            field(
+                "subtotal",
+                "calculation",
+                json!({
+                    "left_field": "price",
+                    "right_field": "quantity",
+                    "operation": "multiply"
+                }),
+            ),
+            field("price", "number", json!({})),
+            field("quantity", "number", json!({})),
+            field("shipping", "number", json!({})),
+        ];
+        let mut values = json!({
+            "price": 10,
+            "shipping": 3
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        calculate_record_fields(&fields, &mut values).unwrap();
+
+        assert_eq!(values.get("subtotal"), Some(&json!(0.0)));
+        assert_eq!(values.get("total"), Some(&json!(3.0)));
+    }
+
+    #[test]
+    fn calculation_fields_reject_circular_dependencies() {
+        let fields = vec![
+            field(
+                "first",
+                "calculation",
+                json!({
+                    "left_field": "second",
+                    "right_field": "amount",
+                    "operation": "add"
+                }),
+            ),
+            field(
+                "second",
+                "calculation",
+                json!({
+                    "left_field": "first",
+                    "right_field": "amount",
+                    "operation": "add"
+                }),
+            ),
+            field("amount", "number", json!({})),
+        ];
+        let mut values = json!({"amount": 1}).as_object().cloned().unwrap();
+
+        assert!(calculate_record_fields(&fields, &mut values).is_err());
+    }
 }

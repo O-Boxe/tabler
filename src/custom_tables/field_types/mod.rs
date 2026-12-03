@@ -9,6 +9,7 @@ use ::uuid::Uuid;
 use super::field_type::{FieldFilterOperator, FieldType, FieldTypeError};
 
 pub mod boolean;
+pub mod calculation;
 pub mod custom_email;
 pub mod date;
 pub mod datetime;
@@ -21,6 +22,7 @@ pub mod relation;
 pub mod relation_multiple;
 pub mod select;
 pub mod text;
+pub mod timestamps;
 pub mod uuid;
 
 pub trait FieldTypeDefinition: Send + Sync {
@@ -30,6 +32,10 @@ pub trait FieldTypeDefinition: Send + Sync {
 
     fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
         Ok("TEXT".to_string())
+    }
+
+    fn postgres_sql_default(&self, _props: &Value) -> Result<Option<String>, FieldTypeError> {
+        Ok(None)
     }
 
     fn validate_value(&self, value: &Value, props: &Value) -> Result<(), FieldTypeError> {
@@ -168,6 +174,9 @@ pub fn all_field_types() -> &'static [FieldType] {
         FieldType::Boolean,
         FieldType::Date,
         FieldType::DateTime,
+        FieldType::CreatedAt,
+        FieldType::UpdatedAt,
+        FieldType::Calculation,
         FieldType::Select,
         FieldType::MultiSelect,
         FieldType::Json,
@@ -203,6 +212,9 @@ pub fn ensure_default_registry() {
         registry.insert("boolean".to_string(), Arc::new(boolean::BooleanFieldType));
         registry.insert("date".to_string(), Arc::new(date::DateFieldType));
         registry.insert("date_time".to_string(), Arc::new(datetime::DateTimeFieldType));
+        registry.insert("created_at".to_string(), Arc::new(timestamps::CreatedAtFieldType));
+        registry.insert("updated_at".to_string(), Arc::new(timestamps::UpdatedAtFieldType));
+        registry.insert("calculation".to_string(), Arc::new(calculation::CalculationFieldType));
         registry.insert("select".to_string(), Arc::new(select::SelectFieldType));
         registry.insert("multi_select".to_string(), Arc::new(multiselect::MultiSelectFieldType));
         registry.insert("json".to_string(), Arc::new(json::JsonFieldType));
