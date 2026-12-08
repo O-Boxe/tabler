@@ -7,17 +7,24 @@ Les custom tables possèdent des métadonnées (tables, champs, règles et
 configuration des relations) ainsi qu'une table PostgreSQL dédiée pour leurs
 enregistrements. Les migrations sont gérées par SeaORM.
 
+## Dépôt associé
+
+Ce backend est conçu pour fonctionner avec le dépôt frontend du projet.
+
+- **Frontend :** [tabler-app](https://github.com/O-Boxe/tabler-app)
+
 ## Documentation des custom tables
 
-| Guide | Contenu |
-| --- | --- |
-| [Vue d'ensemble](docs/custom-tables/index.md) | Architecture, concepts et ordre conseillé |
-| [API HTTP](docs/custom-tables/api.md) | Routes, schémas JSON, pagination, erreurs et exemples |
-| [Types de champs](docs/custom-tables/field-types.md) | Types SQL, valeurs, options et validation |
-| [Filtres](docs/custom-tables/filters.md) | Syntaxe, opérateurs effectifs et filtres relationnels |
-| [Relations](docs/custom-tables/relations.md) | Métadonnées, payloads imbriqués et transactions |
-| [Vues d'enregistrement](docs/custom-tables/views.md) | Vues multiples par table, composants imbriqués et étapes `select` |
-| [Configuration et migrations](docs/custom-tables/operations.md) | Variables d'environnement, migrations SeaORM et lancement |
+
+| Guide                                                           | Contenu                                                            |
+| --------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [Vue d'ensemble](docs/custom-tables/index.md)                   | Architecture, concepts et ordre conseillé                         |
+| [API HTTP](docs/custom-tables/api.md)                           | Routes, schémas JSON, pagination, erreurs et exemples             |
+| [Types de champs](docs/custom-tables/field-types.md)            | Types SQL, valeurs, options et validation                          |
+| [Filtres](docs/custom-tables/filters.md)                        | Syntaxe, opérateurs effectifs et filtres relationnels             |
+| [Relations](docs/custom-tables/relations.md)                    | Métadonnées, payloads imbriqués et transactions                 |
+| [Vues d'enregistrement](docs/custom-tables/views.md)            | Vues multiples par table, composants imbriqués et étapes`select` |
+| [Configuration et migrations](docs/custom-tables/operations.md) | Variables d'environnement, migrations SeaORM et lancement          |
 
 ## À retenir
 
