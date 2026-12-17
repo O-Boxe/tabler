@@ -10,6 +10,7 @@ mod state;
 mod validation;
 use std::net::SocketAddr;
 mod users;
+mod roles;
 
 
 use axum::http::{HeaderValue, Method, header};
@@ -18,16 +19,13 @@ use state::AppState;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
-    auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
-    custom_tables::{
+    auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService}, custom_tables::{
         records::CustomTableRecordService,
         repository::SeaOrmCustomTableRepository,
         service::CustomTableService,
         views::CustomTableViewService,
-    },
-    users::{
-        repository::{SeaOrmUserRepository},
-        service::UserService,
+    }, roles::{repository::SeaOrmRoleRepository, service::RoleService}, users::{
+        repository::SeaOrmUserRepository, service::UserService,
     },
 };
 
@@ -56,6 +54,9 @@ async fn main() {
     let token_service = TokenService::new(jwt_secret);
     let auth = AuthService::new(repository, token_service, user_service.clone());
 
+    let role_repository = SeaOrmRoleRepository::new(db.clone());
+    let role_service = RoleService::new(role_repository);
+
     let state = AppState {
         db,
         auth,
@@ -63,6 +64,7 @@ async fn main() {
         custom_table_service,
         custom_table_record_service,
         custom_table_view_service,
+        role_service,
     };
 
     let cors = CorsLayer::new()

@@ -3,7 +3,10 @@
 pub mod prelude;
 
 pub mod custom_table_fields;
-pub mod custom_tables;
 pub mod custom_table_views;
+pub mod custom_tables;
+pub mod relation_multiple_values;
+pub mod roles;
 pub mod sessions;
+pub mod table_roles;
 pub mod users;

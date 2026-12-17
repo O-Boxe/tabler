@@ -9,6 +9,11 @@ mod m20261104_145922_hash_session_tokens;
 mod m20261201_232000_add_relation_metadata_to_custom_tables;
 mod m20261202_021000_add_relation_multiple_values;
 mod m20261202_214300_create_custom_table_views;
+mod m20261216_145750_create_user_roles;
+mod m20261216_145823_create_table_roles;
+mod m20261216_150053_rename_user_roles_to_roles;
+mod m20261216_151240_add_primary_key_to_relation_multiple_values;
+mod m20261216_195448_set_table_roles_record_filters_as_nullable;
 
 pub struct Migrator;
 
@@ -25,6 +30,11 @@ impl MigratorTrait for Migrator {
             Box::new(m20261201_232000_add_relation_metadata_to_custom_tables::Migration),
             Box::new(m20261202_021000_add_relation_multiple_values::Migration),
             Box::new(m20261202_214300_create_custom_table_views::Migration),
+            Box::new(m20261216_145750_create_user_roles::Migration),
+            Box::new(m20261216_145823_create_table_roles::Migration),
+            Box::new(m20261216_150053_rename_user_roles_to_roles::Migration),
+            Box::new(m20261216_151240_add_primary_key_to_relation_multiple_values::Migration),
+            Box::new(m20261216_195448_set_table_roles_record_filters_as_nullable::Migration),
         ]
     }
 }

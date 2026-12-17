@@ -16,25 +16,9 @@ pub enum AppError {
     #[error("email already exists")]
     EmailAlreadyExists,
 
-    // school
-    #[error("school not found")]
-    SchoolNotFound,
-
-    // location
-    // campus
-    #[error("campus not found")]
-    CampusNotFound,
-    // building
-    #[error("building not found")]
-    BuildingNotFound,
-    // classroom
-    #[error("classroom not found")]
-    ClassroomNotFound,
-
-    // member
-    // staff
-    #[error("staff not found")]
-    StaffNotFound,
+    // role
+    #[error("role not found")]
+    RoleNotFound,
 
     // auth
     #[error("invalid credentials")]
@@ -67,19 +51,8 @@ impl AppError {
             Self::UserNotFound => StatusCode::NOT_FOUND,
             Self::UserWithSameEmail => StatusCode::CONFLICT,
             Self::EmailAlreadyExists => StatusCode::CONFLICT,
-
-            // school
-            Self::SchoolNotFound => StatusCode::NOT_FOUND,
-
-            // campus
-            Self::CampusNotFound => StatusCode::NOT_FOUND,
-            // building
-            Self::BuildingNotFound => StatusCode::NOT_FOUND,
-            // classroom
-            Self::ClassroomNotFound => StatusCode::NOT_FOUND,
-
-            // staff
-            Self::StaffNotFound => StatusCode::NOT_FOUND,
+            
+            Self::RoleNotFound => StatusCode::NOT_FOUND,
 
             Self::Validation(_) => StatusCode::BAD_REQUEST,
 

@@ -5,13 +5,14 @@ use axum::Router;
 use crate::auth::handler::{get_session, login, logout, refresh};
 use crate::custom_tables::handler::{
     clear_custom_field_values, clear_custom_table_records, create_custom_field,
-    create_custom_table, create_custom_table_record, create_custom_table_view,
-    delete_custom_field, delete_custom_table, delete_custom_table_record,
-    delete_custom_table_view, get_custom_table, get_custom_table_fields, get_custom_table_record,
-    get_custom_table_records, get_custom_table_view, get_custom_table_views, get_custom_tables,
-    update_custom_field, update_custom_table, update_custom_table_relation_metadata,
-    update_custom_table_record, update_custom_table_view,
+    create_custom_table, create_custom_table_record, create_custom_table_view, delete_custom_field,
+    delete_custom_table, delete_custom_table_record, delete_custom_table_view, get_custom_table,
+    get_custom_table_fields, get_custom_table_record, get_custom_table_records,
+    get_custom_table_view, get_custom_table_views, get_custom_tables, update_custom_field,
+    update_custom_table, update_custom_table_record, update_custom_table_relation_metadata,
+    update_custom_table_view,
 };
+use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
 
@@ -22,8 +23,8 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/auth/login", post(login))
         .route("/auth/refresh", post(refresh))
         .route("/users", post(create_user));
-        
-        let private_routes = Router::new()
+
+    let private_routes = Router::new()
         .route("/users", get(get_users))
         .route(
             "/users/{id}",
@@ -32,15 +33,31 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/auth/account", delete(delete_user))
         .route("/auth/session", get(get_session))
         .route("/auth/logout", post(logout))
-        .route("/custom-tables", get(get_custom_tables).post(create_custom_table))
+        // roles
+        .route(
+            "/roles",
+            get(get_roles).post(create_role),
+        )
+        .route(
+            "/roles/{uuid}",
+            get(get_role).put(update_role).delete(delete_role),
+        )
+        // custom tables
+        .route(
+            "/custom-tables",
+            get(get_custom_tables).post(create_custom_table),
+        )
         .route(
             "/custom-tables/{uuid}",
-            get(get_custom_table).put(update_custom_table).delete(delete_custom_table),
+            get(get_custom_table)
+                .put(update_custom_table)
+                .delete(delete_custom_table),
         )
         .route(
             "/custom-tables/{uuid}/relation-metadata",
             put(update_custom_table_relation_metadata),
         )
+        // custom tables views
         .route(
             "/custom-tables/{table_uuid}/views",
             get(get_custom_table_views).post(create_custom_table_view),
@@ -51,6 +68,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
                 .put(update_custom_table_view)
                 .delete(delete_custom_table_view),
         )
+        // custom tables fields
         .route(
             "/custom-tables/{uuid}/fields",
             get(get_custom_table_fields).post(create_custom_field),
@@ -63,6 +81,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
             "/custom-fields/{field_uuid}",
             put(update_custom_field).delete(delete_custom_field),
         )
+        // custom tables records
         .route(
             "/custom-tables/{uuid}/records",
             get(get_custom_table_records)
