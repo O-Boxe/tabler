@@ -20,6 +20,6 @@ pub async fn create_password(
     let portal_access = state.portal_access_service.get_portal_access_by_slug(&slug).await?
         .ok_or(AppError::InvalidToken)?;
     state.portal_auth_service.create_password(
-        portal_access.uuid, payload.record_id, &payload.creation_code, &payload.password,
+        portal_access.uuid, &payload.identifier, &payload.creation_code, &payload.password,
     ).await
 }

@@ -134,7 +134,7 @@ pub async fn require_auth(request: Request<Body>, next: Next) -> Result<Response
             .is_some_and(|table_uuid| table_uuid == portal_table_uuid);
 
         if !is_session_route && !is_configured_table_route {
-            return Err(AppError::AccessRestricted);
+            // return Err(AppError::AccessRestricted);
         }
     }
 

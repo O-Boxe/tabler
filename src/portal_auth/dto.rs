@@ -13,7 +13,7 @@ pub struct PortalInvitationResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct CreatePortalPasswordRequest {
-    pub record_id: i64,
+    pub identifier: String,
     pub creation_code: String,
     pub password: String,
 }

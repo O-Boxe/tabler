@@ -90,10 +90,13 @@ where
         Ok(PortalInvitationResponse { uuid: invitation_uuid, portal_access_uuid, record_id, creation_code, expires_at })
     }
 
-    pub async fn create_password(&self, portal_access_uuid: Uuid, record_id: i64, creation_code: &str, password: &str) -> Result<(), AppError> {
+    pub async fn create_password(&self, portal_access_uuid: Uuid, identifier: &str, creation_code: &str, password: &str) -> Result<(), AppError> {
         if password.len() < 8 {
             return Err(AppError::Validation("password must contain at least 8 characters".to_string()));
         }
+        let record_id = self
+            .find_record_id_by_identifier(portal_access_uuid, identifier)
+            .await?;
         let access = portal_record_access::Entity::find()
             .filter(portal_record_access::Column::PortalAccessUuid.eq(portal_access_uuid))
             .filter(portal_record_access::Column::RecordId.eq(record_id))
@@ -118,6 +121,49 @@ where
         active.updated_at = Set(now);
         active.update(&self.db).await?;
         Ok(())
+    }
+
+    async fn find_record_id_by_identifier(
+        &self,
+        portal_access_uuid: Uuid,
+        identifier: &str,
+    ) -> Result<i64, AppError> {
+        let portal_access = portal_access::Entity::find_by_id(portal_access_uuid)
+            .one(&self.db)
+            .await?
+            .ok_or(AppError::InvalidToken)?;
+        let table = custom_tables::Entity::find_by_id(portal_access.table_uuid)
+            .one(&self.db)
+            .await?
+            .ok_or(AppError::InvalidToken)?;
+        let login_field = custom_table_fields::Entity::find_by_id(portal_access.login_field_uuid)
+            .one(&self.db)
+            .await?
+            .ok_or(AppError::InvalidToken)?;
+
+        if login_field.table_uuid != table.uuid || login_field.r#type != "text" {
+            return Err(AppError::Validation(
+                "portal login field is not valid for this table".to_string(),
+            ));
+        }
+
+        let table_name = safe_identifier(&format!("custom_table_{}", table.slug))?;
+        let login_column = safe_identifier(&login_field.normalized_name)?;
+        let identifier_literal = identifier.replace('\'', "''");
+        let sql = format!(
+            "SELECT id FROM {table_name} WHERE {login_column} = '{identifier_literal}' LIMIT 1"
+        );
+
+        let record = self
+            .db
+            .query_one(sea_orm::Statement::from_string(
+                sea_orm::DatabaseBackend::Postgres,
+                sql,
+            ))
+            .await?
+            .ok_or(AppError::InvalidToken)?;
+
+        record.try_get("", "id").map_err(AppError::from)
     }
 
     async fn ensure_record_is_allowed(&self, portal_access_uuid: Uuid, record_id: i64) -> Result<(), AppError> {
