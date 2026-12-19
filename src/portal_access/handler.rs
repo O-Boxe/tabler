@@ -7,8 +7,9 @@ use super::dto::{PortalAccessResponse, SavePortalAccessRequest};
 
 pub async fn get_portal_access(
     State(state): State<AppState>,
+    Path(table_uuid): Path<Uuid>,
 ) -> Result<Json<Option<PortalAccessResponse>>, AppError> {
-    Ok(Json(state.portal_access_service.get_portal_access().await?))
+    Ok(Json(state.portal_access_service.get_portal_access(table_uuid).await?))
 }
 
 pub async fn create_portal_access(
