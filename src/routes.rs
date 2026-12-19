@@ -35,8 +35,8 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/auth/logout", post(logout))
         .route("/roles", get(get_roles).post(create_role))
         .route("/roles/{uuid}", get(get_role).put(update_role).delete(delete_role))
-        .route("/portal-access", get(get_portal_access).post(create_portal_access))
-        .route("/portal-access/{uuid}", put(update_portal_access).delete(delete_portal_access))
+        .route("/portal-access", post(create_portal_access))
+        .route("/portal-access/{uuid}", get(get_portal_access).put(update_portal_access).delete(delete_portal_access))
         .route("/custom-tables", get(get_custom_tables).post(create_custom_table))
         .route(
             "/custom-tables/{uuid}",
