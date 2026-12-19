@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use uuid::Uuid;
 
 use crate::entities::portal_access;
@@ -8,7 +8,7 @@ use crate::entities::portal_access;
 #[async_trait]
 pub trait PortalAccessRepository {
     fn db(&self) -> &DatabaseConnection;
-    async fn find(&self) -> Result<Option<portal_access::Model>, sea_orm::DbErr>;
+    async fn find_by_table_uuid(&self, table_uuid: Uuid) -> Result<Option<portal_access::Model>, sea_orm::DbErr>;
     async fn create(
         &self,
         table_uuid: Uuid,
@@ -39,8 +39,11 @@ impl SeaOrmPortalAccessRepository {
 impl PortalAccessRepository for SeaOrmPortalAccessRepository {
     fn db(&self) -> &DatabaseConnection { &self.db }
 
-    async fn find(&self) -> Result<Option<portal_access::Model>, sea_orm::DbErr> {
-        portal_access::Entity::find().one(&self.db).await
+    async fn find_by_table_uuid(&self, table_uuid: Uuid) -> Result<Option<portal_access::Model>, sea_orm::DbErr> {
+        portal_access::Entity::find()
+            .filter(portal_access::Column::TableUuid.eq(table_uuid))
+            .one(&self.db)
+            .await
     }
 
     async fn create(
