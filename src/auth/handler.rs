@@ -1,27 +1,25 @@
 use axum::{
     Extension, Json,
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::StatusCode,
 };
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use time::Duration;
 
 use crate::{
-    auth::dto::{LoginRequest, LoginResponse, UserSessionResponse},
+    auth::{
+        cookies::{
+            portal_context, read_portal_users, remove_portal_user, upsert_portal_user,
+            write_portal_users, PortalUserCookie,
+        },
+        dto::{LoginRequest, UserSessionResponse},
+    },
     context::RequestContext,
     error::AppError,
     state::AppState,
 };
 
-pub const ACCESS_COOKIE: &str = "access_token";
-pub const REFRESH_COOKIE: &str = "refresh_token";
-
-// Le Path du refresh cookie doit correspondre au préfixe réel de tes routes d'auth
-// (ici /auth/refresh et /auth/logout). Adapte-le si ton préfixe est différent (ex: /api/auth).
-const REFRESH_PATH: &str = "/auth";
-
-// À garder alignés avec les durées de vie définies dans TokenService.
-const ACCESS_MAX_AGE: Duration = Duration::minutes(15);
+// À garder alignée avec la durée de vie du refresh token.
 const REFRESH_MAX_AGE: Duration = Duration::days(30);
 
 fn cookie_secure() -> bool {
@@ -45,36 +43,37 @@ fn build_cookie(
         .build()
 }
 
-fn set_auth_cookies(jar: CookieJar, tokens: &LoginResponse) -> CookieJar {
+fn clear_auth_cookies(jar: CookieJar) -> CookieJar {
+    jar.remove(
+        Cookie::build((crate::auth::cookies::PORTAL_USERS_COOKIE, ""))
+            .path("/")
+            .build(),
+    )
+}
+
+fn set_portal_users_cookie(jar: CookieJar, users: &[PortalUserCookie]) -> CookieJar {
     jar.add(build_cookie(
-        ACCESS_COOKIE,
-        tokens.access_token.clone(),
+        crate::auth::cookies::PORTAL_USERS_COOKIE,
+        write_portal_users(users),
         "/",
-        ACCESS_MAX_AGE,
-    ))
-    .add(build_cookie(
-        REFRESH_COOKIE,
-        tokens.refresh_token.clone(),
-        REFRESH_PATH,
         REFRESH_MAX_AGE,
     ))
 }
 
-fn clear_auth_cookies(jar: CookieJar) -> CookieJar {
-    // Pour supprimer un cookie, le Path doit être identique à celui de la création.
-    jar.remove(Cookie::build((ACCESS_COOKIE, "")).path("/").build())
-        .remove(Cookie::build((REFRESH_COOKIE, "")).path(REFRESH_PATH).build())
-}
+async fn resolve_portal_access(
+    state: &AppState,
+    jar: &CookieJar,
+) -> Result<Option<uuid::Uuid>, AppError> {
+    let Some(slug) = portal_context(jar) else {
+        return Ok(None);
+    };
 
-fn first_cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|header| header.to_str().ok())
-        .flat_map(|header| header.split(';'))
-        .filter_map(|cookie| Cookie::parse_encoded(cookie.trim().to_owned()).ok())
-        .find(|cookie| cookie.name() == name)
-        .map(|cookie| cookie.value().to_owned())
+    state
+        .portal_access_service
+        .get_portal_access_by_slug(&slug)
+        .await?
+        .map(|portal_access| Some(portal_access.uuid))
+        .ok_or_else(|| AppError::Validation(format!("portal context '{}' is not configured", slug)))
 }
 
 pub async fn login(
@@ -83,54 +82,79 @@ pub async fn login(
     jar: CookieJar,
     Json(payload): Json<LoginRequest>,
 ) -> Result<(CookieJar, StatusCode), AppError> {
-    let tokens = state.auth.login(payload, context).await?;
+    let portal_access = resolve_portal_access(&state, &jar).await?;
+    let tokens = match portal_access {
+        Some(_portal_access_uuid) => state.portal_auth_service.login(payload, context).await?,
+        None => state.auth.login(payload, context).await?,
+    };
 
-    Ok((set_auth_cookies(jar, &tokens), StatusCode::NO_CONTENT))
+    let mut users = read_portal_users(&jar);
+    upsert_portal_user(&mut users, PortalUserCookie {
+        portal_access,
+        access_token: tokens.access_token.clone(),
+        refresh_token: tokens.refresh_token.clone(),
+    });
+
+    Ok((
+        set_portal_users_cookie(jar, &users),
+        StatusCode::NO_CONTENT,
+    ))
 }
 
 
 pub async fn refresh(
     State(state): State<AppState>,
-    headers: HeaderMap,
     jar: CookieJar,
 ) -> Result<(CookieJar, StatusCode), AppError> {
-    let refresh_token = first_cookie_value(&headers, REFRESH_COOKIE)
+    let portal_access = resolve_portal_access(&state, &jar).await?;
+    let mut users = read_portal_users(&jar);
+    let selected = users
+        .iter()
+        .position(|entry| entry.portal_access == portal_access);
+    let refresh_token = selected
+        .and_then(|index| users.get(index).map(|entry| entry.refresh_token.clone()))
         .ok_or(AppError::InvalidToken)?;
 
-    let tokens = state.auth.refresh(&refresh_token).await?;
+    let tokens = match portal_access {
+        Some(portal_access_uuid) => state.portal_auth_service.refresh(&refresh_token, portal_access_uuid).await?,
+        None => state.auth.refresh(&refresh_token, None).await?,
+    };
+    upsert_portal_user(&mut users, PortalUserCookie {
+        portal_access,
+        access_token: tokens.access_token.clone(),
+        refresh_token: tokens.refresh_token.clone(),
+    });
 
-    Ok((set_auth_cookies(jar, &tokens), StatusCode::NO_CONTENT))
+    Ok((
+        set_portal_users_cookie(jar, &users),
+        StatusCode::NO_CONTENT,
+    ))
 }
 
 pub async fn logout(
     State(state): State<AppState>,
-    headers: HeaderMap,
     jar: CookieJar,
 ) -> Result<(CookieJar, StatusCode), AppError> {
-    if let Some(refresh_token) = first_cookie_value(&headers, REFRESH_COOKIE) {
+    let portal_access = resolve_portal_access(&state, &jar).await?;
+    let mut users = read_portal_users(&jar);
+    let refresh_token = users
+        .iter()
+        .find(|entry| entry.portal_access == portal_access)
+        .map(|entry| entry.refresh_token.clone());
+
+    if let Some(refresh_token) = refresh_token {
         // On ignore l'erreur : même si la révocation échoue, on supprime les cookies.
-        let _ = state.auth.logout(&refresh_token).await;
+        let _ = match portal_access {
+            Some(portal_access_uuid) => state.portal_auth_service.logout(&refresh_token, portal_access_uuid).await,
+            None => state.auth.logout(&refresh_token, None).await,
+        };
     }
 
-    Ok((clear_auth_cookies(jar), StatusCode::NO_CONTENT))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refresh_cookie_uses_first_duplicate_from_request() {
-        let headers = HeaderMap::from_iter([(
-            header::COOKIE,
-            "refresh_token=current; refresh_token=legacy".parse().unwrap(),
-        )]);
-
-        assert_eq!(
-            first_cookie_value(&headers, REFRESH_COOKIE).as_deref(),
-            Some("current")
-        );
-    }
+    remove_portal_user(&mut users, portal_access);
+    Ok((
+        set_portal_users_cookie(clear_auth_cookies(jar), &users),
+        StatusCode::NO_CONTENT,
+    ))
 }
 
 pub async fn get_session(

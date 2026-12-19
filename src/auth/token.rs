@@ -8,6 +8,7 @@ use crate::error::AppError;
 /// Durées de vie, partagées avec le handler pour que les cookies aient le même Max-Age.
 pub const ACCESS_TOKEN_TTL_SECS: i64 = 15 * 60;
 pub const REFRESH_TOKEN_TTL_SECS: i64 = 30 * 24 * 60 * 60;
+const TOKEN_VERSION: u8 = 2;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -20,29 +21,34 @@ pub enum TokenType {
 /// `sid` n'est présent que dans les access tokens.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Claims {
-    pub sub: i32,
+    pub version: u8,
+    pub sub: i64,
     pub jti: Uuid,
     pub exp: usize,
     pub token_type: TokenType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sid: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub portal_access: Option<Uuid>,
 }
 
 /// Claims d'un access token validé : `sid` (id de session) est garanti présent.
 #[derive(Debug, Clone)]
 pub struct AccessClaims {
-    pub sub: i32,
+    pub sub: i64,
     pub sid: Uuid,
     pub jti: Uuid,
     pub exp: usize,
+    pub portal_access: Option<Uuid>,
 }
 
 /// Claims d'un refresh token validé.
 #[derive(Debug, Clone)]
 pub struct RefreshClaims {
-    pub sub: i32,
+    pub sub: i64,
     pub jti: Uuid,
     pub exp: usize,
+    pub portal_access: Option<Uuid>,
 }
 
 #[derive(Clone)]
@@ -66,31 +72,39 @@ impl TokenService {
 
     pub fn create_access_token(
         &self,
-        user_id: i32,
+        user_id: i64,
         session_id: Uuid,
+        portal_access: Option<Uuid>,
     ) -> Result<IssuedToken, AppError> {
         self.create_token(
             user_id,
             TokenType::Access,
             Some(session_id),
+            portal_access,
             Duration::seconds(ACCESS_TOKEN_TTL_SECS),
         )
     }
 
-    pub fn create_refresh_token(&self, user_id: i32) -> Result<IssuedToken, AppError> {
+    pub fn create_refresh_token(
+        &self,
+        user_id: i64,
+        portal_access: Option<Uuid>,
+    ) -> Result<IssuedToken, AppError> {
         self.create_token(
             user_id,
             TokenType::Refresh,
             None,
+            portal_access,
             Duration::seconds(REFRESH_TOKEN_TTL_SECS),
         )
     }
 
     fn create_token(
         &self,
-        user_id: i32,
+        user_id: i64,
         token_type: TokenType,
         session_id: Option<Uuid>,
+        portal_access: Option<Uuid>,
         duration: Duration,
     ) -> Result<IssuedToken, AppError> {
         let expires_at = Utc::now() + duration;
@@ -98,11 +112,13 @@ impl TokenService {
         let jti = Uuid::new_v4();
 
         let claims = Claims {
+            version: TOKEN_VERSION,
             sub: user_id,
             jti,
             exp: expires_at.timestamp() as usize,
             token_type,
             sid: session_id,
+            portal_access,
         };
 
         let token = encode(
@@ -131,6 +147,10 @@ impl TokenService {
         )
         .map_err(|_| AppError::InvalidToken)?;
 
+        if token_data.claims.version != TOKEN_VERSION {
+            return Err(AppError::InvalidToken);
+        }
+
         Ok(token_data.claims)
     }
 
@@ -142,6 +162,7 @@ impl TokenService {
                 sub: claims.sub,
                 jti: claims.jti,
                 exp: claims.exp,
+                portal_access: claims.portal_access,
             }),
             TokenType::Access => Err(AppError::InvalidToken),
         }
@@ -157,6 +178,7 @@ impl TokenService {
                 sid: claims.sid.ok_or(AppError::InvalidToken)?,
                 jti: claims.jti,
                 exp: claims.exp,
+                portal_access: claims.portal_access,
             }),
             TokenType::Refresh => Err(AppError::InvalidToken),
         }

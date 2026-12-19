@@ -15,6 +15,7 @@ use crate::custom_tables::handler::{
 use crate::portal_access::handler::{
     create_portal_access, delete_portal_access, get_portal_access, get_portal_accesses, update_portal_access,
 };
+use crate::portal_auth::handler::{create_password, invite_record};
 use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
@@ -25,6 +26,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/health", get(health))
         .route("/auth/login", post(login))
         .route("/auth/refresh", post(refresh))
+        .route("/portal-auth/password", post(create_password))
         .route("/users", post(create_user));
 
     let private_routes = Router::new()
@@ -37,6 +39,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/roles/{uuid}", get(get_role).put(update_role).delete(delete_role))
         .route("/portal-access", get(get_portal_accesses).post(create_portal_access))
         .route("/portal-access/{uuid}", get(get_portal_access).put(update_portal_access).delete(delete_portal_access))
+        .route("/portal-access/{portal_access_uuid}/records/{record_id}/invite", post(invite_record))
         .route("/custom-tables", get(get_custom_tables).post(create_custom_table))
         .route(
             "/custom-tables/{uuid}",

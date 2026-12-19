@@ -5,6 +5,7 @@ use axum::{
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, ModelTrait, QueryFilter, Set,
 };
+use std::convert::TryFrom;
 
 use crate::{
     context::RequestContext, entities::users, error::AppError, state::AppState,
@@ -69,7 +70,8 @@ pub async fn delete_user(
     Extension(context): Extension<RequestContext>,
 ) -> Result<(), AppError> {
     state.user_service
-        .delete_user(context.user_session.unwrap().user.id)
+        .delete_user(i32::try_from(context.user_session.unwrap().user.id)
+            .map_err(|_| AppError::InvalidToken)?)
         .await?;
 
     Ok(())

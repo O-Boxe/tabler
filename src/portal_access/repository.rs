@@ -10,6 +10,7 @@ pub trait PortalAccessRepository {
     fn db(&self) -> &DatabaseConnection;
     async fn find_all(&self) -> Result<Vec<portal_access::Model>, sea_orm::DbErr>;
     async fn find_by_table_uuid(&self, table_uuid: Uuid) -> Result<Option<portal_access::Model>, sea_orm::DbErr>;
+    async fn find_by_table_slug(&self, slug: &str) -> Result<Option<portal_access::Model>, sea_orm::DbErr>;
     async fn create(
         &self,
         table_uuid: Uuid,
@@ -48,6 +49,22 @@ impl PortalAccessRepository for SeaOrmPortalAccessRepository {
     async fn find_by_table_uuid(&self, table_uuid: Uuid) -> Result<Option<portal_access::Model>, sea_orm::DbErr> {
         portal_access::Entity::find()
             .filter(portal_access::Column::TableUuid.eq(table_uuid))
+            .one(&self.db)
+            .await
+    }
+
+    async fn find_by_table_slug(&self, slug: &str) -> Result<Option<portal_access::Model>, sea_orm::DbErr> {
+        let table = crate::entities::custom_tables::Entity::find()
+            .filter(crate::entities::custom_tables::Column::Slug.eq(slug))
+            .one(&self.db)
+            .await?;
+
+        let Some(table) = table else {
+            return Ok(None);
+        };
+
+        portal_access::Entity::find()
+            .filter(portal_access::Column::TableUuid.eq(table.uuid))
             .one(&self.db)
             .await
     }

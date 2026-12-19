@@ -7,7 +7,7 @@ enum PortalAccessSessions {
     Table,
     Uuid,
     PortalAccessUuid,
-    SubjectRecordUuid,
+    SubjectRecordId,
     AccessTokenHash,
     PreviousAccessTokenHash,
     AccessTokenExpiresAt,
@@ -53,12 +53,6 @@ enum PortalAccess {
     Uuid,
 }
 
-#[derive(DeriveIden)]
-enum CustomTableRecords {
-    Table,
-    Uuid,
-}
-
 impl MigrationName for Migration {
     fn name(&self) -> &str {
         "m20261219_180000_create_portal_sessions_and_observations"
@@ -81,7 +75,8 @@ impl MigrationTrait for Migration {
                     )
                     // Configuration used to authenticate the portal record.
                     .col(ColumnDef::new(PortalAccessSessions::PortalAccessUuid).uuid().not_null())
-                    .col(ColumnDef::new(PortalAccessSessions::SubjectRecordUuid).uuid().not_null())
+                    // Custom table records use a BIGINT `id` column.
+                    .col(ColumnDef::new(PortalAccessSessions::SubjectRecordId).big_integer().not_null())
                     // Only hashes are persisted. Both token pairs are rotated together.
                     .col(ColumnDef::new(PortalAccessSessions::AccessTokenHash).string().not_null())
                     .col(ColumnDef::new(PortalAccessSessions::PreviousAccessTokenHash).string())
@@ -135,17 +130,6 @@ impl MigrationTrait for Migration {
                             .on_delete(ForeignKeyAction::Cascade)
                             .on_update(ForeignKeyAction::Cascade),
                     )
-                    .foreign_key(
-                        ForeignKey::create()
-                            .name("fk_portal_access_sessions_subject_record")
-                            .from(
-                                PortalAccessSessions::Table,
-                                PortalAccessSessions::SubjectRecordUuid,
-                            )
-                            .to(CustomTableRecords::Table, CustomTableRecords::Uuid)
-                            .on_delete(ForeignKeyAction::Cascade)
-                            .on_update(ForeignKeyAction::Cascade),
-                    )
                     .to_owned(),
             )
             .await?;
@@ -188,7 +172,7 @@ impl MigrationTrait for Migration {
                     .name("idx_portal_access_sessions_subject")
                     .table(PortalAccessSessions::Table)
                     .col(PortalAccessSessions::PortalAccessUuid)
-                    .col(PortalAccessSessions::SubjectRecordUuid)
+                    .col(PortalAccessSessions::SubjectRecordId)
                     .to_owned(),
             )
             .await?;

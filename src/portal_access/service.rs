@@ -28,6 +28,13 @@ where
         Ok(self.repository.find_by_table_uuid(table_uuid).await?.map(Into::into))
     }
 
+    pub async fn get_portal_access_by_slug(
+        &self,
+        slug: &str,
+    ) -> Result<Option<crate::entities::portal_access::Model>, AppError> {
+        Ok(self.repository.find_by_table_slug(slug).await?)
+    }
+
     pub async fn create_portal_access(
         &self,
         payload: SavePortalAccessRequest,

@@ -6,6 +6,7 @@ mod entities;
 mod error;
 mod middleware;
 mod portal_access;
+mod portal_auth;
 mod routes;
 mod state;
 mod validation;
@@ -56,7 +57,8 @@ async fn main() {
     let repository = SeaOrmAuthRepository::new(db.clone());
     let jwt_secret = std::env::var("JWT_SECRET").expect("JWT_SECRET must be set");
     let token_service = TokenService::new(jwt_secret);
-    let auth = AuthService::new(repository, token_service, user_service.clone());
+    let auth = AuthService::new(repository, token_service, user_service.clone(), db.clone());
+    let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
 
     let role_repository = SeaOrmRoleRepository::new(db.clone());
     let role_service = RoleService::new(role_repository);
@@ -67,6 +69,7 @@ async fn main() {
     let state = AppState {
         db,
         auth,
+        portal_auth_service,
         user_service,
         custom_table_service,
         custom_table_record_service,

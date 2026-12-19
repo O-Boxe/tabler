@@ -10,6 +10,9 @@ pub struct RequestContext {
     pub browser: Option<String>,
     pub device: Option<String>,
     pub device_type: Option<String>,
+    pub portal_context: Option<String>,
+    pub portal_access_uuid: Option<Uuid>,
+    pub portal_table_uuid: Option<Uuid>,
 
     pub user_session: Option<UserSessionResponse>,
 }
@@ -22,6 +25,9 @@ impl RequestContext {
         browser: Option<String>,
         device: Option<String>,
         device_type: Option<String>,
+        portal_context: Option<String>,
+        portal_access_uuid: Option<Uuid>,
+        portal_table_uuid: Option<Uuid>,
     ) -> Self {
         Self {
             ip,
@@ -30,6 +36,9 @@ impl RequestContext {
             browser,
             device,
             device_type,
+            portal_context,
+            portal_access_uuid,
+            portal_table_uuid,
             user_session: None,
         }
     }
