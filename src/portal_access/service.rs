@@ -20,8 +20,8 @@ where
 {
     pub fn new(repository: R) -> Self { Self { repository } }
 
-    pub async fn get_portal_access(&self) -> Result<Option<PortalAccessResponse>, AppError> {
-        Ok(self.repository.find().await?.map(Into::into))
+    pub async fn get_portal_access(&self, table_uuid: uuid::Uuid) -> Result<Option<PortalAccessResponse>, AppError> {
+        Ok(self.repository.find_by_table_uuid(table_uuid).await?.map(Into::into))
     }
 
     pub async fn create_portal_access(
@@ -30,7 +30,7 @@ where
     ) -> Result<PortalAccessResponse, AppError> {
         self.validate_fields(&payload).await?;
 
-        if self.repository.find().await?.is_some() {
+        if self.repository.find_by_table_uuid(payload.table_uuid).await?.is_some() {
             return Err(AppError::Validation(
                 "portal access is already configured for this table".to_string(),
             ));
