@@ -3,6 +3,7 @@
 pub use super::custom_table_fields::Entity as CustomTableFields;
 pub use super::custom_table_views::Entity as CustomTableViews;
 pub use super::custom_tables::Entity as CustomTables;
+pub use super::portal_access::Entity as PortalAccess;
 pub use super::relation_multiple_values::Entity as RelationMultipleValues;
 pub use super::roles::Entity as Roles;
 pub use super::sessions::Entity as Sessions;

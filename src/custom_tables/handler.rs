@@ -22,7 +22,7 @@ pub async fn get_custom_tables(
     State(state): State<AppState>,
     Query(query): Query<CustomTableQuery>,
 ) -> Result<Json<Vec<crate::custom_tables::dto::CustomTableResponse>>, AppError> {
-     if query.include.as_deref() == Some("fields") {
+    if query.include.as_deref() == Some("fields") {
         let tables = state.custom_table_service.list_tables_with_fields().await?;
         Ok(Json(tables))
     } else {

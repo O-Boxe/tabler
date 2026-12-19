@@ -33,6 +33,11 @@ pub struct UpdateRoleRequest {
     pub table_roles: Vec<TableRoleRequest>,
 }
 
+#[derive(serde::Deserialize, Default)]
+pub struct RoleQuery {
+    pub include: Option<String>,
+}
+
 #[derive(Deserialize)]
 pub struct Pagination {
     pub page: u32,

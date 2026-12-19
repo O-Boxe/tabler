@@ -87,6 +87,7 @@ pub enum FieldType {
     RelationMultiple,
     Uuid,
     Id,
+    Role,
 }
 
 impl Default for FieldType {
@@ -141,6 +142,7 @@ impl FieldTypeRegistry {
                 "relation_multiple" => Ok(FieldType::RelationMultiple),
                 "uuid" => Ok(FieldType::Uuid),
                 "id" => Ok(FieldType::Id),
+                "role" => Ok(FieldType::Role),
                 _ => Err(FieldTypeError::UnsupportedType(name.to_string())),
             }
         } else {
@@ -207,6 +209,7 @@ impl FieldType {
             Self::RelationMultiple => "relation_multiple",
             Self::Uuid => "uuid",
             Self::Id => "id",
+            Self::Role => "role",
         }
     }
 
@@ -281,6 +284,10 @@ impl FieldType {
                 FieldFilterOperator::In,
             ],
             Self::Json => &[FieldFilterOperator::Eq, FieldFilterOperator::Ne, FieldFilterOperator::Contains],
+            Self::Role => &[
+                FieldFilterOperator::Eq,
+                FieldFilterOperator::Ne,
+            ],
         }
     }
 
@@ -430,6 +437,7 @@ impl FromStr for FieldType {
             "relation_multiple" => Ok(Self::RelationMultiple),
             "uuid" => Ok(Self::Uuid),
             "id" => Ok(Self::Id),
+            "role" => Ok(Self::Role),
             _ => Err(FieldTypeError::UnsupportedType(value.to_string())),
         }
     }

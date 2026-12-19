@@ -24,6 +24,7 @@ pub mod select;
 pub mod text;
 pub mod timestamps;
 pub mod uuid;
+pub mod role;
 
 pub trait FieldTypeDefinition: Send + Sync {
     fn name(&self) -> &'static str;
@@ -184,6 +185,7 @@ pub fn all_field_types() -> &'static [FieldType] {
         FieldType::RelationMultiple,
         FieldType::Uuid,
         FieldType::Id,
+        FieldType::Role,
     ]
 }
 
@@ -225,6 +227,7 @@ pub fn ensure_default_registry() {
         );
         registry.insert("uuid".to_string(), Arc::new(uuid::UuidFieldType));
         registry.insert("id".to_string(), Arc::new(id::IdFieldType));
+        registry.insert("role".to_string(), Arc::new(role::RoleFieldType));
     }
 }
 

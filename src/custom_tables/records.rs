@@ -1561,7 +1561,7 @@ fn parse_sql_value_for_field(
                 })?
         }
         FieldType::Date | FieldType::DateTime | FieldType::Text | FieldType::Select
-        | FieldType::Uuid => {
+        | FieldType::Uuid | FieldType::Role => {
             Value::String(raw.to_string())
         }
         FieldType::Relation => raw

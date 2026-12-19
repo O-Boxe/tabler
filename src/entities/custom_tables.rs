@@ -29,6 +29,8 @@ pub enum Relation {
     CustomTableFields,
     #[sea_orm(has_many = "super::custom_table_views::Entity")]
     CustomTableViews,
+    #[sea_orm(has_one = "super::portal_access::Entity")]
+    PortalAccess,
 }
 
 impl Related<super::custom_table_fields::Entity> for Entity {
@@ -40,6 +42,12 @@ impl Related<super::custom_table_fields::Entity> for Entity {
 impl Related<super::custom_table_views::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::CustomTableViews.def()
+    }
+}
+
+impl Related<super::portal_access::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::PortalAccess.def()
     }
 }
 

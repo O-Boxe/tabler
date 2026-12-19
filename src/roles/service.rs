@@ -31,7 +31,28 @@ where
     pub async fn get_roles(&self) -> Result<Vec<RoleResponse>, AppError> {
         let roles = self.repository.find_all().await?;
 
-        Ok(roles.into_iter().map(RoleResponse::from).collect())
+        let roles: Vec<RoleResponse> = roles.into_iter().map(RoleResponse::from).collect();
+
+        Ok(roles)
+    }
+
+    pub async fn get_roles_with_table_role(&self) -> Result<Vec<RoleResponse>, AppError> {
+        let roles = self.repository.find_all().await?;
+
+        let mut roles: Vec<RoleResponse> = roles.into_iter().map(RoleResponse::from).collect();
+
+        for role in &mut roles {
+            role.table_roles = Some(
+                self.repository
+                    .find_table_role_by_role_uuid(None, role.uuid)
+                    .await?
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+            );
+        }
+
+        Ok(roles)
     }
 
     pub async fn get_role(&self, id: Uuid) -> Result<RoleResponse, AppError> {
