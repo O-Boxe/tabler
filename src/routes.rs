@@ -31,7 +31,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/users", get(get_users))
         .route("/users/{id}", get(get_user).put(update_user).delete(delete_user))
         .route("/auth/account", delete(delete_user))
-        .route("/auth/session", get(get_session).post(logout))
+        .route("/auth/session", get(get_session))
         .route("/auth/logout", post(logout))
         .route("/roles", get(get_roles).post(create_role))
         .route("/roles/{uuid}", get(get_role).put(update_role).delete(delete_role))
