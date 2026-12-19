@@ -5,28 +5,31 @@ mod custom_tables;
 mod entities;
 mod error;
 mod middleware;
+mod portal_access;
 mod routes;
 mod state;
 mod validation;
-use std::net::SocketAddr;
 mod users;
 mod roles;
 
+use std::net::SocketAddr;
 
-use axum::http::{HeaderValue, Method, header};
+use axum::http::{header, HeaderValue, Method};
 use sea_orm::Database;
 use state::AppState;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
-    auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService}, custom_tables::{
+    auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
+    custom_tables::{
         records::CustomTableRecordService,
         repository::SeaOrmCustomTableRepository,
         service::CustomTableService,
         views::CustomTableViewService,
-    }, roles::{repository::SeaOrmRoleRepository, service::RoleService}, users::{
-        repository::SeaOrmUserRepository, service::UserService,
     },
+    portal_access::{repository::SeaOrmPortalAccessRepository, service::PortalAccessService},
+    roles::{repository::SeaOrmRoleRepository, service::RoleService},
+    users::{repository::SeaOrmUserRepository, service::UserService},
 };
 
 #[tokio::main]
@@ -34,7 +37,6 @@ async fn main() {
     dotenvy::dotenv().ok();
 
     let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
-
     let db = Database::connect(&database_url)
         .await
         .expect("Failed to connect to database");
@@ -46,8 +48,10 @@ async fn main() {
 
     let custom_table_repository = SeaOrmCustomTableRepository::new(db.clone());
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
-    let custom_table_record_service = CustomTableRecordService::new(custom_table_repository.clone());
-    let custom_table_view_service = CustomTableViewService::new(custom_table_repository.clone());
+    let custom_table_record_service =
+        CustomTableRecordService::new(custom_table_repository.clone());
+    let custom_table_view_service =
+        CustomTableViewService::new(custom_table_repository.clone());
 
     let repository = SeaOrmAuthRepository::new(db.clone());
     let jwt_secret = std::env::var("JWT_SECRET").expect("JWT_SECRET must be set");
@@ -57,6 +61,9 @@ async fn main() {
     let role_repository = SeaOrmRoleRepository::new(db.clone());
     let role_service = RoleService::new(role_repository);
 
+    let portal_access_repository = SeaOrmPortalAccessRepository::new(db.clone());
+    let portal_access_service = PortalAccessService::new(portal_access_repository);
+
     let state = AppState {
         db,
         auth,
@@ -65,6 +72,7 @@ async fn main() {
         custom_table_record_service,
         custom_table_view_service,
         role_service,
+        portal_access_service,
     };
 
     let cors = CorsLayer::new()
@@ -80,13 +88,11 @@ async fn main() {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([
-            header::CONTENT_TYPE,
-            header::ACCEPT,
-            header::AUTHORIZATION
-        ]);
+        .allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::AUTHORIZATION]);
 
-    let app = routes::create_routes(state.clone()).with_state(state).layer(cors);
+    let app = routes::create_routes(state.clone())
+        .with_state(state)
+        .layer(cors);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
         .await
