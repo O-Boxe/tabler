@@ -20,6 +20,10 @@ where
 {
     pub fn new(repository: R) -> Self { Self { repository } }
 
+    pub async fn get_portal_accesses(&self) -> Result<Vec<PortalAccessResponse>, AppError> {
+        Ok(self.repository.find_all().await?.into_iter().map(Into::into).collect())
+    }
+
     pub async fn get_portal_access(&self, table_uuid: uuid::Uuid) -> Result<Option<PortalAccessResponse>, AppError> {
         Ok(self.repository.find_by_table_uuid(table_uuid).await?.map(Into::into))
     }

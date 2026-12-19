@@ -8,6 +8,7 @@ use crate::entities::portal_access;
 #[async_trait]
 pub trait PortalAccessRepository {
     fn db(&self) -> &DatabaseConnection;
+    async fn find_all(&self) -> Result<Vec<portal_access::Model>, sea_orm::DbErr>;
     async fn find_by_table_uuid(&self, table_uuid: Uuid) -> Result<Option<portal_access::Model>, sea_orm::DbErr>;
     async fn create(
         &self,
@@ -39,6 +40,11 @@ impl SeaOrmPortalAccessRepository {
 impl PortalAccessRepository for SeaOrmPortalAccessRepository {
     fn db(&self) -> &DatabaseConnection { &self.db }
 
+    async fn find_all(&self) -> Result<Vec<portal_access::Model>, sea_orm::DbErr> {
+        portal_access::Entity::find()
+            .all(&self.db)
+            .await
+    }
     async fn find_by_table_uuid(&self, table_uuid: Uuid) -> Result<Option<portal_access::Model>, sea_orm::DbErr> {
         portal_access::Entity::find()
             .filter(portal_access::Column::TableUuid.eq(table_uuid))

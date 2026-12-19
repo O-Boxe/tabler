@@ -5,6 +5,11 @@ use crate::{error::AppError, state::AppState};
 
 use super::dto::{PortalAccessResponse, SavePortalAccessRequest};
 
+pub async fn get_portal_accesses(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<PortalAccessResponse>>, AppError> {
+    Ok(Json(state.portal_access_service.get_portal_accesses().await?))
+}
 pub async fn get_portal_access(
     State(state): State<AppState>,
     Path(table_uuid): Path<Uuid>,

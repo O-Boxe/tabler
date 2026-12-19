@@ -13,7 +13,7 @@ use crate::custom_tables::handler::{
     update_custom_table_view,
 };
 use crate::portal_access::handler::{
-    create_portal_access, delete_portal_access, get_portal_access, update_portal_access,
+    create_portal_access, delete_portal_access, get_portal_access, get_portal_accesses, update_portal_access,
 };
 use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
@@ -35,7 +35,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/auth/logout", post(logout))
         .route("/roles", get(get_roles).post(create_role))
         .route("/roles/{uuid}", get(get_role).put(update_role).delete(delete_role))
-        .route("/portal-access", post(create_portal_access))
+        .route("/portal-access", get(get_portal_accesses).post(create_portal_access))
         .route("/portal-access/{uuid}", get(get_portal_access).put(update_portal_access).delete(delete_portal_access))
         .route("/custom-tables", get(get_custom_tables).post(create_custom_table))
         .route(
