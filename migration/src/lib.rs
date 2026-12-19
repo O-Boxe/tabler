@@ -15,6 +15,7 @@ mod m20261216_150053_rename_user_roles_to_roles;
 mod m20261216_151240_add_primary_key_to_relation_multiple_values;
 mod m20261216_195448_set_table_roles_record_filters_as_nullable;
 mod m20261219_171753_create_portal_access;
+mod m20261219_180000_create_portal_sessions_and_observations;
 
 pub struct Migrator;
 
@@ -37,6 +38,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261216_151240_add_primary_key_to_relation_multiple_values::Migration),
             Box::new(m20261216_195448_set_table_roles_record_filters_as_nullable::Migration),
             Box::new(m20261219_171753_create_portal_access::Migration),
+            Box::new(m20261219_180000_create_portal_sessions_and_observations::Migration),
         ]
     }
 }
