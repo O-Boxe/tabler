@@ -12,6 +12,9 @@ use crate::custom_tables::handler::{
     update_custom_table, update_custom_table_record, update_custom_table_relation_metadata,
     update_custom_table_view,
 };
+use crate::portal_access::handler::{
+    create_portal_access, delete_portal_access, get_portal_access, update_portal_access,
+};
 use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
@@ -26,49 +29,31 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
 
     let private_routes = Router::new()
         .route("/users", get(get_users))
-        .route(
-            "/users/{id}",
-            get(get_user).put(update_user).delete(delete_user),
-        )
+        .route("/users/{id}", get(get_user).put(update_user).delete(delete_user))
         .route("/auth/account", delete(delete_user))
-        .route("/auth/session", get(get_session))
+        .route("/auth/session", get(get_session).post(logout))
         .route("/auth/logout", post(logout))
-        // roles
-        .route(
-            "/roles",
-            get(get_roles).post(create_role),
-        )
-        .route(
-            "/roles/{uuid}",
-            get(get_role).put(update_role).delete(delete_role),
-        )
-        // custom tables
-        .route(
-            "/custom-tables",
-            get(get_custom_tables).post(create_custom_table),
-        )
+        .route("/roles", get(get_roles).post(create_role))
+        .route("/roles/{uuid}", get(get_role).put(update_role).delete(delete_role))
+        .route("/portal-access", get(get_portal_access).post(create_portal_access))
+        .route("/portal-access/{uuid}", put(update_portal_access).delete(delete_portal_access))
+        .route("/custom-tables", get(get_custom_tables).post(create_custom_table))
         .route(
             "/custom-tables/{uuid}",
-            get(get_custom_table)
-                .put(update_custom_table)
-                .delete(delete_custom_table),
+            get(get_custom_table).put(update_custom_table).delete(delete_custom_table),
         )
         .route(
             "/custom-tables/{uuid}/relation-metadata",
             put(update_custom_table_relation_metadata),
         )
-        // custom tables views
         .route(
             "/custom-tables/{table_uuid}/views",
             get(get_custom_table_views).post(create_custom_table_view),
         )
         .route(
             "/custom-tables/{table_uuid}/views/{view_uuid}",
-            get(get_custom_table_view)
-                .put(update_custom_table_view)
-                .delete(delete_custom_table_view),
+            get(get_custom_table_view).put(update_custom_table_view).delete(delete_custom_table_view),
         )
-        // custom tables fields
         .route(
             "/custom-tables/{uuid}/fields",
             get(get_custom_table_fields).post(create_custom_field),
@@ -81,18 +66,13 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
             "/custom-fields/{field_uuid}",
             put(update_custom_field).delete(delete_custom_field),
         )
-        // custom tables records
         .route(
             "/custom-tables/{uuid}/records",
-            get(get_custom_table_records)
-                .post(create_custom_table_record)
-                .delete(clear_custom_table_records),
+            get(get_custom_table_records).post(create_custom_table_record).delete(clear_custom_table_records),
         )
         .route(
             "/custom-tables/{uuid}/records/{record_id}",
-            get(get_custom_table_record)
-                .put(update_custom_table_record)
-                .delete(delete_custom_table_record),
+            get(get_custom_table_record).put(update_custom_table_record).delete(delete_custom_table_record),
         )
         .layer(middleware::from_fn(crate::middleware::require_auth));
 
@@ -106,10 +86,5 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .layer(middleware::from_fn(crate::middleware::request_context))
 }
 
-async fn root() -> &'static str {
-    "Hello from Axum!"
-}
-
-async fn health() -> &'static str {
-    "OK"
-}
+async fn root() -> &'static str { "Hello from Axum!" }
+async fn health() -> &'static str { "OK" }
