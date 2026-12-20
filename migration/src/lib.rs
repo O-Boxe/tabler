@@ -18,6 +18,7 @@ mod m20261219_171753_create_portal_access;
 mod m20261219_180000_create_portal_sessions_and_observations;
 mod m20261219_190000_create_portal_record_access;
 mod m20261219_200000_add_identity_fields_to_portal_access;
+mod m20261220_100000_create_constants;
 
 pub struct Migrator;
 
@@ -43,6 +44,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261219_180000_create_portal_sessions_and_observations::Migration),
             Box::new(m20261219_190000_create_portal_record_access::Migration),
             Box::new(m20261219_200000_add_identity_fields_to_portal_access::Migration),
+            Box::new(m20261220_100000_create_constants::Migration),
         ]
     }
 }

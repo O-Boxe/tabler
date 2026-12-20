@@ -1,6 +1,7 @@
 mod auth;
 mod client;
 mod context;
+mod constants;
 mod custom_tables;
 mod entities;
 mod error;
@@ -67,6 +68,7 @@ async fn main() {
     let portal_access_service = PortalAccessService::new(portal_access_repository);
 
     let state = AppState {
+        constant_service: constants::service::ConstantService::new(constants::repository::ConstantRepository::new(db.clone())),
         db,
         auth,
         portal_auth_service,

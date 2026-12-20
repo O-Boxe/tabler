@@ -19,6 +19,8 @@ use crate::{
     error::AppError,
 };
 
+const MAX_RELATION_FILTER_DEPTH: usize = 7;
+
 #[derive(Clone, Debug, Default)]
 pub struct CustomTableRecordService<R> {
     repository: R,
@@ -270,36 +272,36 @@ where
                         related_table_uuid, relation_field.name
                     ))
                 })?;
-            let allowed_field_ids = related_table
-                .relation_filter_fields
-                .as_ref()
-                .and_then(Value::as_array)
-                .ok_or_else(|| {
-                    AppError::Validation(format!(
-                        "related table '{}' has no relation_filter_fields configured",
-                        related_table.plural_name
-                    ))
-                })?
-                .iter()
-                .map(|value| {
-                    value
-                        .as_str()
-                        .and_then(|value| Uuid::parse_str(value).ok())
-                        .ok_or_else(|| {
-                            AppError::Validation(format!(
-                                "related table '{}' has an invalid relation_filter_fields entry",
-                                related_table.plural_name
-                            ))
-                        })
-                })
-                .collect::<Result<HashSet<_>, _>>()?;
+            // let allowed_field_ids = related_table
+            //     .relation_filter_fields
+            //     .as_ref()
+            //     .and_then(Value::as_array)
+            //     .ok_or_else(|| {
+            //         AppError::Validation(format!(
+            //             "related table '{}' has no relation_filter_fields configured",
+            //             related_table.plural_name
+            //         ))
+            //     })?
+            //     .iter()
+            //     .map(|value| {
+            //         value
+            //             .as_str()
+            //             .and_then(|value| Uuid::parse_str(value).ok())
+            //             .ok_or_else(|| {
+            //                 AppError::Validation(format!(
+            //                     "related table '{}' has an invalid relation_filter_fields entry",
+            //                     related_table.plural_name
+            //                 ))
+            //             })
+            //     })
+            //     .collect::<Result<HashSet<_>, _>>()?;
             let related_fields = self
                 .repository
                 .list_fields_by_table_uuid(related_table_uuid)
-                .await?
-                .into_iter()
-                .filter(|field| allowed_field_ids.contains(&field.uuid))
-                .collect();
+                .await?;
+                // .into_iter()
+                // .filter(|field| allowed_field_ids.contains(&field.uuid))
+                // .collect();
 
             contexts.insert(
                 relation_field_uuid,

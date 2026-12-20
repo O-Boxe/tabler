@@ -68,11 +68,11 @@ impl FieldTypeDefinition for RelationMultipleFieldType {
                         "line_management.columns must be an array".to_string(),
                     )
                 })?;
-                if enabled && columns.is_empty() {
-                    return Err(FieldTypeError::InvalidProps(
-                        "enabled line_management requires at least one column".to_string(),
-                    ));
-                }
+                // if enabled && columns.is_empty() {
+                //     return Err(FieldTypeError::InvalidProps(
+                //         "enabled line_management requires at least one column".to_string(),
+                //     ));
+                // }
 
                 for column in columns {
                     let column = column.as_object().ok_or_else(|| {

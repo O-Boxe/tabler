@@ -2,6 +2,7 @@ use sea_orm::DatabaseConnection;
 
 use crate::{
     auth::{repository::SeaOrmAuthRepository, service::AuthService},
+    constants::service::ConstantService,
     portal_auth::service::PortalAuthService,
     custom_tables::{
         records::CustomTableRecordService,
@@ -17,6 +18,7 @@ use crate::{
 #[derive(Clone)]
 pub struct AppState {
     pub db: DatabaseConnection,
+    pub constant_service: ConstantService,
     pub auth: AuthService<SeaOrmAuthRepository>,
     pub portal_auth_service: PortalAuthService<SeaOrmAuthRepository>,
     pub user_service: UserService<SeaOrmUserRepository>,

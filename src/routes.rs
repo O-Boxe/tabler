@@ -18,6 +18,7 @@ use crate::portal_access::handler::{
 use crate::portal_auth::handler::{create_password, invite_record};
 use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
+use crate::constants::handler::{create_constant, create_group, delete_constant, delete_group, get_constants, get_groups, set_values, update_props};
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
 
 pub fn create_routes(state: AppState) -> Router<AppState> {
@@ -30,6 +31,12 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/users", post(create_user));
 
     let private_routes = Router::new()
+        .route("/constant-groups", get(get_groups).post(create_group))
+        .route("/constant-groups/{uuid}", delete(delete_group))
+        .route("/constants", get(get_constants).post(create_constant))
+        .route("/constants/values", put(set_values))
+        .route("/constants/{uuid}/props", put(update_props))
+        .route("/constants/{uuid}", delete(delete_constant))
         .route("/users", get(get_users))
         .route("/users/{id}", get(get_user).put(update_user).delete(delete_user))
         .route("/auth/account", delete(delete_user))
