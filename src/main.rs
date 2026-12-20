@@ -81,6 +81,7 @@ async fn main() {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::list([
             "http://localhost:4040".parse::<HeaderValue>().unwrap(),
+            "http://127.0.0.1:4040".parse().unwrap(),
         ]))
         .allow_credentials(true)
         .allow_methods([

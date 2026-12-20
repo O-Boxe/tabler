@@ -15,6 +15,9 @@ pub trait PortalAccessRepository {
         &self,
         table_uuid: Uuid,
         login_field_uuid: Uuid,
+        firstname_field_uuid: Uuid,
+        lastname_field_uuid: Uuid,
+        email_field_uuid: Uuid,
         role_field_uuid: Uuid,
         access_field_uuid: Uuid,
     ) -> Result<portal_access::Model, sea_orm::DbErr>;
@@ -22,6 +25,9 @@ pub trait PortalAccessRepository {
         &self,
         model: portal_access::Model,
         login_field_uuid: Uuid,
+        firstname_field_uuid: Uuid,
+        lastname_field_uuid: Uuid,
+        email_field_uuid: Uuid,
         role_field_uuid: Uuid,
         access_field_uuid: Uuid,
     ) -> Result<portal_access::Model, sea_orm::DbErr>;
@@ -73,6 +79,9 @@ impl PortalAccessRepository for SeaOrmPortalAccessRepository {
         &self,
         table_uuid: Uuid,
         login_field_uuid: Uuid,
+        firstname_field_uuid: Uuid,
+        lastname_field_uuid: Uuid,
+        email_field_uuid: Uuid,
         role_field_uuid: Uuid,
         access_field_uuid: Uuid,
     ) -> Result<portal_access::Model, sea_orm::DbErr> {
@@ -81,6 +90,9 @@ impl PortalAccessRepository for SeaOrmPortalAccessRepository {
             uuid: Set(Uuid::new_v4()),
             table_uuid: Set(table_uuid),
             login_field_uuid: Set(login_field_uuid),
+            firstname_field_uuid: Set(firstname_field_uuid),
+            lastname_field_uuid: Set(lastname_field_uuid),
+            email_field_uuid: Set(email_field_uuid),
             role_field_uuid: Set(role_field_uuid),
             access_field_uuid: Set(access_field_uuid),
             created_at: Set(now),
@@ -92,11 +104,17 @@ impl PortalAccessRepository for SeaOrmPortalAccessRepository {
         &self,
         model: portal_access::Model,
         login_field_uuid: Uuid,
+        firstname_field_uuid: Uuid,
+        lastname_field_uuid: Uuid,
+        email_field_uuid: Uuid,
         role_field_uuid: Uuid,
         access_field_uuid: Uuid,
     ) -> Result<portal_access::Model, sea_orm::DbErr> {
         let mut active: portal_access::ActiveModel = model.into();
         active.login_field_uuid = Set(login_field_uuid);
+        active.firstname_field_uuid = Set(firstname_field_uuid);
+        active.lastname_field_uuid = Set(lastname_field_uuid);
+        active.email_field_uuid = Set(email_field_uuid);
         active.role_field_uuid = Set(role_field_uuid);
         active.access_field_uuid = Set(access_field_uuid);
         active.updated_at = Set(Utc::now().fixed_offset());

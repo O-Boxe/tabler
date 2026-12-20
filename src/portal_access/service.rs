@@ -51,6 +51,9 @@ where
             .create(
                 payload.table_uuid,
                 payload.login_field_uuid,
+                payload.firstname_field_uuid,
+                payload.lastname_field_uuid,
+                payload.email_field_uuid,
                 payload.role_field_uuid,
                 payload.access_field_uuid,
             )
@@ -81,6 +84,9 @@ where
             .update(
                 current,
                 payload.login_field_uuid,
+                payload.firstname_field_uuid,
+                payload.lastname_field_uuid,
+                payload.email_field_uuid,
                 payload.role_field_uuid,
                 payload.access_field_uuid,
             )
@@ -120,6 +126,12 @@ where
 
         let login = fields.iter().find(|field| field.uuid == payload.login_field_uuid)
             .ok_or_else(|| AppError::Validation("login field does not belong to the selected table".to_string()))?;
+        let firstname = fields.iter().find(|field| field.uuid == payload.firstname_field_uuid)
+            .ok_or_else(|| AppError::Validation("firstname field does not belong to the selected table".to_string()))?;
+        let lastname = fields.iter().find(|field| field.uuid == payload.lastname_field_uuid)
+            .ok_or_else(|| AppError::Validation("lastname field does not belong to the selected table".to_string()))?;
+        let email = fields.iter().find(|field| field.uuid == payload.email_field_uuid)
+            .ok_or_else(|| AppError::Validation("email field does not belong to the selected table".to_string()))?;
         let role = fields.iter().find(|field| field.uuid == payload.role_field_uuid)
             .ok_or_else(|| AppError::Validation("role field does not belong to the selected table".to_string()))?;
         let access = fields.iter().find(|field| field.uuid == payload.access_field_uuid)
@@ -127,6 +139,15 @@ where
 
         if login.r#type != "text" {
             return Err(AppError::Validation("login field must be of type text".to_string()));
+        }
+        if firstname.r#type != "text" {
+            return Err(AppError::Validation("firstname field must be of type text".to_string()));
+        }
+        if lastname.r#type != "text" {
+            return Err(AppError::Validation("lastname field must be of type text".to_string()));
+        }
+        if email.r#type != "text" {
+            return Err(AppError::Validation("email field must be of type text".to_string()));
         }
         if role.r#type != "role" {
             return Err(AppError::Validation("role field must be of type role".to_string()));

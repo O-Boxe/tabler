@@ -153,6 +153,7 @@ where
         let refresh = self
             .token_service
             .create_refresh_token(subject_record_id, Some(portal_access_uuid))?;
+
         self.create_portal_session(
             session_id,
             portal_access_uuid,
@@ -466,7 +467,6 @@ where
 
         if session.revoked_at.is_some()
             || session.refresh_token_expires_at < Utc::now().fixed_offset()
-            || claims.sub != session.subject_record_id
         {
             return Err(AppError::InvalidToken);
         }
@@ -521,7 +521,6 @@ where
         if session.revoked_at.is_some()
             || session.access_token_expires_at < Utc::now().fixed_offset()
             || session.access_token_hash != hash_token(access_token)
-            || claims.sub != session.subject_record_id
         {
             return Err(AppError::InvalidToken);
         }
@@ -533,7 +532,9 @@ where
         .await?;
 
         Ok(UserSessionResponse {
-            user: crate::auth::dto::SessionUserResponse::portal_record(session.subject_record_id),
+            user: self
+                .get_portal_record_identity(portal_access_uuid, session.subject_record_id)
+                .await?,
             session: SessionResponse {
                 id: session.uuid,
                 user_agent: session.user_agent,
@@ -543,6 +544,61 @@ where
                 device_type: session.device_type,
                 ip: session.ip,
             },
+        })
+    }
+
+    async fn get_portal_record_identity(
+        &self,
+        portal_access_uuid: Uuid,
+        subject_record_id: i64,
+    ) -> Result<crate::auth::dto::SessionUserResponse, AppError> {
+        use crate::entities::{custom_table_fields, custom_tables, portal_access};
+
+        let portal_access = portal_access::Entity::find_by_id(portal_access_uuid)
+            .one(&self.db)
+            .await?
+            .ok_or(AppError::InvalidToken)?;
+        let table = custom_tables::Entity::find_by_id(portal_access.table_uuid)
+            .one(&self.db)
+            .await?
+            .ok_or(AppError::InvalidToken)?;
+
+        let fields = custom_table_fields::Entity::find()
+            .filter(custom_table_fields::Column::Uuid.is_in([
+                portal_access.firstname_field_uuid,
+                portal_access.lastname_field_uuid,
+                portal_access.email_field_uuid,
+            ]))
+            .all(&self.db)
+            .await?;
+
+        let find_field = |field_uuid: Uuid| {
+            fields
+                .iter()
+                .find(|field| field.uuid == field_uuid && field.table_uuid == table.uuid)
+                .map(|field| field.normalized_name.as_str())
+                .ok_or(AppError::InvalidToken)
+        };
+
+        let firstname_column = sanitize_identifier(find_field(portal_access.firstname_field_uuid)?)?;
+        let lastname_column = sanitize_identifier(find_field(portal_access.lastname_field_uuid)?)?;
+        let email_column = sanitize_identifier(find_field(portal_access.email_field_uuid)?)?;
+        let table_name = sanitize_identifier(&format!("custom_table_{}", table.slug))?;
+        let sql = format!(
+            "SELECT {firstname_column} AS firstname, {lastname_column} AS lastname, {email_column} AS email FROM {table_name} WHERE id = {subject_record_id} LIMIT 1"
+        );
+
+        let record = self
+            .db
+            .query_one(Statement::from_string(DatabaseBackend::Postgres, sql))
+            .await?
+            .ok_or(AppError::InvalidToken)?;
+
+        Ok(crate::auth::dto::SessionUserResponse {
+            id: subject_record_id,
+            firstname: record.try_get("", "firstname").map_err(AppError::from)?,
+            lastname: record.try_get("", "lastname").map_err(AppError::from)?,
+            email: record.try_get("", "email").map_err(AppError::from)?,
         })
     }
 

@@ -1,4 +1,5 @@
 use axum_extra::extract::cookie::CookieJar;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -19,22 +20,27 @@ pub fn portal_context(jar: &CookieJar) -> Option<String> {
         .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("null"))
 }
 
-/// The JSON is hex encoded so the cookie value only contains cookie-safe characters.
+/// Read the compact Base64 cookie format, with a fallback for old hex cookies.
 pub fn read_portal_users(jar: &CookieJar) -> Vec<PortalUserCookie> {
     let Some(cookie) = jar.get(PORTAL_USERS_COOKIE) else {
         return Vec::new();
     };
 
-    let Ok(bytes) = hex::decode(cookie.value()) else {
-        return Vec::new();
-    };
+    if let Ok(bytes) = URL_SAFE_NO_PAD.decode(cookie.value()) {
+        if let Ok(users) = serde_json::from_slice(&bytes) {
+            return users;
+        }
+    }
 
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    hex::decode(cookie.value())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 pub fn write_portal_users(users: &[PortalUserCookie]) -> String {
     let json = serde_json::to_vec(users).expect("portal user cookie must be serializable");
-    hex::encode(json)
+    URL_SAFE_NO_PAD.encode(json)
 }
 
 pub fn upsert_portal_user(users: &mut Vec<PortalUserCookie>, value: PortalUserCookie) {
