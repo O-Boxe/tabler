@@ -66,6 +66,7 @@ where
                 filter_expr,
                 &relation_contexts,
                 &safe_table_name,
+                0,
             )?)
         } else {
             None
@@ -1081,11 +1082,13 @@ fn normalize_filter_expression(filter: &Value) -> &Value {
     filter
 }
 
+
 fn build_sql_filter_expression(
     fields: &[custom_table_fields::Model],
     filter: &Value,
     relation_contexts: &HashMap<Uuid, RelatedTableFilterContext>,
     table_name: &str,
+    depth: usize,
 ) -> Result<String, AppError> {
     let filter = normalize_filter_expression(filter);
     let object = filter
@@ -1096,10 +1099,20 @@ fn build_sql_filter_expression(
         let filters = and_filters
             .as_array()
             .ok_or_else(|| AppError::Validation("$and must be an array".to_string()))?;
+
         let clauses = filters
             .iter()
-            .map(|child| build_sql_filter_expression(fields, child, relation_contexts, table_name))
+            .map(|child| {
+                build_sql_filter_expression(
+                    fields,
+                    child,
+                    relation_contexts,
+                    table_name,
+                    depth,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?;
+
         return Ok(format!("({})", clauses.join(" AND ")));
     }
 
@@ -1107,16 +1120,32 @@ fn build_sql_filter_expression(
         let filters = or_filters
             .as_array()
             .ok_or_else(|| AppError::Validation("$or must be an array".to_string()))?;
+
         let clauses = filters
             .iter()
-            .map(|child| build_sql_filter_expression(fields, child, relation_contexts, table_name))
+            .map(|child| {
+                build_sql_filter_expression(
+                    fields,
+                    child,
+                    relation_contexts,
+                    table_name,
+                    depth,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?;
+
         return Ok(format!("({})", clauses.join(" OR ")));
     }
 
     if let Some(not_filter) = object.get("$not") {
-        let clause =
-            build_sql_filter_expression(fields, not_filter, relation_contexts, table_name)?;
+        let clause = build_sql_filter_expression(
+            fields,
+            not_filter,
+            relation_contexts,
+            table_name,
+            depth,
+        )?;
+
         return Ok(format!("NOT ({clause})"));
     }
 
@@ -1127,14 +1156,12 @@ fn build_sql_filter_expression(
             continue;
         }
 
-        let field_key =
-            validate_field_name(field_key).map_err(|err| AppError::Validation(err.to_string()))?;
-
-        let field = find_field_by_key(fields, &field_key)?;
+        let field = find_field_by_key(fields, field_key)?;
 
         let field_type = FieldType::from_str(&field.r#type)
             .map_err(|err| AppError::Validation(err.to_string()))?;
 
+        // Relation imbriquée : on descend dans la table liée.
         if matches!(
             field_type,
             FieldType::Relation | FieldType::RelationMultiple
@@ -1147,63 +1174,87 @@ fn build_sql_filter_expression(
                     field.name
                 ))
             })?;
+
+            let related_alias = format!("related_record_{depth}");
+            let link_alias = format!("relation_link_{depth}");
+
             let related_filter = build_sql_filter_expression(
                 &context.fields,
                 raw_condition,
                 relation_contexts,
-                "related_record",
+                &related_alias,
+                depth + 1,
             )?;
+
             let relation_sql = if field_type == FieldType::Relation {
-                let source_column = sanitize_sql_identifier(&field.normalized_name);
+                let source_column =
+                    sanitize_sql_identifier(&field.normalized_name);
+
                 format!(
-                    "EXISTS (SELECT 1 FROM {} AS related_record \
-                     WHERE related_record.id::BIGINT = {table_name}.{source_column} \
-                     AND {related_filter})",
+                    "EXISTS (
+                        SELECT 1
+                        FROM {} AS {related_alias}
+                        WHERE {related_alias}.id::BIGINT =
+                            {table_name}.{source_column}
+                        AND {related_filter}
+                    )",
                     context.table_name
                 )
             } else {
                 format!(
-                    "EXISTS (SELECT 1 FROM relation_multiple_values AS relation_link \
-                     JOIN {} AS related_record \
-                       ON related_record.id::BIGINT = relation_link.related_record_id \
-                     WHERE relation_link.field_uuid = '{}' \
-                       AND relation_link.source_record_id = {table_name}.id::BIGINT \
-                       AND {related_filter})",
-                    context.table_name, field.uuid
+                    "EXISTS (
+                        SELECT 1
+                        FROM relation_multiple_values AS {link_alias}
+                        JOIN {} AS {related_alias}
+                            ON {related_alias}.id::BIGINT =
+                               {link_alias}.related_record_id
+                        WHERE {link_alias}.field_uuid = '{}'
+                          AND {link_alias}.source_record_id =
+                              {table_name}.id::BIGINT
+                          AND {related_filter}
+                    )",
+                    context.table_name,
+                    field.uuid
                 )
             };
+
             clauses.push(relation_sql);
             continue;
         }
 
+        let column_name = sanitize_sql_identifier(&field.normalized_name);
+
         let definition = resolve_field_definition(field_type.as_str())
             .map_err(|err| AppError::Validation(err.to_string()))?;
 
-        let clause = if raw_condition.is_object() {
-            let operators = raw_condition.as_object().ok_or_else(|| {
-                AppError::Validation(format!("filter for '{}' must be an object", field_key))
-            })?;
-
+        let clause = if let Some(operators) = raw_condition.as_object() {
             let sub_clauses = operators
                 .iter()
                 .map(|(operator_name, expected_value)| {
                     let normalized_operator =
                         operator_name.strip_prefix('$').unwrap_or(operator_name);
+
                     let operator = FieldFilterOperator::from_str(normalized_operator)
                         .map_err(|err| AppError::Validation(err.to_string()))?;
+
                     if field_type == FieldType::RelationMultiple {
                         return build_relation_multiple_sql_filter(
                             field,
                             table_name,
                             operator,
                             expected_value,
+                            depth,
                         );
                     }
-                    definition
-                        .build_sql_filter(&field.normalized_name, operator, expected_value)
-                        .map_err(|err| AppError::Validation(err.to_string()))
+
+                    let sql = definition
+                        .build_sql_filter(&column_name, operator, expected_value)
+                        .map_err(|err| AppError::Validation(err.to_string()))?;
+
+                    Ok(qualify_sql_column(&sql, &column_name, table_name))
                 })
                 .collect::<Result<Vec<_>, AppError>>()?;
+
             format!("({})", sub_clauses.join(" AND "))
         } else {
             if field_type == FieldType::RelationMultiple {
@@ -1211,13 +1262,16 @@ fn build_sql_filter_expression(
                     "relation_multiple filters require contains or in".to_string(),
                 ));
             }
-            definition
+
+            let sql = definition
                 .build_sql_filter(
-                    &field.normalized_name,
+                    &column_name,
                     FieldFilterOperator::Eq,
                     raw_condition,
                 )
-                .map_err(|err| AppError::Validation(err.to_string()))?
+                .map_err(|err| AppError::Validation(err.to_string()))?;
+
+            qualify_sql_column(&sql, &column_name, table_name)
         };
 
         clauses.push(clause);
@@ -1229,6 +1283,7 @@ fn build_sql_filter_expression(
         format!("({})", clauses.join(" AND "))
     })
 }
+
 
 fn find_field_by_key<'a>(
     fields: &'a [custom_table_fields::Model],
@@ -1307,15 +1362,18 @@ fn build_relation_multiple_sql_filter(
     table_name: &str,
     operator: FieldFilterOperator,
     expected: &Value,
+    depth: usize,
 ) -> Result<String, AppError> {
     let field_uuid = field.uuid;
-    let link_table = "relation_multiple_values";
+    let link_alias = format!("relation_link_filter_{depth}");
+
     let condition = match operator {
         FieldFilterOperator::Contains => {
             let id = expected.as_i64().filter(|id| *id > 0).ok_or_else(|| {
                 AppError::Validation("contains requires a positive record ID".to_string())
             })?;
-            format!("relation_link.related_record_id = {id}")
+
+            format!("{link_alias}.related_record_id = {id}")
         }
         FieldFilterOperator::In => {
             let ids = expected
@@ -1330,11 +1388,13 @@ fn build_relation_multiple_sql_filter(
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+
             if ids.is_empty() {
                 return Ok("FALSE".to_string());
             }
+
             format!(
-                "relation_link.related_record_id IN ({})",
+                "{link_alias}.related_record_id IN ({})",
                 ids.iter()
                     .map(i64::to_string)
                     .collect::<Vec<_>>()
@@ -1350,10 +1410,13 @@ fn build_relation_multiple_sql_filter(
     };
 
     Ok(format!(
-        "EXISTS (SELECT 1 FROM {link_table} AS relation_link \
-         WHERE relation_link.field_uuid = '{field_uuid}' \
-           AND relation_link.source_record_id = {table_name}.id::BIGINT \
-           AND {condition})"
+        "EXISTS (
+            SELECT 1
+            FROM relation_multiple_values AS {link_alias}
+            WHERE {link_alias}.field_uuid = '{field_uuid}'
+              AND {link_alias}.source_record_id = {table_name}.id::BIGINT
+              AND {condition}
+        )"
     ))
 }
 
@@ -1766,6 +1829,65 @@ fn record_from_row(
         values: serde_json::Value::Object(object),
     })
 }
+
+
+fn qualify_sql_column(
+    sql: &str,
+    column_name: &str,
+    table_name: &str,
+) -> String {
+    let mut result = String::with_capacity(sql.len() + table_name.len());
+    let mut chars = sql.chars().peekable();
+    let mut inside_string = false;
+
+    while let Some(ch) = chars.next() {
+        if ch == '\'' {
+            result.push(ch);
+
+            // Gérer les apostrophes échappées SQL ('')
+            if inside_string && chars.peek() == Some(&'\'') {
+                result.push(chars.next().unwrap());
+                continue;
+            }
+
+            inside_string = !inside_string;
+            continue;
+        }
+
+        if !inside_string
+            && (ch.is_ascii_lowercase()
+                || ch.is_ascii_uppercase()
+                || ch.is_ascii_digit()
+                || ch == '_')
+        {
+            let mut identifier = String::from(ch);
+
+            while let Some(next) = chars.peek() {
+                if next.is_ascii_lowercase()
+                    || next.is_ascii_uppercase()
+                    || next.is_ascii_digit()
+                    || *next == '_'
+                {
+                    identifier.push(chars.next().unwrap());
+                } else {
+                    break;
+                }
+            }
+
+            if identifier == column_name {
+                result.push_str(table_name);
+                result.push('.');
+            }
+
+            result.push_str(&identifier);
+        } else {
+            result.push(ch);
+        }
+    }
+
+    result
+}
+
 
 #[cfg(test)]
 mod tests {
