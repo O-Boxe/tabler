@@ -3,9 +3,7 @@ use std::{
     str::FromStr,
 };
 
-use sea_orm::{
-    ConnectionTrait, DatabaseBackend, DatabaseTransaction, Statement, TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, Statement, TransactionTrait};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -18,8 +16,6 @@ use crate::{
     entities::custom_table_fields,
     error::AppError,
 };
-
-const MAX_RELATION_FILTER_DEPTH: usize = 7;
 
 #[derive(Clone, Debug, Default)]
 pub struct CustomTableRecordService<R> {
@@ -238,84 +234,136 @@ where
         fields: &[custom_table_fields::Model],
         filter: &Value,
     ) -> Result<HashMap<Uuid, RelatedTableFilterContext>, AppError> {
-        let relation_field_uuids = collect_nested_relation_filter_ids(fields, filter)?;
-        let mut contexts = HashMap::with_capacity(relation_field_uuids.len());
+        let mut contexts = HashMap::new();
 
-        for relation_field_uuid in relation_field_uuids {
-            let relation_field = fields
-                .iter()
-                .find(|field| field.uuid == relation_field_uuid)
-                .ok_or_else(|| {
-                    AppError::Validation(format!(
-                        "relation field {} was not found in table filter metadata",
-                        relation_field_uuid
-                    ))
-                })?;
-            let related_table_uuid = relation_field
-                .props
-                .get("table_uuid")
-                .and_then(Value::as_str)
-                .and_then(|value| Uuid::parse_str(value).ok())
-                .ok_or_else(|| {
-                    AppError::Validation(format!(
-                        "relation field '{}' has an invalid table_uuid",
-                        relation_field.name
-                    ))
-                })?;
-            let related_table = self
-                .repository
-                .find_table_by_uuid(related_table_uuid)
-                .await?
-                .ok_or_else(|| {
-                    AppError::Validation(format!(
-                        "related table {} for field '{}' was not found",
-                        related_table_uuid, relation_field.name
-                    ))
-                })?;
-            // let allowed_field_ids = related_table
-            //     .relation_filter_fields
-            //     .as_ref()
-            //     .and_then(Value::as_array)
-            //     .ok_or_else(|| {
-            //         AppError::Validation(format!(
-            //             "related table '{}' has no relation_filter_fields configured",
-            //             related_table.plural_name
-            //         ))
-            //     })?
-            //     .iter()
-            //     .map(|value| {
-            //         value
-            //             .as_str()
-            //             .and_then(|value| Uuid::parse_str(value).ok())
-            //             .ok_or_else(|| {
-            //                 AppError::Validation(format!(
-            //                     "related table '{}' has an invalid relation_filter_fields entry",
-            //                     related_table.plural_name
-            //                 ))
-            //             })
-            //     })
-            //     .collect::<Result<HashSet<_>, _>>()?;
-            let related_fields = self
-                .repository
-                .list_fields_by_table_uuid(related_table_uuid)
-                .await?;
-                // .into_iter()
-                // .filter(|field| allowed_field_ids.contains(&field.uuid))
-                // .collect();
-
-            contexts.insert(
-                relation_field_uuid,
-                RelatedTableFilterContext {
-                    table_name: sanitize_sql_identifier(&format!(
-                        "custom_table_{}",
-                        related_table.slug
-                    )),
-                    fields: related_fields,
-                },
-            );
-        }
+        self.load_relation_filter_contexts_recursive(fields, filter, &mut contexts, 0)
+            .await?;
 
         Ok(contexts)
+    }
+
+    async fn load_relation_filter_contexts_recursive<'a>(
+        &'a self,
+        fields: &'a [custom_table_fields::Model],
+        filter: &'a Value,
+        contexts: &'a mut HashMap<Uuid, RelatedTableFilterContext>,
+        depth: usize,
+    ) -> Result<(), AppError> {
+        Box::pin(async move {
+            let filter = normalize_filter_expression(filter);
+
+            let object = filter
+                .as_object()
+                .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
+
+            // Les opérateurs logiques ne représentent pas une profondeur
+            // supplémentaire : on parcourt simplement leurs enfants.
+            for logical_operator in ["$and", "$or"] {
+                if let Some(filters) = object.get(logical_operator) {
+                    let filters = filters.as_array().ok_or_else(|| {
+                        AppError::Validation(format!("{logical_operator} must be an array"))
+                    })?;
+
+                    for child in filters {
+                        self.load_relation_filter_contexts_recursive(
+                            fields, child, contexts, depth,
+                        )
+                        .await?;
+                    }
+
+                    return Ok(());
+                }
+            }
+
+            if let Some(not_filter) = object.get("$not") {
+                self.load_relation_filter_contexts_recursive(fields, not_filter, contexts, depth)
+                    .await?;
+
+                return Ok(());
+            }
+
+            for (field_key, condition) in object {
+                if field_key.starts_with('$') {
+                    continue;
+                }
+
+                let field = find_field_by_key(fields, field_key)?;
+
+                let field_type = FieldType::from_str(&field.r#type)
+                    .map_err(|error| AppError::Validation(error.to_string()))?;
+
+                // On ignore les relations utilisées avec leurs opérateurs
+                // classiques (contains, in, etc.).
+                if !matches!(
+                    field_type,
+                    FieldType::Relation | FieldType::RelationMultiple
+                ) || !condition.is_object()
+                    || is_relation_operator_object(condition)
+                {
+                    continue;
+                }
+
+                // Protection contre les filtres trop profondément imbriqués.
+                if depth >= MAX_RELATION_FILTER_DEPTH {
+                    return Err(AppError::Validation(format!(
+                        "relation filter exceeds maximum depth of {} at relation '{}'",
+                        MAX_RELATION_FILTER_DEPTH, field.name
+                    )));
+                }
+
+                let related_table_uuid = field
+                    .props
+                    .get("table_uuid")
+                    .and_then(Value::as_str)
+                    .and_then(|value| Uuid::parse_str(value).ok())
+                    .ok_or_else(|| {
+                        AppError::Validation(format!(
+                            "relation field '{}' has an invalid table_uuid",
+                            field.name
+                        ))
+                    })?;
+
+                let related_table = self
+                    .repository
+                    .find_table_by_uuid(related_table_uuid)
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::Validation(format!(
+                            "related table {} for field '{}' was not found",
+                            related_table_uuid, field.name
+                        ))
+                    })?;
+
+                let related_fields = self
+                    .repository
+                    .list_fields_by_table_uuid(related_table_uuid)
+                    .await?;
+
+                let related_table_name =
+                    sanitize_sql_identifier(&format!("custom_table_{}", related_table.slug));
+
+                // On enrichit le contexte existant.
+                contexts.insert(
+                    field.uuid,
+                    RelatedTableFilterContext {
+                        table_name: related_table_name,
+                        fields: related_fields.clone(),
+                    },
+                );
+
+                // On descend dans la relation en réutilisant le contexte.
+                self.load_relation_filter_contexts_recursive(
+                    &related_fields,
+                    condition,
+                    contexts,
+                    depth + 1,
+                )
+                .await?;
+            }
+
+            Ok(())
+        })
+        .await
     }
 
     pub async fn get_record(
@@ -339,7 +387,10 @@ where
             .await?
             .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
 
-        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let fields = self
+            .repository
+            .list_fields_by_table_uuid(table_uuid)
+            .await?;
         let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let select_columns = fields
             .iter()
@@ -390,16 +441,21 @@ where
             .repository
             .find_table_by_uuid(table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                table_uuid
+            )))?;
 
-        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let fields = self
+            .repository
+            .list_fields_by_table_uuid(table_uuid)
+            .await?;
 
         let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
 
-        let mut payload_obj = payload
-            .as_object()
-            .cloned()
-            .ok_or_else(|| AppError::Validation("record payload must be a JSON object".to_string()))?;
+        let mut payload_obj = payload.as_object().cloned().ok_or_else(|| {
+            AppError::Validation("record payload must be a JSON object".to_string())
+        })?;
 
         for field in &fields {
             if field.normalized_name == "id" {
@@ -421,13 +477,8 @@ where
                 .map_err(|err| AppError::Validation(err.to_string()))?;
             if let Some(value) = value {
                 let value = if field_type == FieldType::RelationMultiple {
-                    self.resolve_relation_multiple_value(
-                        field,
-                        &value,
-                        transaction,
-                        None,
-                    )
-                    .await?
+                    self.resolve_relation_multiple_value(field, &value, transaction, None)
+                        .await?
                 } else {
                     value
                 };
@@ -439,7 +490,11 @@ where
         }
 
         calculate_record_fields(&fields, &mut payload_obj)?;
-        validate_record_against_fields(&serde_json::Value::Object(payload_obj.clone()), &fields, true)?;
+        validate_record_against_fields(
+            &serde_json::Value::Object(payload_obj.clone()),
+            &fields,
+            true,
+        )?;
 
         let mut column_names = Vec::new();
         let mut value_literals = Vec::new();
@@ -482,7 +537,10 @@ where
         };
 
         let inserted_row = transaction
-            .query_one(Statement::from_string(DatabaseBackend::Postgres, insert_sql))
+            .query_one(Statement::from_string(
+                DatabaseBackend::Postgres,
+                insert_sql,
+            ))
             .await
             .map_err(AppError::from)?
             .ok_or_else(|| {
@@ -517,10 +575,7 @@ where
             let field_type = FieldType::from_str(&field.r#type)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
             field_type
-                .after_record_create(
-                    record.values.get(&field.normalized_name),
-                    &field.props,
-                )
+                .after_record_create(record.values.get(&field.normalized_name), &field.props)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
         }
 
@@ -558,12 +613,8 @@ where
 
         for entry in entries {
             if let Some(record_id) = entry.as_i64().filter(|id| *id > 0) {
-                self.ensure_related_record_exists(
-                    related_table_uuid,
-                    record_id,
-                    transaction,
-                )
-                .await?;
+                self.ensure_related_record_exists(related_table_uuid, record_id, transaction)
+                    .await?;
                 related_ids.push(Value::from(record_id));
                 continue;
             }
@@ -601,13 +652,11 @@ where
                 .await?;
                 related_ids.push(Value::from(record_id));
             } else {
-                let related_record = Box::pin(
-                    self.create_record_in_transaction(
-                        related_table_uuid,
-                        Value::Object(record_object.clone()),
-                        transaction,
-                    ),
-                )
+                let related_record = Box::pin(self.create_record_in_transaction(
+                    related_table_uuid,
+                    Value::Object(record_object.clone()),
+                    transaction,
+                ))
                 .await?;
                 let related_id = related_record.id.as_i64().ok_or_else(|| {
                     AppError::Database(sea_orm::DbErr::Custom(
@@ -678,9 +727,15 @@ where
             .repository
             .find_table_by_uuid(table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                table_uuid
+            )))?;
 
-        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let fields = self
+            .repository
+            .list_fields_by_table_uuid(table_uuid)
+            .await?;
         let existing = self
             .get_record_on_connection(transaction, table_uuid, record_id.clone())
             .await?;
@@ -774,7 +829,11 @@ where
             }
         }
 
-        validate_record_against_fields(&serde_json::Value::Object(next_values.clone()), &fields, false)?;
+        validate_record_against_fields(
+            &serde_json::Value::Object(next_values.clone()),
+            &fields,
+            false,
+        )?;
 
         if next_values.is_empty() {
             return Ok(existing);
@@ -888,7 +947,10 @@ where
             .await?
             .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
 
-        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let fields = self
+            .repository
+            .list_fields_by_table_uuid(table_uuid)
+            .await?;
         let record = self
             .get_record_on_connection(transaction, table_uuid, record_id.clone())
             .await?;
@@ -899,10 +961,7 @@ where
             let field_type = FieldType::from_str(&field.r#type)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
             field_type
-                .before_record_delete(
-                    record.values.get(&field.normalized_name),
-                    &field.props,
-                )
+                .before_record_delete(record.values.get(&field.normalized_name), &field.props)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
         }
 
@@ -974,10 +1033,7 @@ where
             let field_type = FieldType::from_str(&field.r#type)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
             field_type
-                .after_record_delete(
-                    record.values.get(&field.normalized_name),
-                    &field.props,
-                )
+                .after_record_delete(record.values.get(&field.normalized_name), &field.props)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
         }
 
@@ -1011,6 +1067,8 @@ pub struct CustomTableRecordsResponse {
     pub total: i64,
 }
 
+const MAX_RELATION_FILTER_DEPTH: usize = 7;
+
 struct RelatedTableFilterContext {
     table_name: String,
     fields: Vec<custom_table_fields::Model>,
@@ -1030,9 +1088,9 @@ fn build_sql_filter_expression(
     table_name: &str,
 ) -> Result<String, AppError> {
     let filter = normalize_filter_expression(filter);
-    let object = filter.as_object().ok_or_else(|| {
-        AppError::Validation("filter must be a JSON object".to_string())
-    })?;
+    let object = filter
+        .as_object()
+        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
 
     if let Some(and_filters) = object.get("$and") {
         let filters = and_filters
@@ -1040,9 +1098,7 @@ fn build_sql_filter_expression(
             .ok_or_else(|| AppError::Validation("$and must be an array".to_string()))?;
         let clauses = filters
             .iter()
-            .map(|child| {
-                build_sql_filter_expression(fields, child, relation_contexts, table_name)
-            })
+            .map(|child| build_sql_filter_expression(fields, child, relation_contexts, table_name))
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(format!("({})", clauses.join(" AND ")));
     }
@@ -1053,9 +1109,7 @@ fn build_sql_filter_expression(
             .ok_or_else(|| AppError::Validation("$or must be an array".to_string()))?;
         let clauses = filters
             .iter()
-            .map(|child| {
-                build_sql_filter_expression(fields, child, relation_contexts, table_name)
-            })
+            .map(|child| build_sql_filter_expression(fields, child, relation_contexts, table_name))
             .collect::<Result<Vec<_>, _>>()?;
         return Ok(format!("({})", clauses.join(" OR ")));
     }
@@ -1073,8 +1127,8 @@ fn build_sql_filter_expression(
             continue;
         }
 
-        let field_key = validate_field_name(field_key)
-            .map_err(|err| AppError::Validation(err.to_string()))?;
+        let field_key =
+            validate_field_name(field_key).map_err(|err| AppError::Validation(err.to_string()))?;
 
         let field = find_field_by_key(fields, &field_key)?;
 
@@ -1096,8 +1150,8 @@ fn build_sql_filter_expression(
             let related_filter = build_sql_filter_expression(
                 &context.fields,
                 raw_condition,
-                &HashMap::new(),
-                &context.table_name,
+                relation_contexts,
+                "related_record",
             )?;
             let relation_sql = if field_type == FieldType::Relation {
                 let source_column = sanitize_sql_identifier(&field.normalized_name);
@@ -1158,7 +1212,11 @@ fn build_sql_filter_expression(
                 ));
             }
             definition
-                .build_sql_filter(&field.normalized_name, FieldFilterOperator::Eq, raw_condition)
+                .build_sql_filter(
+                    &field.normalized_name,
+                    FieldFilterOperator::Eq,
+                    raw_condition,
+                )
                 .map_err(|err| AppError::Validation(err.to_string()))?
         };
 
@@ -1176,8 +1234,8 @@ fn find_field_by_key<'a>(
     fields: &'a [custom_table_fields::Model],
     field_key: &str,
 ) -> Result<&'a custom_table_fields::Model, AppError> {
-    let field_key = validate_field_name(field_key)
-        .map_err(|error| AppError::Validation(error.to_string()))?;
+    let field_key =
+        validate_field_name(field_key).map_err(|error| AppError::Validation(error.to_string()))?;
 
     fields
         .iter()
@@ -1203,9 +1261,9 @@ fn collect_nested_relation_filter_ids(
     filter: &Value,
 ) -> Result<HashSet<Uuid>, AppError> {
     let filter = normalize_filter_expression(filter);
-    let object = filter.as_object().ok_or_else(|| {
-        AppError::Validation("filter must be a JSON object".to_string())
-    })?;
+    let object = filter
+        .as_object()
+        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
     let mut relation_ids = HashSet::new();
 
     for logical_operator in ["$and", "$or"] {
@@ -1300,8 +1358,7 @@ fn build_relation_multiple_sql_filter(
 }
 
 fn validate_allowed_field_key(value: &str) -> Result<String, AppError> {
-    validate_field_name(value)
-        .map_err(|err| AppError::Validation(err.to_string()))
+    validate_field_name(value).map_err(|err| AppError::Validation(err.to_string()))
 }
 
 async fn replace_relation_multiple_links<C: ConnectionTrait + Sync>(
@@ -1486,13 +1543,9 @@ fn resolve_calculation_field(
             .map_err(|error| AppError::Validation(error.to_string()))?;
         match operand_type {
             FieldType::Number | FieldType::Decimal | FieldType::Id => {}
-            FieldType::Calculation => resolve_calculation_field(
-                operand_name,
-                fields,
-                values,
-                resolved,
-                resolving,
-            )?,
+            FieldType::Calculation => {
+                resolve_calculation_field(operand_name, fields, values, resolved, resolving)?
+            }
             _ => {
                 return Err(AppError::Validation(format!(
                     "calculation operand '{}' must be a number, decimal, id, or calculation field",
@@ -1535,11 +1588,13 @@ fn parse_sql_value_for_field(
         FieldType::Number | FieldType::Decimal | FieldType::Calculation => raw
             .parse::<f64>()
             .map(|value| {
-                let number = if value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64 {
-                    serde_json::Number::from(value as i64)
-                } else {
-                    serde_json::Number::from_f64(value).unwrap_or(serde_json::Number::from(0))
-                };
+                let number =
+                    if value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64
+                    {
+                        serde_json::Number::from(value as i64)
+                    } else {
+                        serde_json::Number::from_f64(value).unwrap_or(serde_json::Number::from(0))
+                    };
                 serde_json::Value::Number(number)
             })
             .unwrap_or(serde_json::Value::Null),
@@ -1549,9 +1604,8 @@ fn parse_sql_value_for_field(
             .map(Value::Number)
             .unwrap_or(Value::Null),
         FieldType::CreatedAt | FieldType::UpdatedAt => {
-            let timestamp = chrono::DateTime::parse_from_rfc3339(raw).or_else(|_| {
-                chrono::DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f%#z")
-            });
+            let timestamp = chrono::DateTime::parse_from_rfc3339(raw)
+                .or_else(|_| chrono::DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f%#z"));
             timestamp
                 .map(|value| {
                     Value::String(value.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
@@ -1562,10 +1616,12 @@ fn parse_sql_value_for_field(
                     ))
                 })?
         }
-        FieldType::Date | FieldType::DateTime | FieldType::Text | FieldType::Select
-        | FieldType::Uuid | FieldType::Role => {
-            Value::String(raw.to_string())
-        }
+        FieldType::Date
+        | FieldType::DateTime
+        | FieldType::Text
+        | FieldType::Select
+        | FieldType::Uuid
+        | FieldType::Role => Value::String(raw.to_string()),
         FieldType::Relation => raw
             .parse::<i64>()
             .map(serde_json::Number::from)
@@ -1627,8 +1683,9 @@ fn sql_literal_for_field_value(field_type: FieldType, value: &Value) -> Result<S
         field_type,
         FieldType::Json | FieldType::MultiSelect | FieldType::RelationMultiple
     ) {
-        let json = serde_json::to_string(value)
-            .map_err(|err| AppError::Validation(format!("could not serialize JSON field: {err}")))?;
+        let json = serde_json::to_string(value).map_err(|err| {
+            AppError::Validation(format!("could not serialize JSON field: {err}"))
+        })?;
         return Ok(format!("'{}'::JSONB", escape_sql_string(&json)));
     }
 
@@ -1640,9 +1697,9 @@ fn validate_record_against_fields(
     fields: &[custom_table_fields::Model],
     require_all_fields: bool,
 ) -> Result<(), AppError> {
-    let obj = payload.as_object().ok_or_else(|| {
-        AppError::Validation("record payload must be a JSON object".to_string())
-    })?;
+    let obj = payload
+        .as_object()
+        .ok_or_else(|| AppError::Validation("record payload must be a JSON object".to_string()))?;
 
     for field in fields {
         let name = field.normalized_name.clone();
