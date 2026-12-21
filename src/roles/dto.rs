@@ -11,6 +11,7 @@ pub struct RoleResponse {
     pub normalized_name: String,
     pub slug: String,
     pub table_roles: Option<Vec<TableRoleRequest>>,
+    pub table_uuid: Option<Uuid>,
 }
 
 impl From<roles::Model> for RoleResponse {
@@ -21,6 +22,7 @@ impl From<roles::Model> for RoleResponse {
             normalized_name: role.normalized_name,
             slug: role.slug,
             table_roles: None,
+            table_uuid: role.table_uuid,
         }
     }
 }
@@ -31,6 +33,7 @@ pub struct UpdateRoleRequest {
     pub normalized_name: String,
     pub slug: String,
     pub table_roles: Vec<TableRoleRequest>,
+    pub table_uuid: Option<Uuid>,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -50,6 +53,7 @@ pub struct CreateRoleRequest {
     pub normalized_name: String,
     pub slug: String,
     pub table_roles: Vec<TableRoleRequest>,
+    pub table_uuid: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

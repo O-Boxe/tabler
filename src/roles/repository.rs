@@ -1,8 +1,7 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
 };
 use uuid::Uuid;
 
@@ -29,6 +28,7 @@ pub trait RoleRepository {
     async fn create(
         &self,
         transaction: &DatabaseTransaction,
+        table_uuid: Option<Uuid>,
         name: String,
         normalized_name: String,
         slug: String,
@@ -103,6 +103,7 @@ impl RoleRepository for SeaOrmRoleRepository {
     async fn create(
         &self,
         transaction: &DatabaseTransaction,
+        table_uuid: Option<Uuid>,
         name: String,
         normalized_name: String,
         slug: String,
@@ -112,6 +113,7 @@ impl RoleRepository for SeaOrmRoleRepository {
 
         let role = roles::ActiveModel {
             uuid: Set(Uuid::new_v4()),
+            table_uuid: Set(table_uuid),
             name: Set(name),
             normalized_name: Set(normalized_name),
             slug: Set(slug),

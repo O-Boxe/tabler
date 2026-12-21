@@ -11,13 +11,13 @@ pub struct Model {
     #[sea_orm(unique)]
     pub table_uuid: Uuid,
     pub login_field_uuid: Uuid,
-    pub firstname_field_uuid: Uuid,
-    pub lastname_field_uuid: Uuid,
-    pub email_field_uuid: Uuid,
     pub role_field_uuid: Uuid,
     pub access_field_uuid: Uuid,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    pub firstname_field_uuid: Uuid,
+    pub lastname_field_uuid: Uuid,
+    pub email_field_uuid: Uuid,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -25,6 +25,30 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::custom_table_fields::Entity",
         from = "Column::AccessFieldUuid",
+        to = "super::custom_table_fields::Column::Uuid",
+        on_update = "Cascade",
+        on_delete = "Cascade"
+    )]
+    CustomTableFields6,
+    #[sea_orm(
+        belongs_to = "super::custom_table_fields::Entity",
+        from = "Column::EmailFieldUuid",
+        to = "super::custom_table_fields::Column::Uuid",
+        on_update = "Cascade",
+        on_delete = "Cascade"
+    )]
+    CustomTableFields5,
+    #[sea_orm(
+        belongs_to = "super::custom_table_fields::Entity",
+        from = "Column::FirstnameFieldUuid",
+        to = "super::custom_table_fields::Column::Uuid",
+        on_update = "Cascade",
+        on_delete = "Cascade"
+    )]
+    CustomTableFields4,
+    #[sea_orm(
+        belongs_to = "super::custom_table_fields::Entity",
+        from = "Column::LastnameFieldUuid",
         to = "super::custom_table_fields::Column::Uuid",
         on_update = "Cascade",
         on_delete = "Cascade"
@@ -54,11 +78,27 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     CustomTables,
+    #[sea_orm(has_many = "super::portal_access_sessions::Entity")]
+    PortalAccessSessions,
+    #[sea_orm(has_many = "super::portal_record_access::Entity")]
+    PortalRecordAccess,
 }
 
 impl Related<super::custom_tables::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::CustomTables.def()
+    }
+}
+
+impl Related<super::portal_access_sessions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::PortalAccessSessions.def()
+    }
+}
+
+impl Related<super::portal_record_access::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::PortalRecordAccess.def()
     }
 }
 

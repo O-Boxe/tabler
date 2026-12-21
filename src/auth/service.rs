@@ -377,7 +377,7 @@ where
         let access_column = sanitize_identifier(&access_field.normalized_name)?;
         let login_literal = login.replace('\'', "''");
         let sql = format!(
-            "SELECT id FROM {table_name} WHERE {login_column} = '{login_literal}' AND {access_column} IS TRUE LIMIT 1"
+            "SELECT id, {access_column} FROM {table_name} WHERE {login_column} = '{login_literal}' LIMIT 1"
         );
 
         let record = self
@@ -388,6 +388,11 @@ where
         let Some(record) = record else {
             return Err(AppError::InvalidCredentials);
         };
+
+        let has_access: bool = record.try_get("", &access_column).map_err(AppError::from)?;
+        if !has_access {
+            return Err(AppError::AccountDisabled);
+        }
 
         let record_id: i64 = record.try_get("", "id").map_err(AppError::from)?;
         Ok(record_id)

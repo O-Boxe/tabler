@@ -14,12 +14,27 @@ pub struct Model {
     pub slug: String,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    pub table_uuid: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::custom_tables::Entity",
+        from = "Column::TableUuid",
+        to = "super::custom_tables::Column::Uuid",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    CustomTables,
     #[sea_orm(has_many = "super::table_roles::Entity")]
     TableRoles,
+}
+
+impl Related<super::custom_tables::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::CustomTables.def()
+    }
 }
 
 impl Related<super::table_roles::Entity> for Entity {

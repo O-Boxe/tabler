@@ -3,7 +3,9 @@ use std::{
     str::FromStr,
 };
 
-use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, Statement, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseBackend, DatabaseTransaction, EntityTrait, Statement, TransactionTrait,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -13,7 +15,7 @@ use crate::{
         field_types::resolve_field_definition,
         repository::CustomTableRepository,
     },
-    entities::custom_table_fields,
+    entities::{constants, custom_table_fields},
     error::AppError,
 };
 
@@ -61,9 +63,15 @@ where
             let relation_contexts = self
                 .load_relation_filter_contexts(&fields, filter_expr)
                 .await?;
+
+            // Remplace les références constant:UUID par leurs vraies valeurs.
+            let resolved_filter = self
+                .resolve_filter_bindings(&fields, filter_expr, &relation_contexts)
+                .await?;
+
             Some(build_sql_filter_expression(
                 &fields,
-                filter_expr,
+                &resolved_filter,
                 &relation_contexts,
                 &safe_table_name,
                 0,
@@ -141,6 +149,161 @@ where
         }
 
         Ok(CustomTableRecordsResponse { records, total })
+    }
+
+    async fn resolve_filter_bindings(
+        &self,
+        fields: &[custom_table_fields::Model],
+        filter: &Value,
+        relation_contexts: &HashMap<Uuid, RelatedTableFilterContext>,
+    ) -> Result<Value, AppError> {
+        let filter = normalize_filter_expression(filter);
+
+        let object = filter
+            .as_object()
+            .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
+
+        let mut resolved = serde_json::Map::new();
+
+        for (key, condition) in object {
+            // Opérateurs logiques
+            if key == "$and" || key == "$or" {
+                let children = condition
+                    .as_array()
+                    .ok_or_else(|| AppError::Validation(format!("{key} must be an array")))?;
+
+                let mut resolved_children = Vec::with_capacity(children.len());
+
+                for child in children {
+                    resolved_children.push(
+                        Box::pin(self.resolve_filter_bindings(fields, child, relation_contexts))
+                            .await?,
+                    );
+                }
+
+                resolved.insert(key.clone(), Value::Array(resolved_children));
+                continue;
+            }
+
+            if key == "$not" {
+                resolved.insert(
+                    key.clone(),
+                    Box::pin(self.resolve_filter_bindings(fields, condition, relation_contexts))
+                        .await?,
+                );
+                continue;
+            }
+
+            if key.starts_with('$') {
+                resolved.insert(key.clone(), condition.clone());
+                continue;
+            }
+
+            let is_binding = key.starts_with("bind:");
+
+            let field_key = key.strip_prefix("bind:").unwrap_or(key);
+
+            let field = find_field_by_key(fields, field_key)?;
+
+            // Binding : on résout chaque valeur de comparaison.
+            if is_binding {
+                let resolved_condition = if let Some(operators) = condition.as_object() {
+                    let mut resolved_operators = serde_json::Map::new();
+
+                    for (operator, expected_value) in operators {
+                        let value = self.resolve_bindable_value(field, expected_value).await?;
+
+                        resolved_operators.insert(operator.clone(), value);
+                    }
+
+                    Value::Object(resolved_operators)
+                } else {
+                    self.resolve_bindable_value(field, condition).await?
+                };
+
+                resolved.insert(field.normalized_name.clone(), resolved_condition);
+
+                continue;
+            }
+
+            // Relation imbriquée : on résout aussi ses éventuels bindings.
+            if let Some(context) = relation_contexts.get(&field.uuid) {
+                if condition.is_object() && !is_relation_operator_object(condition) {
+                    let nested = Box::pin(self.resolve_filter_bindings(
+                        &context.fields,
+                        condition,
+                        relation_contexts,
+                    ))
+                    .await?;
+
+                    resolved.insert(key.clone(), nested);
+                    continue;
+                }
+            }
+
+            resolved.insert(key.clone(), condition.clone());
+        }
+
+        Ok(Value::Object(resolved))
+    }
+
+    async fn resolve_bindable_value(
+        &self,
+        field: &custom_table_fields::Model,
+        value: &Value,
+    ) -> Result<Value, AppError> {
+        let binding = value.as_str().ok_or_else(|| {
+            AppError::Validation(format!(
+                "binding for field '{}' must be a string",
+                field.name
+            ))
+        })?;
+
+        let (bind_type, uuid_string) = binding
+            .split_once(':')
+            .ok_or_else(|| AppError::Validation(format!("invalid binding: {binding}")))?;
+
+        match bind_type {
+            "constant" => {
+                let uuid = Uuid::parse_str(uuid_string).map_err(|_| {
+                    AppError::Validation(format!("invalid constant UUID: {uuid_string}"))
+                })?;
+
+                let constant = constants::Entity::find_by_id(uuid)
+                    .one(self.repository.db())
+                    .await
+                    .map_err(AppError::from)?
+                    .ok_or_else(|| {
+                        AppError::Validation(format!("constant '{}' not found", uuid))
+                    })?;
+
+                // Vérification des types autorisés par la configuration du champ.
+                let allowed_types = field.props.get("bindableTypes").and_then(Value::as_array);
+
+                let compatible = match allowed_types {
+                    Some(types) => types
+                        .iter()
+                        .any(|allowed| allowed.as_str() == Some(constant.field_type.as_str())),
+                    None => constant.field_type == field.r#type,
+                };
+
+                if !compatible {
+                    return Err(AppError::Validation(format!(
+                        "constant '{}' has incompatible type '{}' for field '{}'",
+                        constant.name, constant.field_type, field.name
+                    )));
+                }
+
+                constant.value.ok_or_else(|| {
+                    AppError::Validation(format!("constant '{}' has no value", constant.name))
+                })
+            }
+
+            other => Err(AppError::Validation(format!(
+                "unsupported binding type '{}'",
+                other
+            ))),
+        }
     }
 
     pub async fn clear_records(&self, table_uuid: Uuid) -> Result<(), AppError> {
@@ -1082,7 +1245,6 @@ fn normalize_filter_expression(filter: &Value) -> &Value {
     filter
 }
 
-
 fn build_sql_filter_expression(
     fields: &[custom_table_fields::Model],
     filter: &Value,
@@ -1103,13 +1265,7 @@ fn build_sql_filter_expression(
         let clauses = filters
             .iter()
             .map(|child| {
-                build_sql_filter_expression(
-                    fields,
-                    child,
-                    relation_contexts,
-                    table_name,
-                    depth,
-                )
+                build_sql_filter_expression(fields, child, relation_contexts, table_name, depth)
             })
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -1124,13 +1280,7 @@ fn build_sql_filter_expression(
         let clauses = filters
             .iter()
             .map(|child| {
-                build_sql_filter_expression(
-                    fields,
-                    child,
-                    relation_contexts,
-                    table_name,
-                    depth,
-                )
+                build_sql_filter_expression(fields, child, relation_contexts, table_name, depth)
             })
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -1138,13 +1288,8 @@ fn build_sql_filter_expression(
     }
 
     if let Some(not_filter) = object.get("$not") {
-        let clause = build_sql_filter_expression(
-            fields,
-            not_filter,
-            relation_contexts,
-            table_name,
-            depth,
-        )?;
+        let clause =
+            build_sql_filter_expression(fields, not_filter, relation_contexts, table_name, depth)?;
 
         return Ok(format!("NOT ({clause})"));
     }
@@ -1187,8 +1332,7 @@ fn build_sql_filter_expression(
             )?;
 
             let relation_sql = if field_type == FieldType::Relation {
-                let source_column =
-                    sanitize_sql_identifier(&field.normalized_name);
+                let source_column = sanitize_sql_identifier(&field.normalized_name);
 
                 format!(
                     "EXISTS (
@@ -1213,8 +1357,7 @@ fn build_sql_filter_expression(
                               {table_name}.id::BIGINT
                           AND {related_filter}
                     )",
-                    context.table_name,
-                    field.uuid
+                    context.table_name, field.uuid
                 )
             };
 
@@ -1264,11 +1407,7 @@ fn build_sql_filter_expression(
             }
 
             let sql = definition
-                .build_sql_filter(
-                    &column_name,
-                    FieldFilterOperator::Eq,
-                    raw_condition,
-                )
+                .build_sql_filter(&column_name, FieldFilterOperator::Eq, raw_condition)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
 
             qualify_sql_column(&sql, &column_name, table_name)
@@ -1284,11 +1423,12 @@ fn build_sql_filter_expression(
     })
 }
 
-
 fn find_field_by_key<'a>(
     fields: &'a [custom_table_fields::Model],
     field_key: &str,
 ) -> Result<&'a custom_table_fields::Model, AppError> {
+    let field_key = field_key.strip_prefix("bind:").unwrap_or(field_key);
+
     let field_key =
         validate_field_name(field_key).map_err(|error| AppError::Validation(error.to_string()))?;
 
@@ -1830,12 +1970,7 @@ fn record_from_row(
     })
 }
 
-
-fn qualify_sql_column(
-    sql: &str,
-    column_name: &str,
-    table_name: &str,
-) -> String {
+fn qualify_sql_column(sql: &str, column_name: &str, table_name: &str) -> String {
     let mut result = String::with_capacity(sql.len() + table_name.len());
     let mut chars = sql.chars().peekable();
     let mut inside_string = false;
@@ -1887,7 +2022,6 @@ fn qualify_sql_column(
 
     result
 }
-
 
 #[cfg(test)]
 mod tests {

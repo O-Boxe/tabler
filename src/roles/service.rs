@@ -85,6 +85,7 @@ where
             .repository
             .create(
                 &transaction,
+                payload.table_uuid,
                 payload.name,
                 payload.normalized_name,
                 payload.slug,
@@ -122,6 +123,7 @@ where
 
             let mut role: roles::ActiveModel = existing_role.into();
 
+            role.table_uuid = Set(payload.table_uuid);
             role.name = Set(payload.name);
             role.normalized_name = Set(payload.normalized_name);
             role.slug = Set(payload.slug);
