@@ -2,7 +2,7 @@ use axum::middleware;
 use axum::routing::{delete, get, post, put};
 use axum::Router;
 
-use crate::dashboard::handler::{list_sheets,get_sheet,create_sheet,update_sheet,delete_sheet,list_rows,create_row,update_row,delete_row,list_widgets,create_widget,update_widget,delete_widget,list_searches,create_search,update_search,delete_search,list_calculations,create_calculation,update_calculation,delete_calculation};
+use crate::dashboard::handler::{list_sheets,get_sheet,create_sheet,update_sheet,delete_sheet,list_rows,create_row,update_row,delete_row,list_widgets,create_widget,get_widget,update_widget,delete_widget};
 use crate::auth::handler::{get_session, login, logout, refresh};
 use crate::custom_tables::handler::{
     preview_custom_table_import, execute_custom_table_import, export_custom_table_csv,
@@ -51,11 +51,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/dashboard/sheets/{sheet_id}/rows", get(list_rows).post(create_row))
         .route("/dashboard/rows/{row_id}", put(update_row).delete(delete_row))
         .route("/dashboard/rows/{row_id}/widgets", get(list_widgets).post(create_widget))
-        .route("/dashboard/widgets/{widget_id}", put(update_widget).delete(delete_widget))
-        .route("/dashboard/widgets/{widget_id}/searches", get(list_searches).post(create_search))
-        .route("/dashboard/widgets/{widget_id}/searches/{search_id}", put(update_search).delete(delete_search))
-        .route("/dashboard/widgets/{widget_id}/calculations", get(list_calculations).post(create_calculation))
-        .route("/dashboard/widgets/{widget_id}/calculations/{calculation_id}", put(update_calculation).delete(delete_calculation))
+        .route("/dashboard/widgets/{widget_id}", get(get_widget).put(update_widget).delete(delete_widget))
         .route("/portal-access", get(get_portal_accesses).post(create_portal_access))
         .route("/portal-access/{uuid}", get(get_portal_access).put(update_portal_access).delete(delete_portal_access))
         .route("/portal-access/{portal_access_uuid}/records/{record_id}/invite", post(invite_record))
