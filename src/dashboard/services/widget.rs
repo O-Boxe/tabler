@@ -100,6 +100,27 @@ impl DashboardWidgetService {
         Ok(WidgetDetails { widget, searches, calculations })
     }
 
+    /// Compte les enregistrements correspondant à une recherche sans charger les lignes.
+    pub async fn count_search(&self, search_id: Uuid) -> Result<crate::dashboard::SearchCountResult, AppError> {
+        let search = self.search_service.get(search_id).await?;
+        let widget = self.get_model(search.widget_uuid).await?;
+        let matching_records = self.record_service.for_each_dashboard_record(
+            search.table_uuid,
+            Some(search.filter.clone()),
+            search.date_field_uuid,
+            &[],
+            &widget.frequency,
+            false,
+            |_, _| Ok(()),
+        ).await?;
+
+        Ok(crate::dashboard::SearchCountResult {
+            search_uuid: search.uuid,
+            name: search.name,
+            matching_records,
+        })
+    }
+
     /// Exécute toutes les recherches et calculs du widget sans modifier sa configuration.
     /// Les lignes des tables personnalisées sont lues une par une via un curseur SQL.
     pub async fn test(&self, id: Uuid) -> Result<WidgetTestResult, AppError> {
