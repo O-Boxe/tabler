@@ -30,6 +30,10 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     CustomTables,
+    #[sea_orm(has_many = "super::dashboard_calculations::Entity")]
+    DashboardCalculations,
+    #[sea_orm(has_many = "super::dashboard_searches::Entity")]
+    DashboardSearches,
     #[sea_orm(has_many = "super::relation_multiple_values::Entity")]
     RelationMultipleValues,
 }
@@ -37,6 +41,18 @@ pub enum Relation {
 impl Related<super::custom_tables::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::CustomTables.def()
+    }
+}
+
+impl Related<super::dashboard_calculations::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::DashboardCalculations.def()
+    }
+}
+
+impl Related<super::dashboard_searches::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::DashboardSearches.def()
     }
 }
 
