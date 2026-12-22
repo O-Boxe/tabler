@@ -96,6 +96,13 @@ pub struct WidgetTestResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchCountResult {
+    pub search_uuid: Uuid,
+    pub name: String,
+    pub matching_records: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchTestResult {
     pub search_uuid: Uuid,
     pub name: String,
