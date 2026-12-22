@@ -13,6 +13,10 @@ impl FieldTypeDefinition for SelectFieldType {
         "select"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        Ok(Value::String(raw.trim().to_string()))
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         let options = props.get("options").ok_or_else(|| {
             FieldTypeError::MissingRequiredProp("options".to_string())
