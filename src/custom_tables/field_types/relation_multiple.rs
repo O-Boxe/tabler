@@ -391,6 +391,16 @@ mod tests {
     }
 
     #[test]
+    fn import_parser_converts_comma_separated_ids_to_an_array() {
+        assert_eq!(
+            RelationMultipleFieldType
+                .parse_import_value("1, 2, 3", &relation_props())
+                .unwrap(),
+            serde_json::json!([1, 2, 3])
+        );
+    }
+
+    #[test]
     fn relation_multiple_without_line_management_remains_valid() {
         assert!(RelationMultipleFieldType
             .validate_props(&relation_props())
