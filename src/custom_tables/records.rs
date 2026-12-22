@@ -539,6 +539,100 @@ where
             .await
     }
 
+    pub async fn get_record_with_filter(
+        &self,
+        table_uuid: Uuid,
+        record_id: String,
+        role_filter: Option<Value>,
+    ) -> Result<CustomTableRecordResponse, AppError> {
+        self.ensure_record_matches_filter(
+            self.repository.db(),
+            table_uuid,
+            &record_id,
+            role_filter.as_ref(),
+        )
+        .await?;
+        self.get_record_on_connection(self.repository.db(), table_uuid, record_id)
+            .await
+    }
+
+    pub async fn list_records_by_table_with_filter(
+        &self,
+        table_uuid: Uuid,
+        request_filter: Option<Value>,
+        role_filter: Option<Value>,
+        offset: Option<u64>,
+        limit: Option<u64>,
+    ) -> Result<CustomTableRecordsResponse, AppError> {
+        let filters = match (request_filter, role_filter) {
+            (Some(request), Some(role)) => Some(serde_json::json!({
+                "$and": [request, role]
+            })),
+            (Some(request), None) => Some(request),
+            (None, Some(role)) => Some(role),
+            (None, None) => None,
+        };
+
+        self.list_records_by_table(table_uuid, filters, offset, limit)
+            .await
+    }
+
+    async fn ensure_record_matches_filter<C: ConnectionTrait + Sync>(
+        &self,
+        connection: &C,
+        table_uuid: Uuid,
+        record_id: &str,
+        role_filter: Option<&Value>,
+    ) -> Result<(), AppError> {
+        let Some(role_filter) = role_filter else {
+            // None signifie explicitement qu'aucune restriction de ligne n'est définie.
+            return Ok(());
+        };
+
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
+            .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let id = parse_record_id(record_id)?;
+        let filter = serde_json::json!({
+            "$and": [
+                { "id": { "eq": id } },
+                role_filter
+            ]
+        });
+
+        let relation_contexts = self
+            .load_relation_filter_contexts(&fields, &filter)
+            .await?;
+        let resolved_filter = self
+            .resolve_filter_bindings(&fields, &filter, &relation_contexts)
+            .await?;
+        let where_clause = build_sql_filter_expression(
+            &fields,
+            &resolved_filter,
+            &relation_contexts,
+            &safe_table_name,
+            0,
+        )?;
+
+        let row = connection
+            .query_one(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("SELECT 1 FROM {safe_table_name} WHERE {where_clause} LIMIT 1"),
+            ))
+            .await
+            .map_err(AppError::from)?;
+
+        if row.is_none() {
+            return Err(AppError::AccessRestricted);
+        }
+
+        Ok(())
+    }
+
     async fn get_record_on_connection<C: ConnectionTrait + Sync>(
         &self,
         connection: &C,
@@ -587,12 +681,43 @@ where
         table_uuid: Uuid,
         payload: serde_json::Value,
     ) -> Result<CustomTableRecordResponse, AppError> {
+        self.create_record_with_filter(table_uuid, payload, None).await
+    }
+
+    pub async fn create_record_with_filter(
+        &self,
+        table_uuid: Uuid,
+        payload: serde_json::Value,
+        role_filter: Option<Value>,
+    ) -> Result<CustomTableRecordResponse, AppError> {
         let transaction = self.repository.db().begin().await?;
-        let record = self
-            .create_record_in_transaction(table_uuid, payload, &transaction)
+        let result = async {
+            let record = self
+                .create_record_in_transaction(table_uuid, payload, &transaction)
+                .await?;
+
+            self.ensure_record_matches_filter(
+                &transaction,
+                table_uuid,
+                &record.id.to_string(),
+                role_filter.as_ref(),
+            )
             .await?;
-        transaction.commit().await.map_err(AppError::from)?;
-        Ok(record)
+
+            Ok(record)
+        }
+        .await;
+
+        match result {
+            Ok(record) => {
+                transaction.commit().await.map_err(AppError::from)?;
+                Ok(record)
+            }
+            Err(error) => {
+                transaction.rollback().await.map_err(AppError::from)?;
+                Err(error)
+            }
+        }
     }
 
     async fn create_record_in_transaction(
@@ -872,12 +997,60 @@ where
         record_id: String,
         payload: serde_json::Value,
     ) -> Result<CustomTableRecordResponse, AppError> {
+        self.update_record_with_filter(table_uuid, record_id, payload, None)
+            .await
+    }
+
+    pub async fn update_record_with_filter(
+        &self,
+        table_uuid: Uuid,
+        record_id: String,
+        payload: serde_json::Value,
+        role_filter: Option<Value>,
+    ) -> Result<CustomTableRecordResponse, AppError> {
         let transaction = self.repository.db().begin().await?;
-        let record = self
-            .update_record_in_transaction(table_uuid, record_id, payload, &transaction)
+        let result = async {
+            self.ensure_record_matches_filter(
+                &transaction,
+                table_uuid,
+                &record_id,
+                role_filter.as_ref(),
+            )
             .await?;
-        transaction.commit().await.map_err(AppError::from)?;
-        Ok(record)
+
+            let updated = self
+                .update_record_in_transaction(
+                    table_uuid,
+                    record_id.clone(),
+                    payload,
+                    &transaction,
+                )
+                .await?;
+
+            // Évite qu'une mise à jour fasse sortir l'enregistrement du périmètre
+            // tout en renvoyant son contenu à l'appelant.
+            self.ensure_record_matches_filter(
+                &transaction,
+                table_uuid,
+                &record_id,
+                role_filter.as_ref(),
+            )
+            .await?;
+
+            Ok(updated)
+        }
+        .await;
+
+        match result {
+            Ok(record) => {
+                transaction.commit().await.map_err(AppError::from)?;
+                Ok(record)
+            }
+            Err(error) => {
+                transaction.rollback().await.map_err(AppError::from)?;
+                Err(error)
+            }
+        }
     }
 
     async fn update_record_in_transaction(
@@ -1080,17 +1253,46 @@ where
     }
 
     pub async fn delete_record(&self, table_uuid: Uuid, record_id: String) -> Result<(), AppError> {
+        self.delete_record_with_filter(table_uuid, record_id, None).await
+    }
+
+    pub async fn delete_record_with_filter(
+        &self,
+        table_uuid: Uuid,
+        record_id: String,
+        role_filter: Option<Value>,
+    ) -> Result<(), AppError> {
         let transaction = self.repository.db().begin().await?;
-        let mut deleted_records = HashSet::new();
-        self.delete_record_in_transaction(
-            table_uuid,
-            record_id,
-            &transaction,
-            &mut deleted_records,
-        )
-        .await?;
-        transaction.commit().await.map_err(AppError::from)?;
-        Ok(())
+        let result = async {
+            self.ensure_record_matches_filter(
+                &transaction,
+                table_uuid,
+                &record_id,
+                role_filter.as_ref(),
+            )
+            .await?;
+
+            let mut deleted_records = HashSet::new();
+            self.delete_record_in_transaction(
+                table_uuid,
+                record_id,
+                &transaction,
+                &mut deleted_records,
+            )
+            .await
+        }
+        .await;
+
+        match result {
+            Ok(()) => {
+                transaction.commit().await.map_err(AppError::from)?;
+                Ok(())
+            }
+            Err(error) => {
+                transaction.rollback().await.map_err(AppError::from)?;
+                Err(error)
+            }
+        }
     }
 
     async fn delete_record_in_transaction(
