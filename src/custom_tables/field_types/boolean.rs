@@ -13,6 +13,10 @@ impl FieldTypeDefinition for BooleanFieldType {
         "boolean"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        match raw.trim().to_ascii_lowercase().as_str() { "true" | "1" | "yes" | "oui" => Ok(Value::Bool(true)), "false" | "0" | "no" | "non" => Ok(Value::Bool(false)), _ => Err(FieldTypeError::InvalidProps(format!("'{}' is not a valid boolean", raw))) }
+    }
+
     fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {
         Ok(())
     }
