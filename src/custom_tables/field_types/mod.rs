@@ -29,6 +29,10 @@ pub mod role;
 pub trait FieldTypeDefinition: Send + Sync {
     fn name(&self) -> &'static str;
 
+    /// Converts a raw value from an imported file into this field type's JSON representation.
+    /// Implementations must define their own import format; there is intentionally no default.
+    fn parse_import_value(&self, raw: &str, props: &Value) -> Result<Value, FieldTypeError>;
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError>;
 
     fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
