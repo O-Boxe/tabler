@@ -201,12 +201,12 @@ fn record_role_scope(
     table_uuid: Uuid,
     operation: RecordOperation,
 ) -> Result<Option<serde_json::Value>, AppError> {
-    let Some(role) = context.user_role.as_ref() else {
-        if context.portal_table_uuid.is_some() {
-            return Err(AppError::AccessRestricted);
-        }
+    // Les utilisateurs hors portail (admins) ne sont pas soumis aux rôles portail.
+    if context.portal_table_uuid.is_none() {
         return Ok(None);
-    };
+    }
+
+    let role = context.user_role.as_ref().ok_or(AppError::RecordRestricted)?;
 
     // if context.portal_table_uuid != Some(table_uuid) || role.table_uuid != Some(table_uuid) {
     //     return Err(AppError::AccessRestricted);
@@ -251,12 +251,12 @@ fn ensure_table_operation(
     table_uuid: Uuid,
     operation: TableOperation,
 ) -> Result<(), AppError> {
-    let Some(role) = context.user_role.as_ref() else {
-        if context.portal_table_uuid.is_some() {
-            return Err(AppError::RecordRestricted);
-        }
+    // Les utilisateurs hors portail (admins) ne sont pas soumis aux rôles portail.
+    if context.portal_table_uuid.is_none() {
         return Ok(());
-    };
+    }
+
+    let role = context.user_role.as_ref().ok_or(AppError::RecordRestricted)?;
 
     if context.portal_table_uuid != Some(table_uuid) || role.table_uuid != Some(table_uuid) {
         return Err(AppError::RecordRestricted);
