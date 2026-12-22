@@ -747,11 +747,6 @@ where
         })?;
 
         for field in &fields {
-            if field.normalized_name == "id" {
-                payload_obj.remove("id");
-                continue;
-            }
-
             let field_type = FieldType::from_str(&field.r#type)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
             if field_type == FieldType::Id {
@@ -791,10 +786,6 @@ where
         for field in &fields {
             let field_type = FieldType::from_str(&field.r#type)
                 .map_err(|err| AppError::Validation(err.to_string()))?;
-            if field_type == FieldType::Id {
-                continue;
-            }
-
             let key = field.normalized_name.clone();
             let value = payload_obj
                 .get(&key)
@@ -802,7 +793,7 @@ where
 
             let Some(value) = value else {
                 if field.is_required
-                    && !matches!(field_type, FieldType::CreatedAt | FieldType::UpdatedAt)
+                    && !matches!(field_type, FieldType::Id | FieldType::CreatedAt | FieldType::UpdatedAt)
                 {
                     return Err(AppError::Validation(format!(
                         "missing required field '{}' for table record",
@@ -839,6 +830,20 @@ where
             })?;
         let record_id: String = inserted_row.try_get("", "id").map_err(AppError::from)?;
         let record_id = parse_record_id(&record_id)?;
+
+        // Explicit IDs are used by data migrations/imports. Keep the identity sequence
+        // ahead of the highest imported ID so subsequent generated IDs do not collide.
+        if payload_obj.contains_key("id") {
+            let sequence_table_name = format!("custom_table_{}", table.slug);
+            let sync_sequence_sql = format!(
+                "SELECT setval(pg_get_serial_sequence('{}', 'id'), GREATEST(COALESCE((SELECT MAX(id) FROM {table_name}), 1), 1), true)",
+                sequence_table_name.replace('\'', "''")
+            );
+            transaction
+                .query_one(Statement::from_string(DatabaseBackend::Postgres, sync_sequence_sql))
+                .await
+                .map_err(AppError::from)?;
+        }
 
         for field in &fields {
             if FieldType::from_str(&field.r#type)
