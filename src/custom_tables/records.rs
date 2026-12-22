@@ -691,7 +691,7 @@ where
         role_filter: Option<Value>,
     ) -> Result<CustomTableRecordResponse, AppError> {
         let transaction = self.repository.db().begin().await?;
-        let result = async {
+        let result: Result<CustomTableRecordResponse, AppError> = async {
             let record = self
                 .create_record_in_transaction(table_uuid, payload, &transaction)
                 .await?;
@@ -1009,7 +1009,7 @@ where
         role_filter: Option<Value>,
     ) -> Result<CustomTableRecordResponse, AppError> {
         let transaction = self.repository.db().begin().await?;
-        let result = async {
+        let result: Result<CustomTableRecordResponse, AppError> = async {
             self.ensure_record_matches_filter(
                 &transaction,
                 table_uuid,
@@ -1263,7 +1263,7 @@ where
         role_filter: Option<Value>,
     ) -> Result<(), AppError> {
         let transaction = self.repository.db().begin().await?;
-        let result = async {
+        let result: Result<(), AppError> = async {
             self.ensure_record_matches_filter(
                 &transaction,
                 table_uuid,
