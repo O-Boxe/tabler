@@ -47,10 +47,6 @@ impl FieldTypeDefinition for TextFieldType {
         Ok(Value::String(raw.to_string()))
     }
 
-    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
-        Ok(Value::String(raw.to_string()))
-    }
-
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         if let Some(min_length) = props.get("min_length") {
             if !min_length.is_u64() {
