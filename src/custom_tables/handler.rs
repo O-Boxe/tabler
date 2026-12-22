@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Extension, Path, Query, State},
     Json,
 };
 use uuid::Uuid;
@@ -14,6 +14,7 @@ use crate::{
         field_type::FieldType,
         records::{CustomTableRecordResponse, CustomTableRecordsResponse},
     },
+    context::RequestContext,
     error::AppError,
     state::AppState,
 };
@@ -195,15 +196,67 @@ pub async fn delete_custom_field(
     Ok(())
 }
 
+fn record_role_scope(
+    context: &RequestContext,
+    table_uuid: Uuid,
+    operation: RecordOperation,
+) -> Result<Option<serde_json::Value>, AppError> {
+    let Some(role) = context.user_role.as_ref() else {
+        if context.portal_table_uuid.is_some() {
+            return Err(AppError::AccessRestricted);
+        }
+        return Ok(None);
+    };
+
+    if context.portal_table_uuid != Some(table_uuid) || role.table_uuid != Some(table_uuid) {
+        return Err(AppError::AccessRestricted);
+    }
+
+    let table_role = role
+        .table_roles
+        .as_ref()
+        .and_then(|roles| roles.iter().find(|entry| entry.table_uuid == table_uuid))
+        .ok_or(AppError::AccessRestricted)?;
+
+    let allowed = match operation {
+        RecordOperation::Read => table_role.record_permissions.read,
+        RecordOperation::Create => table_role.record_permissions.create,
+        RecordOperation::Update => table_role.record_permissions.update,
+        RecordOperation::Delete => table_role.record_permissions.delete,
+    };
+
+    if !allowed {
+        return Err(AppError::AccessRestricted);
+    }
+
+    Ok(table_role.record_filters.clone())
+}
+
+#[derive(Clone, Copy)]
+enum RecordOperation {
+    Read,
+    Create,
+    Update,
+    Delete,
+}
+
 pub async fn get_custom_table_records(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     Path(uuid): Path<Uuid>,
     Query(query): Query<CustomTableRecordsQuery>,
 ) -> Result<Json<CustomTableRecordsResponse>, AppError> {
+    let role_filter = record_role_scope(&context, uuid, RecordOperation::Read)?;
     let filters = parse_record_filters(query.filters)?;
     let records = state
         .custom_table_record_service
-        .list_records_by_table(uuid, filters, query.offset, query.limit)
+        .list_records_by_table_with_filter(
+            uuid,
+            filters,
+            role_filter,
+            query.offset,
+            query.limit,
+        )
         .await?;
     Ok(Json(records))
 }
@@ -277,43 +330,54 @@ pub struct CustomTableQuery {
 
 pub async fn get_custom_table_record(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     Path((table_uuid, record_id)): Path<(Uuid, String)>,
 ) -> Result<Json<CustomTableRecordResponse>, AppError> {
+    let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Read)?;
     let record = state
         .custom_table_record_service
-        .get_record(table_uuid, record_id)
+        .get_record_with_filter(table_uuid, record_id, role_filter)
         .await?;
     Ok(Json(record))
 }
 
 pub async fn create_custom_table_record(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     Path(uuid): Path<Uuid>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<CustomTableRecordResponse>, AppError> {
-    let record = state.custom_table_record_service.create_record(uuid, payload).await?;
+    let role_filter = record_role_scope(&context, uuid, RecordOperation::Create)?;
+    let record = state
+        .custom_table_record_service
+        .create_record_with_filter(uuid, payload, role_filter)
+        .await?;
     Ok(Json(record))
 }
 
 pub async fn update_custom_table_record(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     Path((table_uuid, record_id)): Path<(Uuid, String)>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<CustomTableRecordResponse>, AppError> {
+    let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Update)?;
     let record = state
         .custom_table_record_service
-        .update_record(table_uuid, record_id, payload)
+        .update_record_with_filter(table_uuid, record_id, payload, role_filter)
         .await?;
     Ok(Json(record))
 }
 
 pub async fn delete_custom_table_record(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     Path((table_uuid, record_id)): Path<(Uuid, String)>,
 ) -> Result<(), AppError> {
+    let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Delete)?;
     state
         .custom_table_record_service
-        .delete_record(table_uuid, record_id)
+        .delete_record_with_filter(table_uuid, record_id, role_filter)
         .await?;
     Ok(())
 }
