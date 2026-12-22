@@ -151,6 +151,145 @@ where
         Ok(CustomTableRecordsResponse { records, total })
     }
 
+    /// Parcourt les lignes d'une recherche de dashboard avec un curseur PostgreSQL.
+    /// Une seule ligne et les seules colonnes utiles sont gardées en mémoire à la fois.
+    pub async fn for_each_dashboard_record<F>(
+        &self,
+        table_uuid: Uuid,
+        filters: Option<Value>,
+        date_field_uuid: Uuid,
+        value_field_uuids: &[Uuid],
+        frequency: &str,
+        group_by_period: bool,
+        mut visit: F,
+    ) -> Result<i64, AppError>
+    where
+        F: FnMut(Option<String>, HashMap<Uuid, Value>) -> Result<(), AppError>,
+    {
+        let table = self.repository.find_table_by_uuid(table_uuid).await?
+            .ok_or_else(|| AppError::Validation(format!("table {table_uuid} not found")))?;
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let date_field = fields.iter().find(|field| field.uuid == date_field_uuid)
+            .ok_or_else(|| AppError::Validation(format!("date field {date_field_uuid} not found")))?;
+        if !matches!(date_field.r#type.as_str(), "date" | "date_time" | "created_at" | "updated_at") {
+            return Err(AppError::Validation("dashboard date field must be a date or datetime field".into()));
+        }
+
+        let mut selected_fields = Vec::new();
+        for field_uuid in value_field_uuids {
+            if selected_fields.iter().any(|field: &custom_table_fields::Model| field.uuid == *field_uuid) {
+                continue;
+            }
+            let field = fields.iter().find(|field| field.uuid == *field_uuid)
+                .ok_or_else(|| AppError::Validation(format!("calculation field {field_uuid} not found")))?;
+            if !matches!(field.r#type.as_str(), "number" | "decimal" | "calculation" | "id") {
+                return Err(AppError::Validation(format!(
+                    "dashboard calculation field '{}' must be numeric", field.name
+                )));
+            }
+            selected_fields.push(field.clone());
+        }
+
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let relation_contexts = if let Some(filter) = &filters {
+            self.load_relation_filter_contexts(&fields, filter).await?
+        } else {
+            HashMap::new()
+        };
+        let where_clause = if let Some(filter) = &filters {
+            let resolved = self.resolve_filter_bindings(&fields, filter, &relation_contexts).await?;
+            Some(build_sql_filter_expression(
+                &fields, &resolved, &relation_contexts, &safe_table_name, 0,
+            )?)
+        } else {
+            None
+        };
+
+        let date_column = sanitize_sql_identifier(&date_field.normalized_name);
+        let period_expression = if !group_by_period {
+            "'global'::text".to_string()
+        } else {
+            let truncation = match frequency {
+                "day" => "day",
+                "month" => "month",
+                "year" => "year",
+                other => return Err(AppError::Validation(format!("unsupported dashboard frequency '{other}'"))),
+            };
+            let format = match frequency {
+                "day" => "YYYY-MM-DD",
+                "month" => "YYYY-MM",
+                "year" => "YYYY",
+                _ => unreachable!(),
+            };
+            format!(
+                "COALESCE(to_char(date_trunc('{truncation}', {date_column}::timestamp), '{format}'), 'undated')"
+            )
+        };
+
+        let mut columns = vec![format!("{period_expression} AS \"__period\"")];
+        for field in &selected_fields {
+            let column = sanitize_sql_identifier(&field.normalized_name);
+            columns.push(format!("{column}::text AS \"value_{}\"", field.uuid));
+        }
+        let mut sql = format!("SELECT {} FROM {safe_table_name}", columns.join(", "));
+        if let Some(where_clause) = where_clause {
+            sql.push_str(&format!(" WHERE {where_clause}"));
+        }
+        sql.push_str(" ORDER BY id::BIGINT ASC");
+
+        let transaction = self.repository.db().begin().await?;
+        let cursor_name = format!("dashboard_cursor_{}", Uuid::new_v4().simple());
+        let result: Result<i64, AppError> = async {
+            transaction.execute(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("DECLARE {cursor_name} NO SCROLL CURSOR FOR {sql}"),
+            )).await.map_err(AppError::from)?;
+
+            let mut processed = 0_i64;
+            loop {
+                let Some(row) = transaction.query_one(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    format!("FETCH FORWARD 1 FROM {cursor_name}"),
+                )).await.map_err(AppError::from)? else {
+                    break;
+                };
+
+                let period: Option<String> = row.try_get("", "__period").map_err(AppError::from)?;
+                let mut values = HashMap::with_capacity(selected_fields.len());
+                for field in &selected_fields {
+                    let alias = format!("value_{}", field.uuid);
+                    let raw: Option<String> = row.try_get("", &alias).map_err(AppError::from)?;
+                    let value = raw
+                        .map(|raw| parse_sql_value_for_field(field, &raw))
+                        .transpose()?
+                        .unwrap_or(Value::Null);
+                    values.insert(field.uuid, value);
+                }
+
+                visit(period, values)?;
+                processed += 1;
+            }
+
+            transaction.execute(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!("CLOSE {cursor_name}"),
+            )).await.map_err(AppError::from)?;
+
+            Ok(processed)
+        }.await;
+
+        match result {
+            Ok(processed) => {
+                transaction.commit().await.map_err(AppError::from)?;
+                Ok(processed)
+            }
+            Err(error) => {
+                transaction.rollback().await.map_err(AppError::from)?;
+                Err(error)
+            }
+        }
+    }
+
     async fn resolve_filter_bindings(
         &self,
         fields: &[custom_table_fields::Model],
