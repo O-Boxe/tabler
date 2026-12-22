@@ -14,6 +14,10 @@ impl FieldTypeDefinition for RelationMultipleFieldType {
         "relation_multiple"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        { let mut ids = Vec::new(); for item in raw.split(',').map(str::trim).filter(|item| !item.is_empty()) { let id = item.parse::<i64>().ok().filter(|id| *id > 0).ok_or_else(|| FieldTypeError::InvalidProps(format!("'{}' is not a valid related record ID", item)))?; ids.push(Value::from(id)); } Ok(Value::Array(ids)) }
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         let table_uuid = props
             .get("table_uuid")
