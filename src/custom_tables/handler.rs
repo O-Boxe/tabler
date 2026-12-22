@@ -1,4 +1,6 @@
 use axum::{
+    body::Body,
+    http::{header, HeaderValue, Response},
     Json, extract::{Extension, Multipart, Path, Query, State},
 };
 use uuid::Uuid;
@@ -279,6 +281,32 @@ fn ensure_table_operation(
     Ok(())
 }
 
+pub async fn export_custom_table_csv(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(table_uuid): Path<Uuid>,
+    Query(query): Query<CustomTableRecordsQuery>,
+) -> Result<Response<Body>, AppError> {
+    let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Read)?;
+    let filters = parse_record_filters(query.filters)?;
+
+    let (filename, csv) = state
+        .export_service
+        .export_csv(table_uuid, filters, role_filter)
+        .await?;
+
+    let disposition = format!("attachment; filename=\"{}\"", filename);
+    Response::builder()
+        .status(axum::http::StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
+        .header(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&disposition)
+                .map_err(|error| AppError::Validation(format!("invalid export filename: {error}")))?,
+        )
+        .body(Body::from(csv))
+        .map_err(|error| AppError::Validation(format!("could not build CSV response: {error}")))
+}
 pub async fn get_custom_table_records(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
