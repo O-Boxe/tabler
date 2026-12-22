@@ -436,14 +436,59 @@ pub struct UpdateCustomFieldRequest {
 }
 
  
+
+async fn parse_import_multipart(
+    mut multipart: Multipart,
+) -> Result<crate::custom_tables::import::ImportRequest, AppError> {
+    let mut csv_content = None;
+    let mut bindings = None;
+    let mut delimiter = None;
+
+    while let Some(field) = multipart.next_field().await
+        .map_err(|error| AppError::Validation(format!("invalid multipart upload: {}", error)))?
+    {
+        let name = field.name().unwrap_or_default().to_string();
+        match name.as_str() {
+            "file" | "csv" => {
+                let bytes = field.bytes().await
+                    .map_err(|error| AppError::Validation(format!("could not read CSV file: {}", error)))?;
+                csv_content = Some(String::from_utf8(bytes.to_vec())
+                    .map_err(|_| AppError::Validation("CSV file must be UTF-8 encoded".to_string()))?);
+            }
+            "bindings" => {
+                let raw = field.text().await
+                    .map_err(|error| AppError::Validation(format!("could not read bindings: {}", error)))?;
+                bindings = Some(serde_json::from_str(&raw)
+                    .map_err(|error| AppError::Validation(format!("invalid bindings JSON: {}", error)))?);
+            }
+            "delimiter" => {
+                let raw = field.text().await
+                    .map_err(|error| AppError::Validation(format!("could not read delimiter: {}", error)))?;
+                let mut chars = raw.chars();
+                delimiter = chars.next();
+                if chars.next().is_some() {
+                    return Err(AppError::Validation("delimiter must be a single character".to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Ok(crate::custom_tables::import::ImportRequest {
+        csv_content: csv_content.ok_or_else(|| AppError::Validation("multipart field 'file' is required".to_string()))?,
+        bindings: bindings.ok_or_else(|| AppError::Validation("multipart field 'bindings' is required".to_string()))?,
+        delimiter,
+    })
+}
+
 pub async fn preview_custom_table_import(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
     Path(table_uuid): Path<Uuid>,
-    Json(request): Json<crate::custom_tables::import::ImportRequest>,
+    multipart: Multipart,
 ) -> Result<Json<crate::custom_tables::import::ImportPreview>, AppError> {
-    // Import requires create permission, but preview never writes records.
     record_role_scope(&context, table_uuid, RecordOperation::Create)?;
+    let request = parse_import_multipart(multipart).await?;
     let preview = state.import_service.preview(table_uuid, &request).await?;
     Ok(Json(preview))
 }
@@ -452,9 +497,10 @@ pub async fn execute_custom_table_import(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
     Path(table_uuid): Path<Uuid>,
-    Json(request): Json<crate::custom_tables::import::ImportRequest>,
+    multipart: Multipart,
 ) -> Result<Json<crate::custom_tables::import::ImportExecutionResult>, AppError> {
     let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Create)?;
+    let request = parse_import_multipart(multipart).await?;
     let result = state.import_service.execute(table_uuid, &request, role_filter).await?;
     Ok(Json(result))
 }
