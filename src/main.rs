@@ -3,6 +3,7 @@ mod client;
 mod context;
 mod constants;
 mod custom_tables;
+mod dashboard;
 mod entities;
 mod error;
 mod middleware;
@@ -23,6 +24,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
     auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
+    dashboard::{repository::DashboardRepository, services::{calculation::DashboardCalculationService, row::DashboardRowService, search::DashboardSearchService, sheet::DashboardSheetService, widget::DashboardWidgetService}},
     custom_tables::{
         records::CustomTableRecordService,
         repository::SeaOrmCustomTableRepository,
@@ -67,6 +69,17 @@ async fn main() {
     let portal_access_repository = SeaOrmPortalAccessRepository::new(db.clone());
     let portal_access_service = PortalAccessService::new(portal_access_repository);
 
+    let dashboard_repository = DashboardRepository::new(db.clone());
+    let dashboard_sheet_service = DashboardSheetService::new(dashboard_repository.clone());
+    let dashboard_row_service = DashboardRowService::new(dashboard_repository.clone());
+    let dashboard_search_service = DashboardSearchService::new(dashboard_repository.clone());
+    let dashboard_calculation_service = DashboardCalculationService::new(dashboard_repository.clone());
+    let dashboard_widget_service = DashboardWidgetService::new(
+        dashboard_repository,
+        dashboard_search_service.clone(),
+        dashboard_calculation_service.clone(),
+    );
+
     let state = AppState {
         constant_service: constants::service::ConstantService::new(constants::repository::ConstantRepository::new(db.clone())),
         db,
@@ -76,6 +89,11 @@ async fn main() {
         custom_table_service,
         custom_table_record_service,
         custom_table_view_service,
+        dashboard_sheet_service,
+        dashboard_row_service,
+        dashboard_search_service,
+        dashboard_calculation_service,
+        dashboard_widget_service,
         role_service,
         portal_access_service,
     };
