@@ -30,6 +30,7 @@ pub struct CreateWidget {
     pub name: String,
     pub widget_type: String,
     pub frequency: String,
+    #[serde(default)]
     pub calculation_scope: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
