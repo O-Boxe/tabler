@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::{
     dashboard::{
         CreateRow, CreateSheet, CreateWidget, UpdateRow, UpdateSheet, UpdateWidget, WidgetDetails,
-        WidgetPayload, WidgetTestResult,
+        WidgetPayload, WidgetTestResult, SearchCountResult,
     },
     entities::{
         dashboard_calculations, dashboard_rows, dashboard_searches, dashboard_sheets,
@@ -90,6 +90,13 @@ pub async fn get_widget(
 ) -> Result<Json<WidgetDetails>, AppError> {
     Ok(Json(s.dashboard_widget_service.get(id).await?))
 }
+pub async fn count_dashboard_search(
+    State(s): State<AppState>,
+    Path(search_id): Path<Uuid>,
+) -> Result<Json<SearchCountResult>, AppError> {
+    Ok(Json(s.dashboard_widget_service.count_search(search_id).await?))
+}
+
 pub async fn test_widget(
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
