@@ -1,5 +1,5 @@
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -80,4 +80,133 @@ impl DashboardRepository {
         let mut a: calculations::ActiveModel=model.into(); if let Some(v)=p.search_uuid {a.search_uuid=Set(Some(v));} if let Some(v)=p.field_uuid {a.field_uuid=Set(Some(v));} if let Some(v)=p.name {a.name=Set(v);} if let Some(v)=p.operation {a.operation=Set(v);} if let Some(v)=p.left_calculation_uuid {a.left_calculation_uuid=Set(Some(v));} if let Some(v)=p.right_calculation_uuid {a.right_calculation_uuid=Set(Some(v));} a.update(&self.db).await
     }
     pub async fn delete_calculation(&self, id: Uuid) -> Result<(), sea_orm::DbErr> { calculations::Entity::delete_by_id(id).exec(&self.db).await?; Ok(()) }
+
+    pub async fn create_widget_full(
+        &self,
+        row_id: Uuid,
+        payload: crate::dashboard::WidgetPayload,
+    ) -> Result<crate::dashboard::WidgetDetails, sea_orm::DbErr> {
+        let txn = self.db.begin().await?;
+        let widget_id = Uuid::new_v4();
+        let now = Utc::now().into();
+        let widget = widgets::ActiveModel {
+            uuid: Set(widget_id),
+            row_uuid: Set(row_id),
+            position: Set(payload.widget.position),
+            name: Set(payload.widget.name),
+            widget_type: Set(payload.widget.widget_type),
+            frequency: Set(payload.widget.frequency),
+            calculation_scope: Set(payload.widget.calculation_scope),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }.insert(&txn).await?;
+
+        for search in payload.searches {
+            searches::ActiveModel {
+                uuid: Set(search.uuid.unwrap_or_else(Uuid::new_v4)),
+                widget_uuid: Set(widget_id),
+                name: Set(search.name),
+                table_uuid: Set(search.table_uuid),
+                filter: Set(search.filter),
+                date_field_uuid: Set(search.date_field_uuid),
+                position: Set(search.position),
+            }.insert(&txn).await?;
+        }
+
+        for calculation in payload.calculations {
+            calculations::ActiveModel {
+                uuid: Set(calculation.uuid.unwrap_or_else(Uuid::new_v4)),
+                widget_uuid: Set(widget_id),
+                search_uuid: Set(calculation.search_uuid),
+                field_uuid: Set(calculation.field_uuid),
+                name: Set(calculation.name),
+                operation: Set(calculation.operation),
+                left_calculation_uuid: Set(calculation.left_calculation_uuid),
+                right_calculation_uuid: Set(calculation.right_calculation_uuid),
+            }.insert(&txn).await?;
+        }
+
+        let searches = searches::Entity::find()
+            .filter(searches::Column::WidgetUuid.eq(widget_id))
+            .order_by_asc(searches::Column::Position)
+            .all(&txn).await?;
+        let calculations = calculations::Entity::find()
+            .filter(calculations::Column::WidgetUuid.eq(widget_id))
+            .all(&txn).await?;
+        txn.commit().await?;
+        Ok(crate::dashboard::WidgetDetails { widget, searches, calculations })
+    }
+
+    pub async fn update_widget_full(
+        &self,
+        widget_id: Uuid,
+        payload: crate::dashboard::WidgetPayload,
+    ) -> Result<crate::dashboard::WidgetDetails, sea_orm::DbErr> {
+        let txn = self.db.begin().await?;
+        let model = widgets::Entity::find_by_id(widget_id).one(&txn).await?
+            .ok_or(sea_orm::DbErr::RecordNotFound(format!("dashboard widget {widget_id}")))?;
+        let mut active: widgets::ActiveModel = model.into();
+        active.position = Set(payload.widget.position);
+        active.name = Set(payload.widget.name);
+        active.widget_type = Set(payload.widget.widget_type);
+        active.frequency = Set(payload.widget.frequency);
+        active.calculation_scope = Set(payload.widget.calculation_scope);
+        active.updated_at = Set(Utc::now().into());
+        let widget = active.update(&txn).await?;
+
+        calculations::Entity::delete_many()
+            .filter(calculations::Column::WidgetUuid.eq(widget_id))
+            .exec(&txn).await?;
+        searches::Entity::delete_many()
+            .filter(searches::Column::WidgetUuid.eq(widget_id))
+            .exec(&txn).await?;
+
+        for search in payload.searches {
+            searches::ActiveModel {
+                uuid: Set(search.uuid.unwrap_or_else(Uuid::new_v4)),
+                widget_uuid: Set(widget_id),
+                name: Set(search.name),
+                table_uuid: Set(search.table_uuid),
+                filter: Set(search.filter),
+                date_field_uuid: Set(search.date_field_uuid),
+                position: Set(search.position),
+            }.insert(&txn).await?;
+        }
+        for calculation in payload.calculations {
+            calculations::ActiveModel {
+                uuid: Set(calculation.uuid.unwrap_or_else(Uuid::new_v4)),
+                widget_uuid: Set(widget_id),
+                search_uuid: Set(calculation.search_uuid),
+                field_uuid: Set(calculation.field_uuid),
+                name: Set(calculation.name),
+                operation: Set(calculation.operation),
+                left_calculation_uuid: Set(calculation.left_calculation_uuid),
+                right_calculation_uuid: Set(calculation.right_calculation_uuid),
+            }.insert(&txn).await?;
+        }
+
+        let searches = searches::Entity::find()
+            .filter(searches::Column::WidgetUuid.eq(widget_id))
+            .order_by_asc(searches::Column::Position)
+            .all(&txn).await?;
+        let calculations = calculations::Entity::find()
+            .filter(calculations::Column::WidgetUuid.eq(widget_id))
+            .all(&txn).await?;
+        txn.commit().await?;
+        Ok(crate::dashboard::WidgetDetails { widget, searches, calculations })
+    }
+
+    pub async fn delete_widget_full(&self, widget_id: Uuid) -> Result<(), sea_orm::DbErr> {
+        let txn = self.db.begin().await?;
+        calculations::Entity::delete_many()
+            .filter(calculations::Column::WidgetUuid.eq(widget_id))
+            .exec(&txn).await?;
+        searches::Entity::delete_many()
+            .filter(searches::Column::WidgetUuid.eq(widget_id))
+            .exec(&txn).await?;
+        widgets::Entity::delete_by_id(widget_id).exec(&txn).await?;
+        txn.commit().await?;
+        Ok(())
+    }
+
 }
