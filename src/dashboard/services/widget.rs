@@ -55,7 +55,7 @@ impl DashboardWidgetService {
     pub async fn create(
         &self,
         row_id: Uuid,
-        p: CreateWidget,
+        mut p: CreateWidget,
     ) -> Result<crate::entities::dashboard_widgets::Model, AppError> {
         let row = self
             .repository
@@ -68,21 +68,22 @@ impl DashboardWidgetService {
                 "this row has no available widget cell".into(),
             ));
         }
+        p.calculation_scope = scope_for_widget_type(&p.widget_type)?.to_string();
         validate_widget(&p.widget_type, &p.frequency, &p.calculation_scope, &p.name)?;
         Ok(self.repository.create_widget(row_id, p).await?)
     }
     pub async fn update(
         &self,
         id: Uuid,
-        p: UpdateWidget,
+        mut p: UpdateWidget,
     ) -> Result<crate::entities::dashboard_widgets::Model, AppError> {
         let model = self.get_model(id).await?;
+        let widget_type = p.widget_type.as_deref().unwrap_or(&model.widget_type);
+        p.calculation_scope = Some(scope_for_widget_type(widget_type)?.to_string());
         validate_widget(
-            p.widget_type.as_deref().unwrap_or(&model.widget_type),
+            widget_type,
             p.frequency.as_deref().unwrap_or(&model.frequency),
-            p.calculation_scope
-                .as_deref()
-                .unwrap_or(&model.calculation_scope),
+            p.calculation_scope.as_deref().unwrap(),
             p.name.as_deref().unwrap_or(&model.name),
         )?;
         Ok(self.repository.save_widget(model, p).await?)
@@ -125,6 +126,7 @@ impl DashboardWidgetService {
     /// Les lignes des tables personnalisées sont lues une par une via un curseur SQL.
     pub async fn test(&self, id: Uuid) -> Result<WidgetTestResult, AppError> {
         let details = self.get(id).await?;
+        let calculation_scope = scope_for_widget_type(&details.widget.widget_type)?;
         let source_calculations = details.calculations.iter()
             .filter(|calculation| matches!(calculation.operation.as_str(), "sum" | "average"))
             .cloned()
@@ -173,7 +175,7 @@ impl DashboardWidgetService {
                 search.date_field_uuid,
                 &field_ids,
                 &details.widget.frequency,
-                details.widget.calculation_scope == "period",
+                calculation_scope == "period",
                 |period, values| {
                     let period = period.unwrap_or_else(|| "global".to_string());
                     *bucket_counts.entry(period.clone()).or_insert(0) += 1;
@@ -223,7 +225,7 @@ impl DashboardWidgetService {
         let mut periods = search_bucket_counts.values()
             .flat_map(|buckets| buckets.keys().cloned())
             .collect::<HashSet<_>>();
-        if details.widget.calculation_scope == "global" {
+        if calculation_scope == "global" {
             periods.insert("global".to_string());
         }
         let mut periods = periods.into_iter().collect::<Vec<_>>();
@@ -266,13 +268,14 @@ impl DashboardWidgetService {
         })
     }
 
-    pub async fn create_full(&self, row_id: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
+    pub async fn create_full(&self, row_id: Uuid, mut payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
         let row = self.repository.find_row(row_id).await?
             .ok_or_else(|| AppError::Validation(format!("dashboard row {row_id} not found")))?;
         let widgets = self.repository.list_widgets(row_id).await?;
         if widgets.len() >= row.columns_count as usize {
             return Err(AppError::Validation("this row has no available widget cell".into()));
         }
+        payload.widget.calculation_scope = scope_for_widget_type(&payload.widget.widget_type)?.to_string();
         validate_widget(
             &payload.widget.widget_type,
             &payload.widget.frequency,
@@ -282,8 +285,9 @@ impl DashboardWidgetService {
         Ok(self.repository.create_widget_full(row_id, payload).await?)
     }
 
-    pub async fn update_full(&self, id: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
+    pub async fn update_full(&self, id: Uuid, mut payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
         let current = self.get_model(id).await?;
+        payload.widget.calculation_scope = scope_for_widget_type(&payload.widget.widget_type)?.to_string();
         validate_widget(
             &payload.widget.widget_type,
             &payload.widget.frequency,
@@ -408,6 +412,14 @@ impl DashboardWidgetService {
         self.calculation_service.list(id).await
     }
 }
+fn scope_for_widget_type(kind: &str) -> Result<&'static str, AppError> {
+    match kind {
+        "kpi" => Ok("global"),
+        "chart" => Ok("period"),
+        _ => Err(AppError::Validation("widget_type must be 'kpi' or 'chart'".into())),
+    }
+}
+
 fn validate_widget(kind: &str, frequency: &str, scope: &str, name: &str) -> Result<(), AppError> {
     if name.trim().is_empty() {
         return Err(AppError::Validation("widget name is required".into()));
