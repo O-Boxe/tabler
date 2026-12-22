@@ -33,6 +33,18 @@ pub trait FieldTypeDefinition: Send + Sync {
     /// Implementations must define their own import format; there is intentionally no default.
     fn parse_import_value(&self, raw: &str, props: &Value) -> Result<Value, FieldTypeError>;
 
+    /// Converts a stored value to the textual representation accepted by CSV import.
+    /// Types with a delimited import representation should override this method.
+    fn format_export_value(&self, value: &Value, _props: &Value) -> Result<String, FieldTypeError> {
+        match value {
+            Value::Null => Ok(String::new()),
+            Value::String(value) => Ok(value.clone()),
+            value => serde_json::to_string(value).map_err(|error| {
+                FieldTypeError::InvalidProps(format!("could not serialize value for CSV export: {error}"))
+            }),
+        }
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError>;
 
     fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
