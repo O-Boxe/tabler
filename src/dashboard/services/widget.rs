@@ -1,7 +1,7 @@
 use super::super::repository::DashboardRepository;
 use super::{calculation::DashboardCalculationService, search::DashboardSearchService};
 use crate::{
-    dashboard::{CreateWidget, UpdateWidget},
+    dashboard::{CreateWidget, UpdateWidget, WidgetPayload, WidgetDetails},
     error::AppError,
 };
 use uuid::Uuid;
@@ -30,7 +30,7 @@ impl DashboardWidgetService {
     ) -> Result<Vec<crate::entities::dashboard_widgets::Model>, AppError> {
         Ok(self.repository.list_widgets(row_id).await?)
     }
-    pub async fn get(
+    pub async fn get_model(
         &self,
         id: Uuid,
     ) -> Result<crate::entities::dashboard_widgets::Model, AppError> {
@@ -63,7 +63,7 @@ impl DashboardWidgetService {
         id: Uuid,
         p: UpdateWidget,
     ) -> Result<crate::entities::dashboard_widgets::Model, AppError> {
-        let model = self.get(id).await?;
+        let model = self.get_model(id).await?;
         validate_widget(
             p.widget_type.as_deref().unwrap_or(&model.widget_type),
             p.frequency.as_deref().unwrap_or(&model.frequency),
@@ -79,6 +79,52 @@ impl DashboardWidgetService {
         self.repository.delete_widget(id).await?;
         Ok(())
     }
+
+    pub async fn get(&self, id: Uuid) -> Result<WidgetDetails, AppError> {
+        let widget = self.get_model(id).await?;
+        let searches = self.search_service.list(id).await?;
+        let calculations = self.calculation_service.list(id).await?;
+        Ok(WidgetDetails { widget, searches, calculations })
+    }
+
+    pub async fn create_full(&self, row_id: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
+        let widget = self.create(row_id, payload.widget).await?;
+        for search in payload.searches {
+            self.search_service.create(widget.uuid, search).await?;
+        }
+        for calculation in payload.calculations {
+            self.calculation_service.create(widget.uuid, calculation).await?;
+        }
+        self.get(widget.uuid).await
+    }
+
+    pub async fn update_full(&self, id: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
+        let current = self.get_model(id).await?;
+        let update = UpdateWidget {
+            position: Some(payload.widget.position),
+            name: Some(payload.widget.name),
+            widget_type: Some(payload.widget.widget_type),
+            frequency: Some(payload.widget.frequency),
+            calculation_scope: Some(payload.widget.calculation_scope),
+        };
+        self.update(id, update).await?;
+        // Replace nested configuration as one complete desired state.
+        for calculation in self.calculation_service.list(id).await? {
+            self.calculation_service.delete(calculation.uuid).await?;
+        }
+        for search in self.search_service.list(id).await? {
+            self.search_service.delete(search.uuid).await?;
+        }
+        for search in payload.searches {
+            self.search_service.create(id, search).await?;
+        }
+        for calculation in payload.calculations {
+            self.calculation_service.create(id, calculation).await?;
+        }
+        let _ = current;
+        self.get(id).await
+    }
+
     pub async fn create_search(
         &self,
         id: Uuid,
