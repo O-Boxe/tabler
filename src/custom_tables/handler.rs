@@ -240,6 +240,46 @@ enum RecordOperation {
     Delete,
 }
 
+#[derive(Clone, Copy)]
+enum TableOperation {
+    ClearRecords,
+    ClearColumn,
+}
+
+fn ensure_table_operation(
+    context: &RequestContext,
+    table_uuid: Uuid,
+    operation: TableOperation,
+) -> Result<(), AppError> {
+    let Some(role) = context.user_role.as_ref() else {
+        if context.portal_table_uuid.is_some() {
+            return Err(AppError::AccessRestricted);
+        }
+        return Ok(());
+    };
+
+    if context.portal_table_uuid != Some(table_uuid) || role.table_uuid != Some(table_uuid) {
+        return Err(AppError::AccessRestricted);
+    }
+
+    let table_role = role
+        .table_roles
+        .as_ref()
+        .and_then(|roles| roles.iter().find(|entry| entry.table_uuid == table_uuid))
+        .ok_or(AppError::AccessRestricted)?;
+
+    let allowed = match operation {
+        TableOperation::ClearRecords => table_role.table_permissions.clear_records,
+        TableOperation::ClearColumn => table_role.table_permissions.clear_column,
+    };
+
+    if !allowed {
+        return Err(AppError::AccessRestricted);
+    }
+
+    Ok(())
+}
+
 pub async fn get_custom_table_records(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
@@ -263,15 +303,19 @@ pub async fn get_custom_table_records(
 
 pub async fn clear_custom_table_records(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     Path(uuid): Path<Uuid>,
 ) -> Result<(), AppError> {
+    ensure_table_operation(&context, uuid, TableOperation::ClearRecords)?;
     state.custom_table_record_service.clear_records(uuid).await
 }
 
 pub async fn clear_custom_field_values(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     Path((table_uuid, field_uuid)): Path<(Uuid, Uuid)>,
 ) -> Result<(), AppError> {
+    ensure_table_operation(&context, table_uuid, TableOperation::ClearColumn)?;
     state
         .custom_table_record_service
         .clear_field_values(table_uuid, field_uuid)
