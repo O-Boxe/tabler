@@ -89,7 +89,7 @@ where
             .delimiter(delimiter)
             .trim(csv::Trim::All)
             .flexible(false)
-            .from_reader(request.csv_content.as_bytes());
+            .from_reader(request.csv_content.trim_start_matches('\u{feff}').as_bytes());
 
         let headers = reader.headers()
             .map_err(|error| AppError::Validation(format!("invalid CSV header: {error}")))?
