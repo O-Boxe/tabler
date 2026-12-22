@@ -1,0 +1,75 @@
+pub mod repository;
+pub mod services;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateSheet {
+    pub name: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateSheet {
+    pub name: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateRow {
+    pub position: i32,
+    pub columns_count: i16,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateRow {
+    pub position: Option<i32>,
+    pub columns_count: Option<i16>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateWidget {
+    pub position: i16,
+    pub name: String,
+    pub widget_type: String,
+    pub frequency: String,
+    pub calculation_scope: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateWidget {
+    pub position: Option<i16>,
+    pub name: Option<String>,
+    pub widget_type: Option<String>,
+    pub frequency: Option<String>,
+    pub calculation_scope: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateSearch {
+    pub name: String,
+    pub table_uuid: Uuid,
+    pub filter: Value,
+    pub date_field_uuid: Uuid,
+    pub position: i32,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateSearch {
+    pub name: Option<String>,
+    pub table_uuid: Option<Uuid>,
+    pub filter: Option<Value>,
+    pub date_field_uuid: Option<Uuid>,
+    pub position: Option<i32>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateCalculation {
+    pub search_uuid: Option<Uuid>,
+    pub field_uuid: Option<Uuid>,
+    pub name: String,
+    pub operation: String,
+    pub left_calculation_uuid: Option<Uuid>,
+    pub right_calculation_uuid: Option<Uuid>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateCalculation {
+    pub search_uuid: Option<Uuid>,
+    pub field_uuid: Option<Uuid>,
+    pub name: Option<String>,
+    pub operation: Option<String>,
+    pub left_calculation_uuid: Option<Uuid>,
+    pub right_calculation_uuid: Option<Uuid>,
+}
