@@ -434,3 +434,27 @@ pub struct UpdateCustomFieldRequest {
     pub is_required: Option<bool>,
     pub props: Option<serde_json::Value>,
 }
+
+ 
+pub async fn preview_custom_table_import(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(table_uuid): Path<Uuid>,
+    Json(request): Json<crate::custom_tables::import::ImportRequest>,
+) -> Result<Json<crate::custom_tables::import::ImportPreview>, AppError> {
+    // Import requires create permission, but preview never writes records.
+    record_role_scope(&context, table_uuid, RecordOperation::Create)?;
+    let preview = state.import_service.preview(table_uuid, &request).await?;
+    Ok(Json(preview))
+}
+
+pub async fn execute_custom_table_import(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(table_uuid): Path<Uuid>,
+    Json(request): Json<crate::custom_tables::import::ImportRequest>,
+) -> Result<Json<crate::custom_tables::import::ImportExecutionResult>, AppError> {
+    let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Create)?;
+    let result = state.import_service.execute(table_uuid, &request, role_filter).await?;
+    Ok(Json(result))
+}
