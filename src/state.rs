@@ -2,6 +2,7 @@ use sea_orm::DatabaseConnection;
 
 use crate::{
     auth::{repository::SeaOrmAuthRepository, service::AuthService},
+    dashboard::{repository::DashboardRepository, services::{calculation::DashboardCalculationService, row::DashboardRowService, search::DashboardSearchService, sheet::DashboardSheetService, widget::DashboardWidgetService}},
     constants::service::ConstantService,
     portal_auth::service::PortalAuthService,
     custom_tables::{
@@ -27,4 +28,9 @@ pub struct AppState {
     pub custom_table_service: CustomTableService<SeaOrmCustomTableRepository>,
     pub custom_table_record_service: CustomTableRecordService<SeaOrmCustomTableRepository>,
     pub custom_table_view_service: CustomTableViewService<SeaOrmCustomTableRepository>,
+    pub dashboard_sheet_service: DashboardSheetService,
+    pub dashboard_row_service: DashboardRowService,
+    pub dashboard_search_service: DashboardSearchService,
+    pub dashboard_calculation_service: DashboardCalculationService,
+    pub dashboard_widget_service: DashboardWidgetService,
 }
