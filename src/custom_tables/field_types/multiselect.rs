@@ -14,7 +14,13 @@ impl FieldTypeDefinition for MultiSelectFieldType {
     }
 
     fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
-        Ok(Value::Array(raw.split(',').map(str::trim).filter(|item| !item.is_empty()).map(|item| Value::String(item.to_string())).collect()))
+        Ok(Value::Array(
+            split_escaped_values(raw)
+                .into_iter()
+                .map(|item| Value::String(item.trim().to_string()))
+                .filter(|item| !item.as_str().unwrap_or_default().is_empty())
+                .collect(),
+        ))
     }
 
     fn format_export_value(&self, value: &Value, _props: &Value) -> Result<String, FieldTypeError> {
@@ -31,7 +37,7 @@ impl FieldTypeDefinition for MultiSelectFieldType {
             })
         }).collect::<Result<Vec<_>, _>>()?;
 
-        Ok(items.join(", "))
+        Ok(items.iter().map(|item| item.replace('\\', "\\\\").replace(',', "\\,")).collect::<Vec<_>>().join(", "))
     }
 
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
@@ -149,6 +155,32 @@ impl FieldTypeDefinition for MultiSelectFieldType {
     }
 }
 
+
+fn split_escaped_values(raw: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut current = String::new();
+    let mut escaped = false;
+
+    for character in raw.chars() {
+        if escaped {
+            current.push(character);
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if character == ',' {
+            values.push(std::mem::take(&mut current));
+        } else {
+            current.push(character);
+        }
+    }
+
+    if escaped {
+        current.push('\\');
+    }
+    values.push(current);
+    values
+}
+
 fn jsonb_literal(value: &Value) -> Result<String, FieldTypeError> {
     let json = serde_json::to_string(value).map_err(|error| {
         FieldTypeError::InvalidProps(format!("could not serialize multiselect filter: {error}"))
@@ -177,6 +209,22 @@ fn sanitize_sql_field_name(field_name: &str) -> Result<String, FieldTypeError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+
+    #[test]
+    fn multiselect_export_escapes_commas_and_backslashes_for_import() {
+        let exported = MultiSelectFieldType
+            .format_export_value(&json!(["A, B", "C\\D"]), &json!({"options": []}))
+            .unwrap();
+
+        assert_eq!(exported, "A\\, B, C\\\\D");
+        assert_eq!(
+            MultiSelectFieldType
+                .parse_import_value(&exported, &Value::Null)
+                .unwrap(),
+            json!(["A, B", "C\\D"])
+        );
+    }
 
     #[test]
     fn contains_filter_uses_jsonb_array_containment() {
