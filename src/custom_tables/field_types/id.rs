@@ -149,6 +149,13 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn import_parser_accepts_existing_positive_ids() {
+        assert_eq!(IdFieldType.parse_import_value("42", &Value::Null).unwrap(), json!(42));
+        assert!(IdFieldType.parse_import_value("0", &Value::Null).is_err());
+        assert!(IdFieldType.parse_import_value("abc", &Value::Null).is_err());
+    }
+
+    #[test]
     fn id_filters_support_numeric_and_text_matching_operators() {
         assert_eq!(
             IdFieldType
