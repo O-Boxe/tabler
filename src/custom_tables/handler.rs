@@ -208,15 +208,15 @@ fn record_role_scope(
         return Ok(None);
     };
 
-    if context.portal_table_uuid != Some(table_uuid) || role.table_uuid != Some(table_uuid) {
-        return Err(AppError::AccessRestricted);
-    }
+    // if context.portal_table_uuid != Some(table_uuid) || role.table_uuid != Some(table_uuid) {
+    //     return Err(AppError::AccessRestricted);
+    // }
 
     let table_role = role
         .table_roles
         .as_ref()
         .and_then(|roles| roles.iter().find(|entry| entry.table_uuid == table_uuid))
-        .ok_or(AppError::AccessRestricted)?;
+        .ok_or(AppError::RecordRestricted)?;
 
     let allowed = match operation {
         RecordOperation::Read => table_role.record_permissions.read,
@@ -226,7 +226,7 @@ fn record_role_scope(
     };
 
     if !allowed {
-        return Err(AppError::AccessRestricted);
+        return Err(AppError::RecordRestricted);
     }
 
     Ok(table_role.record_filters.clone())
@@ -253,20 +253,20 @@ fn ensure_table_operation(
 ) -> Result<(), AppError> {
     let Some(role) = context.user_role.as_ref() else {
         if context.portal_table_uuid.is_some() {
-            return Err(AppError::AccessRestricted);
+            return Err(AppError::RecordRestricted);
         }
         return Ok(());
     };
 
     if context.portal_table_uuid != Some(table_uuid) || role.table_uuid != Some(table_uuid) {
-        return Err(AppError::AccessRestricted);
+        return Err(AppError::RecordRestricted);
     }
 
     let table_role = role
         .table_roles
         .as_ref()
         .and_then(|roles| roles.iter().find(|entry| entry.table_uuid == table_uuid))
-        .ok_or(AppError::AccessRestricted)?;
+        .ok_or(AppError::RecordRestricted)?;
 
     let allowed = match operation {
         TableOperation::ClearRecords => table_role.table_permissions.clear_records,
@@ -274,7 +274,7 @@ fn ensure_table_operation(
     };
 
     if !allowed {
-        return Err(AppError::AccessRestricted);
+        return Err(AppError::RecordRestricted);
     }
 
     Ok(())

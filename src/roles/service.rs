@@ -84,7 +84,7 @@ where
         let role = self.get_role(role_uuid).await?;
 
         if role.table_uuid != Some(portal_table_uuid) {
-            return Err(AppError::AccessRestricted);
+            return Err(AppError::RecordRestricted);
         }
 
         Ok(role)

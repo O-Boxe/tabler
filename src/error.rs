@@ -31,6 +31,8 @@ pub enum AppError {
     InvalidToken,
     #[error("you are not connected")]
     AccessRestricted,
+    #[error("you do not have access to this record")]
+    RecordRestricted,
     #[error("Your account is disabled")]
     AccountDisabled,
 
@@ -64,6 +66,7 @@ impl AppError {
             Self::Token => StatusCode::INTERNAL_SERVER_ERROR,
             Self::InvalidToken => StatusCode::UNAUTHORIZED,
             Self::AccessRestricted => StatusCode::UNAUTHORIZED,
+            Self::RecordRestricted => StatusCode::BAD_REQUEST,
             Self::AccountDisabled => StatusCode::BAD_REQUEST,
 
             // db

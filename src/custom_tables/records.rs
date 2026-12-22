@@ -627,7 +627,7 @@ where
             .map_err(AppError::from)?;
 
         if row.is_none() {
-            return Err(AppError::AccessRestricted);
+            return Err(AppError::RecordRestricted);
         }
 
         Ok(())
