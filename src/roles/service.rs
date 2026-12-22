@@ -76,6 +76,20 @@ where
         Ok(role)
     }
 
+    pub async fn get_portal_role(
+        &self,
+        role_uuid: Uuid,
+        portal_table_uuid: Uuid,
+    ) -> Result<RoleResponse, AppError> {
+        let role = self.get_role(role_uuid).await?;
+
+        if role.table_uuid != Some(portal_table_uuid) {
+            return Err(AppError::AccessRestricted);
+        }
+
+        Ok(role)
+    }
+
     pub async fn create_role(&self, payload: CreateRoleRequest) -> Result<RoleResponse, AppError> {
         validate_role(&payload.name)?;
 

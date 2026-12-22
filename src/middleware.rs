@@ -8,6 +8,7 @@ use axum::{
     response::Response,
 };
 use axum_extra::extract::cookie::CookieJar;
+use uuid::Uuid;
 
 use crate::{
     auth::cookies::{portal_context, read_portal_users},
@@ -51,6 +52,58 @@ pub async fn request_context(mut request: Request<Body>, next: Next) -> Response
     next.run(request).await
 }
 
+async fn resolve_portal_user_role(
+    state: &AppState,
+    portal_table_uuid: Uuid,
+    user_record_id: i64,
+) -> Result<crate::roles::dto::RoleResponse, AppError> {
+    use uuid::Uuid;
+
+    // Récupération de la configuration du portail.
+    let portal_access = state
+        .portal_access_service
+        .get_portal_access(portal_table_uuid)
+        .await?
+        .ok_or(AppError::AccessRestricted)?;
+
+    // Récupération des champs de la table.
+    let table = state
+        .custom_table_service
+        .get_table_with_fields(portal_table_uuid)
+        .await?;
+
+    let role_field = table
+        .custom_fields
+        .unwrap_or_default()
+        .into_iter()
+        .find(|field| field.uuid == portal_access.role_field_uuid)
+        .ok_or(AppError::AccessRestricted)?;
+
+    if role_field.field_type != "role" {
+        return Err(AppError::AccessRestricted);
+    }
+
+    // Récupération de l'enregistrement du portal_user.
+    let record = state
+        .custom_table_record_service
+        .get_record(portal_table_uuid, user_record_id.to_string())
+        .await?;
+
+    // Le champ role contient l'UUID du rôle.
+    let role_uuid = record
+        .values
+        .get(&role_field.normalized_name)
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or(AppError::AccessRestricted)?;
+
+    // Chargement et vérification du rôle.
+    state
+        .role_service
+        .get_portal_role(role_uuid, portal_table_uuid)
+        .await
+}
+
 pub async fn session(
     State(state): State<AppState>,
     mut request: Request<Body>,
@@ -59,10 +112,12 @@ pub async fn session(
     let jar = CookieJar::from_headers(request.headers());
     let portal_slug = portal_context(&jar);
     let portal_access = match portal_slug.as_deref() {
-        Some(slug) => state
-            .portal_access_service
-            .get_portal_access_by_slug(slug)
-            .await?,
+        Some(slug) => {
+            state
+                .portal_access_service
+                .get_portal_access_by_slug(slug)
+                .await?
+        }
         None => None,
     };
     let portal_access_uuid = portal_access.as_ref().map(|value| value.uuid);
@@ -88,7 +143,12 @@ pub async fn session(
     };
 
     let session_result = match portal_access_uuid {
-        Some(portal_access_uuid) => state.portal_auth_service.get_session(&access_token, portal_access_uuid).await,
+        Some(portal_access_uuid) => {
+            state
+                .portal_auth_service
+                .get_session(&access_token, portal_access_uuid)
+                .await
+        }
         None => state.auth.get_session(&access_token, None).await,
     };
 
@@ -98,6 +158,15 @@ pub async fn session(
                 .extensions_mut()
                 .get_mut::<RequestContext>()
                 .ok_or(AppError::InvalidToken)?;
+
+            // Un portal_user doit obligatoirement avoir un rôle valide.
+            if let Some(portal_table_uuid) = portal_table_uuid {
+                let role =
+                    resolve_portal_user_role(&state, portal_table_uuid, authenticated.user.id)
+                        .await?;
+
+                context.user_role = Some(role);
+            }
 
             context.authenticate(authenticated);
         }
