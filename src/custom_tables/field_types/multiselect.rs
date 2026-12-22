@@ -17,6 +17,23 @@ impl FieldTypeDefinition for MultiSelectFieldType {
         Ok(Value::Array(raw.split(',').map(str::trim).filter(|item| !item.is_empty()).map(|item| Value::String(item.to_string())).collect()))
     }
 
+    fn format_export_value(&self, value: &Value, _props: &Value) -> Result<String, FieldTypeError> {
+        let Some(items) = value.as_array() else {
+            if value.is_null() {
+                return Ok(String::new());
+            }
+            return Err(FieldTypeError::InvalidProps("multiselect export value must be an array".to_string()));
+        };
+
+        let items = items.iter().map(|item| {
+            item.as_str().map(str::to_owned).ok_or_else(|| {
+                FieldTypeError::InvalidProps("multiselect values must be strings".to_string())
+            })
+        }).collect::<Result<Vec<_>, _>>()?;
+
+        Ok(items.join(", "))
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         let options = props.get("options").ok_or_else(|| {
             FieldTypeError::MissingRequiredProp("options".to_string())
