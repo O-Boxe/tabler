@@ -82,6 +82,7 @@ async fn main() {
         dashboard_repository,
         dashboard_search_service.clone(),
         dashboard_calculation_service.clone(),
+        custom_table_record_service.clone(),
     );
 
     let state = AppState {
