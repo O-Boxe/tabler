@@ -285,7 +285,7 @@ fn detect_delimiter(content: &str) -> u8 {
 
 fn parse_csv_value(field_type: FieldType, raw: &str) -> Result<Value, String> {
     match field_type {
-        FieldType::Text | FieldType::Role => Ok(Value::String(raw.to_string())),
+        FieldType::Text | FieldType::Select | FieldType::Role => Ok(Value::String(raw.to_string()),
         FieldType::Number | FieldType::Id => raw.parse::<i64>().map(Value::from)
             .map_err(|_| format!("'{}' is not a valid integer", raw)),
         FieldType::Decimal => {
