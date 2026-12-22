@@ -212,7 +212,14 @@ where
                     .expect("validated match field must exist");
                 match values.get(&match_field.normalized_name) {
                     Some(value) => self.find_record_id_by_value(&table.slug, &match_field.normalized_name, value).await?,
-                    None => None,
+                    None => {
+                        errors.push(field_error(
+                            match_field.uuid,
+                            &match_field.name,
+                            "identifier value is required when update matching is enabled",
+                        ));
+                        None
+                    }
                 }
             } else {
                 None
