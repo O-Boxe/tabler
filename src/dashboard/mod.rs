@@ -89,6 +89,42 @@ pub struct WidgetPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WidgetTestResult {
+    pub widget_uuid: Uuid,
+    pub searches: Vec<SearchTestResult>,
+    pub calculations: Vec<CalculationTestResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchTestResult {
+    pub search_uuid: Uuid,
+    pub name: String,
+    pub processed_records: i64,
+    pub buckets: Vec<SearchTestBucket>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchTestBucket {
+    pub period: String,
+    pub record_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CalculationTestResult {
+    pub calculation_uuid: Uuid,
+    pub name: String,
+    pub operation: String,
+    pub values: Vec<CalculationTestValue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CalculationTestValue {
+    pub period: String,
+    pub value: Option<f64>,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WidgetDetails {
     pub widget: crate::entities::dashboard_widgets::Model,
     pub searches: Vec<crate::entities::dashboard_searches::Model>,
