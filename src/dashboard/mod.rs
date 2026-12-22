@@ -42,6 +42,8 @@ pub struct UpdateWidget {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateSearch {
+    #[serde(default)]
+    pub uuid: Option<Uuid>,
     pub name: String,
     pub table_uuid: Uuid,
     pub filter: Value,
@@ -58,6 +60,8 @@ pub struct UpdateSearch {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateCalculation {
+    #[serde(default)]
+    pub uuid: Option<Uuid>,
     pub search_uuid: Option<Uuid>,
     pub field_uuid: Option<Uuid>,
     pub name: String,
@@ -73,4 +77,20 @@ pub struct UpdateCalculation {
     pub operation: Option<String>,
     pub left_calculation_uuid: Option<Uuid>,
     pub right_calculation_uuid: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WidgetPayload {
+    pub widget: CreateWidget,
+    #[serde(default)]
+    pub searches: Vec<CreateSearch>,
+    #[serde(default)]
+    pub calculations: Vec<CreateCalculation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WidgetDetails {
+    pub widget: crate::entities::dashboard_widgets::Model,
+    pub searches: Vec<crate::entities::dashboard_searches::Model>,
+    pub calculations: Vec<crate::entities::dashboard_calculations::Model>,
 }
