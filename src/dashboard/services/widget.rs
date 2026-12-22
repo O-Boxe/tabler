@@ -76,7 +76,7 @@ impl DashboardWidgetService {
     }
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         self.get(id).await?;
-        self.repository.delete_widget(id).await?;
+        self.repository.delete_widget_full(id).await?;
         Ok(())
     }
 
@@ -88,41 +88,64 @@ impl DashboardWidgetService {
     }
 
     pub async fn create_full(&self, row_id: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
-        let widget = self.create(row_id, payload.widget).await?;
-        for search in payload.searches {
-            self.search_service.create(widget.uuid, search).await?;
+        let row = self.repository.find_row(row_id).await?
+            .ok_or_else(|| AppError::Validation(format!("dashboard row {row_id} not found")))?;
+        let widgets = self.repository.list_widgets(row_id).await?;
+        if widgets.len() >= row.columns_count as usize {
+            return Err(AppError::Validation("this row has no available widget cell".into()));
         }
-        for calculation in payload.calculations {
-            self.calculation_service.create(widget.uuid, calculation).await?;
-        }
-        self.get(widget.uuid).await
+        validate_widget(
+            &payload.widget.widget_type,
+            &payload.widget.frequency,
+            &payload.widget.calculation_scope,
+            &payload.widget.name,
+        )?;
+        Ok(self.repository.create_widget_full(row_id, payload).await?)
     }
 
     pub async fn update_full(&self, id: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
         let current = self.get_model(id).await?;
-        let update = UpdateWidget {
-            position: Some(payload.widget.position),
-            name: Some(payload.widget.name),
-            widget_type: Some(payload.widget.widget_type),
-            frequency: Some(payload.widget.frequency),
-            calculation_scope: Some(payload.widget.calculation_scope),
-        };
-        self.update(id, update).await?;
-        // Replace nested configuration as one complete desired state.
-        for calculation in self.calculation_service.list(id).await? {
-            self.calculation_service.delete(calculation.uuid).await?;
+        validate_widget(
+            &payload.widget.widget_type,
+            &payload.widget.frequency,
+            &payload.widget.calculation_scope,
+            &payload.widget.name,
+        )?;
+        // Validate nested payload references before opening the write transaction.
+        for search in &payload.searches {
+            if search.name.trim().is_empty() {
+                return Err(AppError::Validation("search name is required".into()));
+            }
+            if self.repository.find_table(search.table_uuid).await?.is_none() {
+                return Err(AppError::Validation(format!("custom table {} not found", search.table_uuid)));
+            }
+            let field = self.repository.find_field(search.date_field_uuid).await?
+                .ok_or_else(|| AppError::Validation(format!("date field {} not found", search.date_field_uuid)))?;
+            if field.table_uuid != search.table_uuid {
+                return Err(AppError::Validation("date field must belong to the selected custom table".into()));
+            }
+            if payload.widget.frequency == "day" && field.r#type != "date_time" {
+                return Err(AppError::Validation("daily dashboard searches require a date_time field".into()));
+            }
+            if payload.widget.frequency != "day" && !matches!(field.r#type.as_str(), "date" | "date_time" | "created_at" | "updated_at") {
+                return Err(AppError::Validation("dashboard date field must be a date or datetime field".into()));
+            }
         }
-        for search in self.search_service.list(id).await? {
-            self.search_service.delete(search.uuid).await?;
-        }
-        for search in payload.searches {
-            self.search_service.create(id, search).await?;
-        }
-        for calculation in payload.calculations {
-            self.calculation_service.create(id, calculation).await?;
+        for calculation in &payload.calculations {
+            let source = matches!(calculation.operation.as_str(), "sum" | "average");
+            let binary = matches!(calculation.operation.as_str(), "add" | "subtract" | "multiply" | "divide");
+            if !source && !binary {
+                return Err(AppError::Validation(format!("unsupported calculation operation '{}'", calculation.operation)));
+            }
+            if source && (calculation.search_uuid.is_none() || calculation.field_uuid.is_none() || calculation.left_calculation_uuid.is_some() || calculation.right_calculation_uuid.is_some()) {
+                return Err(AppError::Validation("sum/average calculations require search_uuid and field_uuid only".into()));
+            }
+            if binary && (calculation.search_uuid.is_some() || calculation.field_uuid.is_some() || calculation.left_calculation_uuid.is_none() || calculation.right_calculation_uuid.is_none()) {
+                return Err(AppError::Validation("combined calculations require left and right calculation UUIDs only".into()));
+            }
         }
         let _ = current;
-        self.get(id).await
+        self.repository.update_widget_full(id, payload).await.map_err(AppError::from)
     }
 
     pub async fn create_search(
