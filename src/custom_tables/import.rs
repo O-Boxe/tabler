@@ -21,6 +21,9 @@ pub struct ImportRequest {
     /// CSV header -> custom field UUID.
     pub bindings: HashMap<String, Uuid>,
     pub delimiter: Option<char>,
+    /// Optional unique field used to match existing records for updates.
+    #[serde(default)]
+    pub match_field: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -30,10 +33,19 @@ pub struct ImportFieldError {
     pub message: String,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportOperation {
+    Create,
+    Update,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct ImportPreviewRow {
     pub row_number: usize,
     pub valid: bool,
+    pub operation: ImportOperation,
+    pub record_id: Option<Value>,
     pub values: Value,
     pub errors: Vec<ImportFieldError>,
 }
@@ -118,6 +130,17 @@ where
             bound_fields.insert(header.clone(), field);
         }
 
+        if let Some(match_field_uuid) = request.match_field {
+            let match_field = fields.iter().find(|field| field.uuid == match_field_uuid)
+                .ok_or_else(|| AppError::Validation(format!("match field {} does not belong to this table", match_field_uuid)))?;
+            if !match_field.is_unique {
+                return Err(AppError::Validation(format!("field '{}' must be unique to be used as an import identifier", match_field.name)));
+            }
+            if !mapped_fields.contains(&match_field_uuid) {
+                return Err(AppError::Validation(format!("identifier field '{}' must be bound to a CSV column", match_field.name)));
+            }
+        }
+
         let missing_required: Vec<String> = fields.iter()
             .filter(|field| field.is_required)
             .filter(|field| {
@@ -177,9 +200,6 @@ where
                             } else {
                                 seen.insert(key, row_number);
                             }
-                            if self.value_exists(&table.slug, &field.normalized_name, &value).await? {
-                                errors.push(field_error(field.uuid, &field.name, "value already exists in this table"));
-                            }
                         }
                         values.insert(field.normalized_name.clone(), value);
                     }
@@ -187,7 +207,36 @@ where
                 }
             }
 
-            rows.push(ImportPreviewRow { row_number, valid: errors.is_empty(), values: Value::Object(values), errors });
+            let record_id = if let Some(match_field_uuid) = request.match_field {
+                let match_field = fields.iter().find(|field| field.uuid == match_field_uuid)
+                    .expect("validated match field must exist");
+                match values.get(&match_field.normalized_name) {
+                    Some(value) => self.find_record_id_by_value(&table.slug, &match_field.normalized_name, value).await?,
+                    None => None,
+                }
+            } else {
+                None
+            };
+
+            // Check unique constraints after resolving the match target so an update
+            // may keep its own existing unique values.
+            for field in fields.iter().filter(|field| field.is_unique) {
+                if request.match_field == Some(field.uuid) { continue; }
+                let Some(value) = values.get(&field.normalized_name) else { continue };
+                if self.value_exists_except_id(&table.slug, &field.normalized_name, value, record_id.as_ref()).await? {
+                    errors.push(field_error(field.uuid, &field.name, "value already exists in this table"));
+                }
+            }
+
+            let operation = if record_id.is_some() { ImportOperation::Update } else { ImportOperation::Create };
+            rows.push(ImportPreviewRow {
+                row_number,
+                valid: errors.is_empty(),
+                operation,
+                record_id,
+                values: Value::Object(values),
+                errors,
+            });
         }
 
         let valid_rows = rows.iter().filter(|row| row.valid).count();
@@ -199,7 +248,8 @@ where
         &self,
         table_uuid: Uuid,
         request: &ImportRequest,
-        role_filter: Option<Value>,
+        create_role_filter: Option<Value>,
+        update_role_filter: Option<Value>,
     ) -> Result<ImportExecutionResult, AppError> {
         // Revalidate at execution time; the preview is advisory and can become stale.
         let preview = self.preview(table_uuid, request).await?;
@@ -215,7 +265,17 @@ where
                 continue;
             }
 
-            match self.record_service.create_record_with_filter(table_uuid, row.values, role_filter.clone()).await {
+            let result = if let Some(record_id) = row.record_id {
+                self.record_service.update_record_with_filter(
+                    table_uuid,
+                    record_id.to_string(),
+                    row.values,
+                    update_role_filter.clone(),
+                ).await
+            } else {
+                self.record_service.create_record_with_filter(table_uuid, row.values, create_role_filter.clone()).await
+            };
+            match result {
                 Ok(record) => results.push(ImportExecutionRow { row_number: row.row_number, success: true, record_id: Some(record.id), error: None }),
                 Err(error) => results.push(ImportExecutionRow { row_number: row.row_number, success: false, record_id: None, error: Some(error.to_string()) }),
             }
@@ -264,12 +324,27 @@ where
         Ok(())
     }
 
-    async fn value_exists(&self, table_slug: &str, column: &str, value: &Value) -> Result<bool, AppError> {
+    async fn find_record_id_by_value(&self, table_slug: &str, column: &str, value: &Value) -> Result<Option<Value>, AppError> {
         let table_name = safe_identifier(&format!("custom_table_{}", table_slug))?;
         let column_name = safe_identifier(column)?;
         let sql = format!(
-            "SELECT EXISTS (SELECT 1 FROM {} WHERE {}::text = ({}::text)) AS present",
+            "SELECT id::text AS record_id FROM {} WHERE {}::text = ({}::text) ORDER BY id::BIGINT LIMIT 1",
             table_name, column_name, sql_literal(value)
+        );
+        let Some(row) = self.repository.db().query_one(Statement::from_string(DatabaseBackend::Postgres, sql))
+            .await.map_err(AppError::from)? else { return Ok(None) };
+        let id: String = row.try_get("", "record_id").map_err(AppError::from)?;
+        let id = id.parse::<i64>().map(Value::from).unwrap_or(Value::String(id));
+        Ok(Some(id))
+    }
+
+    async fn value_exists_except_id(&self, table_slug: &str, column: &str, value: &Value, excluded_id: Option<&Value>) -> Result<bool, AppError> {
+        let table_name = safe_identifier(&format!("custom_table_{}", table_slug))?;
+        let column_name = safe_identifier(column)?;
+        let exclusion = excluded_id.map(|id| format!(" AND id::text <> {}", sql_literal(id))).unwrap_or_default();
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM {} WHERE {}::text = ({}::text){}) AS present",
+            table_name, column_name, sql_literal(value), exclusion
         );
         let row = self.repository.db().query_one(Statement::from_string(DatabaseBackend::Postgres, sql))
             .await.map_err(AppError::from)?
