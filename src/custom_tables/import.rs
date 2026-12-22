@@ -1,0 +1,288 @@
+use std::collections::{HashMap, HashSet};
+use std::str::FromStr;
+
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+use crate::{
+    custom_tables::{
+        field_type::FieldType,
+        records::CustomTableRecordService,
+        repository::CustomTableRepository,
+    },
+    error::AppError,
+};
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ImportRequest {
+    pub csv_content: String,
+    /// CSV header -> custom field UUID.
+    pub bindings: HashMap<String, Uuid>,
+    pub delimiter: Option<char>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ImportFieldError {
+    pub field_uuid: Option<Uuid>,
+    pub field_name: Option<String>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ImportPreviewRow {
+    pub row_number: usize,
+    pub valid: bool,
+    pub values: Value,
+    pub errors: Vec<ImportFieldError>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ImportPreview {
+    pub table_uuid: Uuid,
+    pub total_rows: usize,
+    pub valid_rows: usize,
+    pub invalid_rows: usize,
+    pub rows: Vec<ImportPreviewRow>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ImportExecutionResult {
+    pub table_uuid: Uuid,
+    pub total_rows: usize,
+    pub imported_rows: usize,
+    pub failed_rows: usize,
+    pub rows: Vec<ImportExecutionRow>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ImportExecutionRow {
+    pub row_number: usize,
+    pub success: bool,
+    pub record_id: Option<Value>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct ImportService<R> {
+    repository: R,
+    record_service: CustomTableRecordService<R>,
+}
+
+impl<R> ImportService<R>
+where
+    R: CustomTableRepository + Clone,
+{
+    pub fn new(repository: R, record_service: CustomTableRecordService<R>) -> Self {
+        Self { repository, record_service }
+    }
+
+    pub async fn preview(&self, table_uuid: Uuid, request: &ImportRequest) -> Result<ImportPreview, AppError> {
+        let table = self.repository.find_table_by_uuid(table_uuid).await?
+            .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let delimiter = request.delimiter.map(|value| value as u8)
+            .unwrap_or_else(|| detect_delimiter(&request.csv_content));
+
+        let mut reader = csv::ReaderBuilder::new()
+            .delimiter(delimiter)
+            .trim(csv::Trim::All)
+            .flexible(false)
+            .from_reader(request.csv_content.as_bytes());
+
+        let headers = reader.headers()
+            .map_err(|error| AppError::Validation(format!("invalid CSV header: {error}")))?
+            .clone();
+        if headers.is_empty() {
+            return Err(AppError::Validation("CSV file has no columns".to_string()));
+        }
+
+        let mut bound_fields = HashMap::new();
+        let mut mapped_fields = HashSet::new();
+
+        for (header, field_uuid) in &request.bindings {
+            if !headers.iter().any(|candidate| candidate == header) {
+                return Err(AppError::Validation(format!("CSV column '{}' does not exist", header)));
+            }
+            let field = fields.iter().find(|field| field.uuid == *field_uuid)
+                .ok_or_else(|| AppError::Validation(format!("field {} does not belong to this table", field_uuid)))?;
+            if !mapped_fields.insert(*field_uuid) {
+                return Err(AppError::Validation(format!("field '{}' is bound to multiple CSV columns", field.name)));
+            }
+            let field_type = FieldType::from_str(&field.r#type)
+                .map_err(|error| AppError::Validation(error.to_string()))?;
+            if matches!(field_type, FieldType::Id | FieldType::CreatedAt | FieldType::UpdatedAt | FieldType::Calculation) {
+                return Err(AppError::Validation(format!("field '{}' is managed by Tabler and cannot be imported", field.name)));
+            }
+            bound_fields.insert(header.clone(), field);
+        }
+
+        let missing_required: Vec<String> = fields.iter()
+            .filter(|field| field.is_required)
+            .filter(|field| {
+                let kind = FieldType::from_str(&field.r#type).ok();
+                !matches!(kind, Some(FieldType::Id | FieldType::CreatedAt | FieldType::UpdatedAt | FieldType::Calculation))
+                    && !mapped_fields.contains(&field.uuid)
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        if !missing_required.is_empty() {
+            return Err(AppError::Validation(format!(
+                "required fields must be bound before preview: {}", missing_required.join(", ")
+            )));
+        }
+
+        let mut rows = Vec::new();
+        let mut seen_unique: HashMap<Uuid, HashMap<String, usize>> = HashMap::new();
+
+        for (index, csv_row) in reader.records().enumerate() {
+            let row_number = index + 2;
+            let csv_row = csv_row.map_err(|error| AppError::Validation(format!("CSV row {}: {}", row_number, error)))?;
+            let mut values = Map::new();
+            let mut errors = Vec::new();
+
+            for (column_index, header) in headers.iter().enumerate() {
+                let Some(field) = bound_fields.get(header) else { continue };
+                let raw = csv_row.get(column_index).unwrap_or_default().trim();
+                if raw.is_empty() {
+                    if field.is_required {
+                        errors.push(field_error(field.uuid, &field.name, "required value is empty"));
+                    }
+                    continue;
+                }
+
+                let field_type = FieldType::from_str(&field.r#type)
+                    .map_err(|error| AppError::Validation(error.to_string()))?;
+                match parse_csv_value(field_type, raw) {
+                    Ok(value) => {
+                        if let Err(error) = field_type.validate_value(&value, &field.props) {
+                            errors.push(field_error(field.uuid, &field.name, &error.to_string()));
+                            continue;
+                        }
+
+                        if field.is_unique {
+                            let key = value.to_string();
+                            let seen = seen_unique.entry(field.uuid).or_default();
+                            if let Some(previous) = seen.get(&key) {
+                                errors.push(field_error(field.uuid, &field.name,
+                                    &format!("duplicate value in CSV (already present on row {})", previous)));
+                            } else {
+                                seen.insert(key, row_number);
+                            }
+                            if self.value_exists(&table.slug, &field.normalized_name, &value).await? {
+                                errors.push(field_error(field.uuid, &field.name, "value already exists in this table"));
+                            }
+                        }
+                        values.insert(field.normalized_name.clone(), value);
+                    }
+                    Err(message) => errors.push(field_error(field.uuid, &field.name, &message)),
+                }
+            }
+
+            rows.push(ImportPreviewRow { row_number, valid: errors.is_empty(), values: Value::Object(values), errors });
+        }
+
+        let valid_rows = rows.iter().filter(|row| row.valid).count();
+        let total_rows = rows.len();
+        Ok(ImportPreview { table_uuid, total_rows, valid_rows, invalid_rows: total_rows - valid_rows, rows })
+    }
+
+    pub async fn execute(
+        &self,
+        table_uuid: Uuid,
+        request: &ImportRequest,
+        role_filter: Option<Value>,
+    ) -> Result<ImportExecutionResult, AppError> {
+        // Revalidate at execution time; the preview is advisory and can become stale.
+        let preview = self.preview(table_uuid, request).await?;
+        let mut results = Vec::with_capacity(preview.rows.len());
+
+        for row in preview.rows {
+            if !row.valid {
+                let message = row.errors.iter().map(|error| match (&error.field_name, &error.message) {
+                    (Some(name), message) => format!("{}: {}", name, message),
+                    (_, message) => message.clone(),
+                }).collect::<Vec<_>>().join("; ");
+                results.push(ImportExecutionRow { row_number: row.row_number, success: false, record_id: None, error: Some(message) });
+                continue;
+            }
+
+            match self.record_service.create_record_with_filter(table_uuid, row.values, role_filter.clone()).await {
+                Ok(record) => results.push(ImportExecutionRow { row_number: row.row_number, success: true, record_id: Some(record.id), error: None }),
+                Err(error) => results.push(ImportExecutionRow { row_number: row.row_number, success: false, record_id: None, error: Some(error.to_string()) }),
+            }
+        }
+
+        let imported_rows = results.iter().filter(|row| row.success).count();
+        let total_rows = results.len();
+        Ok(ImportExecutionResult { table_uuid, total_rows, imported_rows, failed_rows: total_rows - imported_rows, rows: results })
+    }
+
+    async fn value_exists(&self, table_slug: &str, column: &str, value: &Value) -> Result<bool, AppError> {
+        let table_name = format!("custom_table_{}", safe_identifier(table_slug)?);
+        let column_name = safe_identifier(column)?;
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM {} WHERE {}::text = ({}::text)) AS present",
+            table_name, column_name, sql_literal(value)
+        );
+        let row = self.repository.db().query_one(Statement::from_string(DatabaseBackend::Postgres, sql))
+            .await.map_err(AppError::from)?
+            .ok_or_else(|| AppError::Database(sea_orm::DbErr::Custom("unique-value lookup returned no row".to_string())))?;
+        row.try_get("", "present").map_err(AppError::from)
+    }
+}
+
+fn detect_delimiter(content: &str) -> u8 {
+    let first_line = content.lines().next().unwrap_or_default();
+    if first_line.matches(';').count() >= first_line.matches(',').count() { b';' } else { b',' }
+}
+
+fn parse_csv_value(field_type: FieldType, raw: &str) -> Result<Value, String> {
+    match field_type {
+        FieldType::Text | FieldType::Role => Ok(Value::String(raw.to_string())),
+        FieldType::Number | FieldType::Id => raw.parse::<i64>().map(Value::from)
+            .map_err(|_| format!("'{}' is not a valid integer", raw)),
+        FieldType::Decimal => {
+            let number = raw.replace(',', ".").parse::<f64>()
+                .map_err(|_| format!("'{}' is not a valid decimal", raw))?;
+            serde_json::Number::from_f64(number).map(Value::Number)
+                .ok_or_else(|| format!("'{}' is not a finite decimal", raw))
+        }
+        FieldType::Boolean => match raw.to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "oui" => Ok(Value::Bool(true)),
+            "false" | "0" | "no" | "non" => Ok(Value::Bool(false)),
+            _ => Err(format!("'{}' is not a valid boolean", raw)),
+        },
+        FieldType::Json | FieldType::MultiSelect | FieldType::RelationMultiple =>
+            serde_json::from_str(raw).map_err(|error| format!("invalid JSON value: {}", error)),
+        FieldType::Relation => raw.parse::<i64>().map(Value::from)
+            .map_err(|_| format!("'{}' is not a valid related record ID", raw)),
+        FieldType::Uuid => Uuid::parse_str(raw).map(|uuid| Value::String(uuid.to_string()))
+            .map_err(|_| format!("'{}' is not a valid UUID", raw)),
+        FieldType::Date | FieldType::DateTime => Ok(Value::String(raw.to_string())),
+        FieldType::CreatedAt | FieldType::UpdatedAt | FieldType::Calculation =>
+            Err("this field is generated by Tabler and cannot be imported".to_string()),
+    }
+}
+
+fn field_error(field_uuid: Uuid, field_name: &str, message: &str) -> ImportFieldError {
+    ImportFieldError { field_uuid: Some(field_uuid), field_name: Some(field_name.to_string()), message: message.to_string() }
+}
+
+fn safe_identifier(value: &str) -> Result<String, AppError> {
+    if value.is_empty() || !value.chars().all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_') {
+        return Err(AppError::Validation(format!("unsafe SQL identifier '{}'", value)));
+    }
+    Ok(format!("\"{}\"", value))
+}
+
+fn sql_literal(value: &Value) -> String {
+    match value {
+        Value::Null => "NULL".to_string(),
+        Value::Bool(value) => value.to_string(),
+        Value::Number(value) => value.to_string(),
+        Value::String(value) => format!("'{}'", value.replace('\'', "''")),
+        other => format!("'{}'", other.to_string().replace('\'', "''")),
+    }
+}
