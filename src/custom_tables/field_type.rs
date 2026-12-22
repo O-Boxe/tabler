@@ -291,6 +291,10 @@ impl FieldType {
         }
     }
 
+    pub fn parse_import_value(&self, raw: &str, props: &Value) -> Result<Value, FieldTypeError> {
+        definition_for(*self).parse_import_value(raw, props)
+    }
+
     pub fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         definition_for(*self).validate_props(props)
     }
