@@ -12,6 +12,13 @@ impl DashboardRepository {
     pub fn new(db: DatabaseConnection) -> Self { Self { db } }
     pub fn db(&self) -> &DatabaseConnection { &self.db }
 
+    pub async fn find_table(&self, id: Uuid) -> Result<Option<crate::entities::custom_tables::Model>, sea_orm::DbErr> {
+        crate::entities::custom_tables::Entity::find_by_id(id).one(&self.db).await
+    }
+    pub async fn find_field(&self, id: Uuid) -> Result<Option<crate::entities::custom_table_fields::Model>, sea_orm::DbErr> {
+        crate::entities::custom_table_fields::Entity::find_by_id(id).one(&self.db).await
+    }
+
     pub async fn list_sheets(&self) -> Result<Vec<sheets::Model>, sea_orm::DbErr> {
         sheets::Entity::find().order_by_asc(sheets::Column::Name).all(&self.db).await
     }
