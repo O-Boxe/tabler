@@ -426,6 +426,22 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn export_formats_relation_ids_as_importable_comma_separated_values() {
+        let exported = RelationMultipleFieldType
+            .format_export_value(&json!([1, 2, 3]), &relation_props())
+            .unwrap();
+
+        assert_eq!(exported, "1, 2, 3");
+        assert_eq!(
+            RelationMultipleFieldType
+                .parse_import_value(&exported, &relation_props())
+                .unwrap(),
+            json!([1, 2, 3])
+        );
+    }
+
     #[test]
     fn relation_multiple_without_line_management_remains_valid() {
         assert!(RelationMultipleFieldType
