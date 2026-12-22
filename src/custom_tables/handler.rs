@@ -1,6 +1,7 @@
 use axum::{
-    extract::{Extension, Path, Query, State},
-    Json,
+    body::Body,
+    http::{header, HeaderValue, Response},
+    Json, extract::{Extension, Multipart, Path, Query, State},
 };
 use uuid::Uuid;
 
@@ -280,6 +281,32 @@ fn ensure_table_operation(
     Ok(())
 }
 
+pub async fn export_custom_table_csv(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(table_uuid): Path<Uuid>,
+    Query(query): Query<CustomTableRecordsQuery>,
+) -> Result<Response<Body>, AppError> {
+    let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Read)?;
+    let filters = parse_record_filters(query.filters)?;
+
+    let (filename, csv) = state
+        .export_service
+        .export_csv(table_uuid, filters, role_filter)
+        .await?;
+
+    let disposition = format!("attachment; filename=\"{}\"", filename);
+    Response::builder()
+        .status(axum::http::StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
+        .header(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_str(&disposition)
+                .map_err(|error| AppError::Validation(format!("invalid export filename: {error}")))?,
+        )
+        .body(Body::from(csv))
+        .map_err(|error| AppError::Validation(format!("could not build CSV response: {error}")))
+}
 pub async fn get_custom_table_records(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
@@ -433,4 +460,92 @@ pub struct UpdateCustomFieldRequest {
     pub is_unique: Option<bool>,
     pub is_required: Option<bool>,
     pub props: Option<serde_json::Value>,
+}
+
+ 
+
+async fn parse_import_multipart(
+    mut multipart: Multipart,
+) -> Result<crate::custom_tables::import::ImportRequest, AppError> {
+    let mut csv_content = None;
+    let mut bindings = None;
+    let mut delimiter = None;
+    let mut match_field = None;
+
+    while let Some(field) = multipart.next_field().await
+        .map_err(|error| AppError::Validation(format!("invalid multipart upload: {}", error)))?
+    {
+        let name = field.name().unwrap_or_default().to_string();
+        match name.as_str() {
+            "file" | "csv" => {
+                let bytes = field.bytes().await
+                    .map_err(|error| AppError::Validation(format!("could not read CSV file: {}", error)))?;
+                csv_content = Some(String::from_utf8(bytes.to_vec())
+                    .map_err(|_| AppError::Validation("CSV file must be UTF-8 encoded".to_string()))?);
+            }
+            "bindings" => {
+                let raw = field.text().await
+                    .map_err(|error| AppError::Validation(format!("could not read bindings: {}", error)))?;
+                bindings = Some(serde_json::from_str(&raw)
+                    .map_err(|error| AppError::Validation(format!("invalid bindings JSON: {}", error)))?);
+            }
+            "delimiter" => {
+                let raw = field.text().await
+                    .map_err(|error| AppError::Validation(format!("could not read delimiter: {}", error)))?;
+                let mut chars = raw.chars();
+                delimiter = chars.next();
+                if chars.next().is_some() {
+                    return Err(AppError::Validation("delimiter must be a single character".to_string()));
+                }
+            }
+            "match_field" => {
+                let raw = field.text().await
+                    .map_err(|error| AppError::Validation(format!("could not read match field: {}", error)))?;
+                if !raw.trim().is_empty() {
+                    match_field = Some(Uuid::parse_str(raw.trim())
+                        .map_err(|error| AppError::Validation(format!("invalid match field UUID: {}", error)))?);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Ok(crate::custom_tables::import::ImportRequest {
+        csv_content: csv_content.ok_or_else(|| AppError::Validation("multipart field 'file' is required".to_string()))?,
+        bindings: bindings.ok_or_else(|| AppError::Validation("multipart field 'bindings' is required".to_string()))?,
+        delimiter,
+        match_field,
+    })
+}
+
+pub async fn preview_custom_table_import(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(table_uuid): Path<Uuid>,
+    multipart: Multipart,
+) -> Result<Json<crate::custom_tables::import::ImportPreview>, AppError> {
+    record_role_scope(&context, table_uuid, RecordOperation::Create)?;
+    let request = parse_import_multipart(multipart).await?;
+    if request.match_field.is_some() {
+        record_role_scope(&context, table_uuid, RecordOperation::Update)?;
+    }
+    let preview = state.import_service.preview(table_uuid, &request).await?;
+    Ok(Json(preview))
+}
+
+pub async fn execute_custom_table_import(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(table_uuid): Path<Uuid>,
+    multipart: Multipart,
+) -> Result<Json<crate::custom_tables::import::ImportExecutionResult>, AppError> {
+    let create_role_filter = record_role_scope(&context, table_uuid, RecordOperation::Create)?;
+    let request = parse_import_multipart(multipart).await?;
+    let update_role_filter = if request.match_field.is_some() {
+        Some(record_role_scope(&context, table_uuid, RecordOperation::Update)?)
+    } else {
+        None
+    };
+    let result = state.import_service.execute(table_uuid, &request, create_role_filter, update_role_filter.flatten()).await?;
+    Ok(Json(result))
 }

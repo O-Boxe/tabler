@@ -14,6 +14,36 @@ impl FieldTypeDefinition for RelationMultipleFieldType {
         "relation_multiple"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        let mut ids = Vec::new();
+        for item in raw.split(',').map(str::trim).filter(|item| !item.is_empty()) {
+            let id = item.parse::<i64>().ok().filter(|id| *id > 0).ok_or_else(|| {
+                FieldTypeError::InvalidProps(format!("'{}' is not a valid related record ID", item))
+            })?;
+            ids.push(Value::from(id));
+        }
+        Ok(Value::Array(ids))
+    }
+
+    fn format_export_value(&self, value: &Value, _props: &Value) -> Result<String, FieldTypeError> {
+        let Some(ids) = value.as_array() else {
+            if value.is_null() {
+                return Ok(String::new());
+            }
+            return Err(FieldTypeError::InvalidProps(
+                "relation_multiple export value must be an array".to_string(),
+            ));
+        };
+
+        let ids = ids.iter().map(|id| {
+            id.as_i64().filter(|id| *id > 0).map(|id| id.to_string()).ok_or_else(|| {
+                FieldTypeError::InvalidProps("relation_multiple values must be positive integers".to_string())
+            })
+        }).collect::<Result<Vec<_>, _>>()?;
+
+        Ok(ids.join(", "))
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         let table_uuid = props
             .get("table_uuid")
@@ -384,6 +414,32 @@ mod tests {
 
         props["line_management"] = json!({ "enabled": true, "columns": [] });
         assert!(RelationMultipleFieldType.validate_props(&props).is_err());
+    }
+
+    #[test]
+    fn import_parser_converts_comma_separated_ids_to_an_array() {
+        assert_eq!(
+            RelationMultipleFieldType
+                .parse_import_value("1, 2, 3", &relation_props())
+                .unwrap(),
+            serde_json::json!([1, 2, 3])
+        );
+    }
+
+
+    #[test]
+    fn export_formats_relation_ids_as_importable_comma_separated_values() {
+        let exported = RelationMultipleFieldType
+            .format_export_value(&json!([1, 2, 3]), &relation_props())
+            .unwrap();
+
+        assert_eq!(exported, "1, 2, 3");
+        assert_eq!(
+            RelationMultipleFieldType
+                .parse_import_value(&exported, &relation_props())
+                .unwrap(),
+            json!([1, 2, 3])
+        );
     }
 
     #[test]

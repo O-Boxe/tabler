@@ -5,6 +5,7 @@ use axum::Router;
 use crate::dashboard::handler::{list_sheets,get_sheet,create_sheet,update_sheet,delete_sheet,list_rows,create_row,update_row,delete_row,list_widgets,create_widget,update_widget,delete_widget,list_searches,create_search,update_search,delete_search,list_calculations,create_calculation,update_calculation,delete_calculation};
 use crate::auth::handler::{get_session, login, logout, refresh};
 use crate::custom_tables::handler::{
+    preview_custom_table_import, execute_custom_table_import, export_custom_table_csv,
     clear_custom_field_values, clear_custom_table_records, create_custom_field,
     create_custom_table, create_custom_table_record, create_custom_table_view, delete_custom_field,
     delete_custom_table, delete_custom_table_record, delete_custom_table_view, get_custom_table,
@@ -87,6 +88,9 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
             "/custom-fields/{field_uuid}",
             put(update_custom_field).delete(delete_custom_field),
         )
+        .route("/custom-tables/{table_uuid}/imports/preview", post(preview_custom_table_import))
+        .route("/custom-tables/{table_uuid}/imports/execute", post(execute_custom_table_import))
+        .route("/custom-tables/{table_uuid}/export.csv", get(export_custom_table_csv))
         .route(
             "/custom-tables/{uuid}/records",
             get(get_custom_table_records).post(create_custom_table_record).delete(clear_custom_table_records),

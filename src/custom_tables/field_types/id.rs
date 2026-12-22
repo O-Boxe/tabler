@@ -11,6 +11,15 @@ impl FieldTypeDefinition for IdFieldType {
         "id"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        raw.trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map(Value::from)
+            .ok_or_else(|| FieldTypeError::InvalidProps(format!("'{}' is not a valid positive ID", raw)))
+    }
+
     fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {
         Ok(())
     }
@@ -138,6 +147,13 @@ fn sanitize_sql_field_name(field_name: &str) -> Result<String, FieldTypeError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn import_parser_accepts_existing_positive_ids() {
+        assert_eq!(IdFieldType.parse_import_value("42", &Value::Null).unwrap(), json!(42));
+        assert!(IdFieldType.parse_import_value("0", &Value::Null).is_err());
+        assert!(IdFieldType.parse_import_value("abc", &Value::Null).is_err());
+    }
 
     #[test]
     fn id_filters_support_numeric_and_text_matching_operators() {

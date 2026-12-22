@@ -13,6 +13,20 @@ impl FieldTypeDefinition for JsonFieldType {
         "json"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        serde_json::from_str(raw.trim()).map_err(|error| FieldTypeError::InvalidProps(format!("invalid JSON value: {error}")))
+    }
+
+    fn format_export_value(&self, value: &Value, _props: &Value) -> Result<String, FieldTypeError> {
+        if value.is_null() {
+            return Ok(String::new());
+        }
+
+        serde_json::to_string(value).map_err(|error| {
+            FieldTypeError::InvalidProps(format!("could not serialize JSON for CSV export: {error}"))
+        })
+    }
+
     fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {
         Ok(())
     }

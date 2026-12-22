@@ -13,6 +13,10 @@ impl FieldTypeDefinition for RoleFieldType {
         "role"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        Ok(Value::String(raw.trim().to_string()))
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         Ok(())
     }

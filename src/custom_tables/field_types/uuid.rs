@@ -12,6 +12,10 @@ impl FieldTypeDefinition for UuidFieldType {
         "uuid"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        uuid::Uuid::parse_str(raw.trim()).map(|id| Value::String(id.to_string())).map_err(|_| FieldTypeError::InvalidProps(format!("'{}' is not a valid UUID", raw)))
+    }
+
     fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {
         Ok(())
     }
