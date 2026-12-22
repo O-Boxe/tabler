@@ -41,6 +41,7 @@ impl RequestContext {
             portal_access_uuid,
             portal_table_uuid,
             user_session: None,
+            user_role: None,
         }
     }
 
