@@ -17,6 +17,10 @@ impl FieldTypeDefinition for DecimalFieldType {
         { let parsed = raw.trim().replace(',', ".").parse::<f64>().map_err(|_| FieldTypeError::InvalidProps(format!("'{}' is not a valid decimal", raw)))?; serde_json::Number::from_f64(parsed).map(Value::Number).ok_or_else(|| FieldTypeError::InvalidProps(format!("'{}' is not a finite decimal", raw))) }
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        { let parsed = raw.trim().replace(',', ".").parse::<f64>().map_err(|_| FieldTypeError::InvalidProps(format!("'{}' is not a valid decimal", raw)))?; serde_json::Number::from_f64(parsed).map(Value::Number).ok_or_else(|| FieldTypeError::InvalidProps(format!("'{}' is not a finite decimal", raw))) }
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         if let Some(min) = props.get("min") {
             if !min.is_number() {
