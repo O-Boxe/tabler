@@ -161,6 +161,13 @@ where
                             continue;
                         }
 
+                        if matches!(field_type, FieldType::Relation | FieldType::RelationMultiple) {
+                            if let Err(message) = self.validate_relation_value(field, field_type, &value).await {
+                                errors.push(field_error(field.uuid, &field.name, &message));
+                                continue;
+                            }
+                        }
+
                         if field.is_unique {
                             let key = value.to_string();
                             let seen = seen_unique.entry(field.uuid).or_default();
@@ -217,6 +224,44 @@ where
         let imported_rows = results.iter().filter(|row| row.success).count();
         let total_rows = results.len();
         Ok(ImportExecutionResult { table_uuid, total_rows, imported_rows, failed_rows: total_rows - imported_rows, rows: results })
+    }
+
+    async fn validate_relation_value(
+        &self,
+        field: &crate::entities::custom_table_fields::Model,
+        field_type: FieldType,
+        value: &Value,
+    ) -> Result<(), String> {
+        let table_uuid = field.props.get("table_uuid")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "relation field has no target table configured".to_string())?;
+        let table_uuid = Uuid::parse_str(table_uuid)
+            .map_err(|_| "relation field has an invalid target table UUID".to_string())?;
+        let related_table = self.repository.find_table_by_uuid(table_uuid).await
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "related table does not exist".to_string())?;
+        let ids: Vec<&Value> = match field_type {
+            FieldType::Relation => vec![value],
+            FieldType::RelationMultiple => value.as_array()
+                .ok_or_else(|| "relation_multiple expects a JSON array of record IDs".to_string())?
+                .iter().collect(),
+            _ => return Ok(()),
+        };
+
+        let table_name = safe_identifier(&format!("custom_table_{}", related_table.slug))
+            .map_err(|error| error.to_string())?;
+        for id in ids {
+            let id = id.as_i64().ok_or_else(|| "related record IDs must be integers".to_string())?;
+            let sql = format!("SELECT EXISTS (SELECT 1 FROM {} WHERE id = {}) AS present", table_name, id);
+            let row = self.repository.db().query_one(Statement::from_string(DatabaseBackend::Postgres, sql))
+                .await.map_err(|error| error.to_string())?
+                .ok_or_else(|| "related record lookup returned no row".to_string())?;
+            let exists: bool = row.try_get("", "present").map_err(|error| error.to_string())?;
+            if !exists {
+                return Err(format!("related record {} does not exist", id));
+            }
+        }
+        Ok(())
     }
 
     async fn value_exists(&self, table_slug: &str, column: &str, value: &Value) -> Result<bool, AppError> {
