@@ -13,6 +13,10 @@ impl FieldTypeDefinition for MultiSelectFieldType {
         "multi_select"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        Ok(Value::Array(raw.split(',').map(str::trim).filter(|item| !item.is_empty()).map(|item| Value::String(item.to_string())).collect()))
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         let options = props.get("options").ok_or_else(|| {
             FieldTypeError::MissingRequiredProp("options".to_string())
