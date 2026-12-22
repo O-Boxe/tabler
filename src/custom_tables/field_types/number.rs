@@ -13,6 +13,10 @@ impl FieldTypeDefinition for NumberFieldType {
         "number"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        raw.trim().parse::<i64>().map(Value::from).map_err(|_| FieldTypeError::InvalidProps(format!("'{}' is not a valid integer", raw)))
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         if let Some(min) = props.get("min") {
             if !min.is_number() {
