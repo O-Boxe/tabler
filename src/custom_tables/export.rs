@@ -149,6 +149,11 @@ where
         output.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
         output.extend_from_slice(&csv);
 
-        Ok((format!("{}.csv", table.slug), output))
+        let safe_slug = table.slug.chars()
+            .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+            .collect::<String>();
+        let filename = if safe_slug.is_empty() { "export".to_string() } else { safe_slug };
+
+        Ok((format!("{filename}.csv"), output))
     }
 }
