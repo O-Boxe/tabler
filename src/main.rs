@@ -26,6 +26,7 @@ use crate::{
     custom_tables::{
         records::CustomTableRecordService,
         import::ImportService,
+        export::ExportService,
         repository::SeaOrmCustomTableRepository,
         service::CustomTableService,
         views::CustomTableViewService,
@@ -54,6 +55,7 @@ async fn main() {
     let custom_table_record_service =
         CustomTableRecordService::new(custom_table_repository.clone());
     let import_service = ImportService::new(custom_table_repository.clone(), custom_table_record_service.clone());
+    let export_service = ExportService::new(custom_table_repository.clone(), custom_table_record_service.clone());
     let custom_table_view_service =
         CustomTableViewService::new(custom_table_repository.clone());
 
@@ -78,6 +80,7 @@ async fn main() {
         custom_table_service,
         custom_table_record_service,
         import_service,
+        export_service,
         custom_table_view_service,
         role_service,
         portal_access_service,
