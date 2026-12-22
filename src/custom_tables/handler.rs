@@ -470,6 +470,7 @@ async fn parse_import_multipart(
     let mut csv_content = None;
     let mut bindings = None;
     let mut delimiter = None;
+    let mut match_field = None;
 
     while let Some(field) = multipart.next_field().await
         .map_err(|error| AppError::Validation(format!("invalid multipart upload: {}", error)))?
@@ -497,6 +498,14 @@ async fn parse_import_multipart(
                     return Err(AppError::Validation("delimiter must be a single character".to_string()));
                 }
             }
+            "match_field" => {
+                let raw = field.text().await
+                    .map_err(|error| AppError::Validation(format!("could not read match field: {}", error)))?;
+                if !raw.trim().is_empty() {
+                    match_field = Some(Uuid::parse_str(raw.trim())
+                        .map_err(|error| AppError::Validation(format!("invalid match field UUID: {}", error)))?);
+                }
+            }
             _ => {}
         }
     }
@@ -505,6 +514,7 @@ async fn parse_import_multipart(
         csv_content: csv_content.ok_or_else(|| AppError::Validation("multipart field 'file' is required".to_string()))?,
         bindings: bindings.ok_or_else(|| AppError::Validation("multipart field 'bindings' is required".to_string()))?,
         delimiter,
+        match_field,
     })
 }
 
@@ -516,6 +526,9 @@ pub async fn preview_custom_table_import(
 ) -> Result<Json<crate::custom_tables::import::ImportPreview>, AppError> {
     record_role_scope(&context, table_uuid, RecordOperation::Create)?;
     let request = parse_import_multipart(multipart).await?;
+    if request.match_field.is_some() {
+        record_role_scope(&context, table_uuid, RecordOperation::Update)?;
+    }
     let preview = state.import_service.preview(table_uuid, &request).await?;
     Ok(Json(preview))
 }
@@ -526,8 +539,13 @@ pub async fn execute_custom_table_import(
     Path(table_uuid): Path<Uuid>,
     multipart: Multipart,
 ) -> Result<Json<crate::custom_tables::import::ImportExecutionResult>, AppError> {
-    let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Create)?;
+    let create_role_filter = record_role_scope(&context, table_uuid, RecordOperation::Create)?;
     let request = parse_import_multipart(multipart).await?;
-    let result = state.import_service.execute(table_uuid, &request, role_filter).await?;
+    let update_role_filter = if request.match_field.is_some() {
+        Some(record_role_scope(&context, table_uuid, RecordOperation::Update)?)
+    } else {
+        None
+    };
+    let result = state.import_service.execute(table_uuid, &request, create_role_filter, update_role_filter.flatten()).await?;
     Ok(Json(result))
 }
