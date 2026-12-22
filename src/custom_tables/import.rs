@@ -220,7 +220,7 @@ where
     }
 
     async fn value_exists(&self, table_slug: &str, column: &str, value: &Value) -> Result<bool, AppError> {
-        let table_name = format!("custom_table_{}", safe_identifier(table_slug)?);
+        let table_name = safe_identifier(&format!("custom_table_{}", table_slug))?;
         let column_name = safe_identifier(column)?;
         let sql = format!(
             "SELECT EXISTS (SELECT 1 FROM {} WHERE {}::text = ({}::text)) AS present",
