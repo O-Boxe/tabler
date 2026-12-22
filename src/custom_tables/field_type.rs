@@ -295,6 +295,11 @@ impl FieldType {
         definition_for(*self).parse_import_value(raw, props)
     }
 
+    /// Formats a stored value using the field type's CSV export representation.
+    pub fn format_export_value(&self, value: &Value, props: &Value) -> Result<String, FieldTypeError> {
+        definition_for(*self).format_export_value(value, props)
+    }
+
     pub fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         definition_for(*self).validate_props(props)
     }
