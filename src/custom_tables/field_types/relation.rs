@@ -13,6 +13,10 @@ impl FieldTypeDefinition for RelationFieldType {
         "relation"
     }
 
+    fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
+        raw.trim().parse::<i64>().ok().filter(|id| *id > 0).map(Value::from).ok_or_else(|| FieldTypeError::InvalidProps(format!("'{}' is not a valid related record ID", raw)))
+    }
+
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         let table_uuid = props.get("table_uuid").ok_or_else(|| {
             FieldTypeError::MissingRequiredProp("table_uuid".to_string())
