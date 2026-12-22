@@ -2,25 +2,32 @@ use axum::middleware;
 use axum::routing::{delete, get, post, put};
 use axum::Router;
 
-use crate::dashboard::handler::{list_sheets,get_sheet,create_sheet,update_sheet,delete_sheet,list_rows,create_row,update_row,delete_row,list_widgets,create_widget,get_widget,update_widget,delete_widget};
 use crate::auth::handler::{get_session, login, logout, refresh};
+use crate::constants::handler::{
+    create_constant, create_group, delete_constant, delete_group, get_constants, get_groups,
+    set_values, update_props,
+};
 use crate::custom_tables::handler::{
-    preview_custom_table_import, execute_custom_table_import, export_custom_table_csv,
     clear_custom_field_values, clear_custom_table_records, create_custom_field,
     create_custom_table, create_custom_table_record, create_custom_table_view, delete_custom_field,
-    delete_custom_table, delete_custom_table_record, delete_custom_table_view, get_custom_table,
+    delete_custom_table, delete_custom_table_record, delete_custom_table_view,
+    execute_custom_table_import, export_custom_table_csv, get_custom_table,
     get_custom_table_fields, get_custom_table_record, get_custom_table_records,
-    get_custom_table_view, get_custom_table_views, get_custom_tables, update_custom_field,
-    update_custom_table, update_custom_table_record, update_custom_table_relation_metadata,
-    update_custom_table_view,
+    get_custom_table_view, get_custom_table_views, get_custom_tables, preview_custom_table_import,
+    update_custom_field, update_custom_table, update_custom_table_record,
+    update_custom_table_relation_metadata, update_custom_table_view,
+};
+use crate::dashboard::handler::{
+    create_row, create_sheet, create_widget, delete_row, delete_sheet, delete_widget, get_sheet,
+    get_widget, list_rows, list_sheets, list_widgets, update_row, update_sheet, update_widget,
 };
 use crate::portal_access::handler::{
-    create_portal_access, delete_portal_access, get_portal_access, get_portal_accesses, update_portal_access,
+    create_portal_access, delete_portal_access, get_portal_access, get_portal_accesses,
+    update_portal_access,
 };
 use crate::portal_auth::handler::{create_password, invite_record};
 use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
-use crate::constants::handler::{create_constant, create_group, delete_constant, delete_group, get_constants, get_groups, set_values, update_props};
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
 
 pub fn create_routes(state: AppState) -> Router<AppState> {
@@ -40,25 +47,62 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/constants/{uuid}/props", put(update_props))
         .route("/constants/{uuid}", delete(delete_constant))
         .route("/users", get(get_users))
-        .route("/users/{id}", get(get_user).put(update_user).delete(delete_user))
+        .route(
+            "/users/{id}",
+            get(get_user).put(update_user).delete(delete_user),
+        )
         .route("/auth/account", delete(delete_user))
         .route("/auth/session", get(get_session))
         .route("/auth/logout", post(logout))
         .route("/roles", get(get_roles).post(create_role))
-        .route("/roles/{uuid}", get(get_role).put(update_role).delete(delete_role))
+        .route(
+            "/roles/{uuid}",
+            get(get_role).put(update_role).delete(delete_role),
+        )
         .route("/dashboard/sheets", get(list_sheets).post(create_sheet))
-        .route("/dashboard/sheets/{sheet_id}", get(get_sheet).put(update_sheet).delete(delete_sheet))
-        .route("/dashboard/sheets/{sheet_id}/rows", get(list_rows).post(create_row))
-        .route("/dashboard/rows/{row_id}", put(update_row).delete(delete_row))
-        .route("/dashboard/rows/{row_id}/widgets", get(list_widgets).post(create_widget))
-        .route("/dashboard/widgets/{widget_id}", get(get_widget).put(update_widget).delete(delete_widget))
-        .route("/portal-access", get(get_portal_accesses).post(create_portal_access))
-        .route("/portal-access/{uuid}", get(get_portal_access).put(update_portal_access).delete(delete_portal_access))
-        .route("/portal-access/{portal_access_uuid}/records/{record_id}/invite", post(invite_record))
-        .route("/custom-tables", get(get_custom_tables).post(create_custom_table))
+        .route(
+            "/dashboard/sheets/{sheet_id}",
+            get(get_sheet).put(update_sheet).delete(delete_sheet),
+        )
+        .route(
+            "/dashboard/sheets/{sheet_id}/rows",
+            get(list_rows).post(create_row),
+        )
+        .route(
+            "/dashboard/rows/{row_id}",
+            put(update_row).delete(delete_row),
+        )
+        .route(
+            "/dashboard/rows/{row_id}/widgets",
+            get(list_widgets).post(create_widget),
+        )
+        .route(
+            "/dashboard/widgets/{widget_id}",
+            get(get_widget).put(update_widget).delete(delete_widget),
+        )
+        .route(
+            "/portal-access",
+            get(get_portal_accesses).post(create_portal_access),
+        )
+        .route(
+            "/portal-access/{uuid}",
+            get(get_portal_access)
+                .put(update_portal_access)
+                .delete(delete_portal_access),
+        )
+        .route(
+            "/portal-access/{portal_access_uuid}/records/{record_id}/invite",
+            post(invite_record),
+        )
+        .route(
+            "/custom-tables",
+            get(get_custom_tables).post(create_custom_table),
+        )
         .route(
             "/custom-tables/{uuid}",
-            get(get_custom_table).put(update_custom_table).delete(delete_custom_table),
+            get(get_custom_table)
+                .put(update_custom_table)
+                .delete(delete_custom_table),
         )
         .route(
             "/custom-tables/{uuid}/relation-metadata",
@@ -70,7 +114,9 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         )
         .route(
             "/custom-tables/{table_uuid}/views/{view_uuid}",
-            get(get_custom_table_view).put(update_custom_table_view).delete(delete_custom_table_view),
+            get(get_custom_table_view)
+                .put(update_custom_table_view)
+                .delete(delete_custom_table_view),
         )
         .route(
             "/custom-tables/{uuid}/fields",
@@ -84,16 +130,29 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
             "/custom-fields/{field_uuid}",
             put(update_custom_field).delete(delete_custom_field),
         )
-        .route("/custom-tables/{table_uuid}/imports/preview", post(preview_custom_table_import))
-        .route("/custom-tables/{table_uuid}/imports/execute", post(execute_custom_table_import))
-        .route("/custom-tables/{table_uuid}/export.csv", get(export_custom_table_csv))
+        .route(
+            "/custom-tables/{table_uuid}/imports/preview",
+            post(preview_custom_table_import),
+        )
+        .route(
+            "/custom-tables/{table_uuid}/imports/execute",
+            post(execute_custom_table_import),
+        )
+        .route(
+            "/custom-tables/{table_uuid}/export.csv",
+            get(export_custom_table_csv),
+        )
         .route(
             "/custom-tables/{uuid}/records",
-            get(get_custom_table_records).post(create_custom_table_record).delete(clear_custom_table_records),
+            get(get_custom_table_records)
+                .post(create_custom_table_record)
+                .delete(clear_custom_table_records),
         )
         .route(
             "/custom-tables/{uuid}/records/{record_id}",
-            get(get_custom_table_record).put(update_custom_table_record).delete(delete_custom_table_record),
+            get(get_custom_table_record)
+                .put(update_custom_table_record)
+                .delete(delete_custom_table_record),
         )
         .layer(middleware::from_fn(crate::middleware::require_auth));
 
@@ -107,5 +166,9 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .layer(middleware::from_fn(crate::middleware::request_context))
 }
 
-async fn root() -> &'static str { "Hello from Axum!" }
-async fn health() -> &'static str { "OK" }
+async fn root() -> &'static str {
+    "Hello from Axum!"
+}
+async fn health() -> &'static str {
+    "OK"
+}
