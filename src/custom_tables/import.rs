@@ -112,7 +112,7 @@ where
             }
             let field_type = FieldType::from_str(&field.r#type)
                 .map_err(|error| AppError::Validation(error.to_string()))?;
-            if matches!(field_type, FieldType::Id | FieldType::CreatedAt | FieldType::UpdatedAt | FieldType::Calculation) {
+            if matches!(field_type, FieldType::CreatedAt | FieldType::UpdatedAt | FieldType::Calculation) {
                 return Err(AppError::Validation(format!("field '{}' is managed by Tabler and cannot be imported", field.name)));
             }
             bound_fields.insert(header.clone(), field);
@@ -183,7 +183,7 @@ where
                         }
                         values.insert(field.normalized_name.clone(), value);
                     }
-                    Err(message) => errors.push(field_error(field.uuid, &field.name, &message)),
+                    Err(error) => errors.push(field_error(field.uuid, &field.name, &error.to_string())),
                 }
             }
 
