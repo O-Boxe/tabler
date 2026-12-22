@@ -158,7 +158,9 @@ impl DashboardWidgetService {
                     *bucket_counts.entry(period.clone()).or_insert(0) += 1;
 
                     for calculation in &source_for_search {
-                        let field_id = calculation.field_uuid.expect("validated source calculation field");
+                        let field_id = calculation.field_uuid.ok_or_else(|| {
+                            AppError::Validation(format!("calculation '{}' has no numeric field", calculation.name))
+                        })?;
                         let accumulator = bucket_accumulators
                             .entry(calculation.uuid)
                             .or_default()
