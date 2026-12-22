@@ -1,7 +1,17 @@
+use std::collections::{HashMap, HashSet};
+
 use super::super::repository::DashboardRepository;
 use super::{calculation::DashboardCalculationService, search::DashboardSearchService};
 use crate::{
-    dashboard::{CreateWidget, UpdateWidget, WidgetPayload, WidgetDetails},
+    custom_tables::{
+        records::CustomTableRecordService,
+        repository::SeaOrmCustomTableRepository,
+    },
+    dashboard::{
+        CalculationTestResult, CalculationTestValue, CreateWidget, SearchTestBucket,
+        SearchTestResult, UpdateWidget, WidgetPayload, WidgetDetails, WidgetTestResult,
+    },
+    entities::dashboard_calculations,
     error::AppError,
 };
 use uuid::Uuid;
@@ -11,17 +21,20 @@ pub struct DashboardWidgetService {
     repository: DashboardRepository,
     search_service: DashboardSearchService,
     calculation_service: DashboardCalculationService,
+    record_service: CustomTableRecordService<SeaOrmCustomTableRepository>,
 }
 impl DashboardWidgetService {
     pub fn new(
         repository: DashboardRepository,
         search_service: DashboardSearchService,
         calculation_service: DashboardCalculationService,
+        record_service: CustomTableRecordService<SeaOrmCustomTableRepository>,
     ) -> Self {
         Self {
             repository,
             search_service,
             calculation_service,
+            record_service,
         }
     }
     pub async fn list(
@@ -85,6 +98,149 @@ impl DashboardWidgetService {
         let searches = self.search_service.list(id).await?;
         let calculations = self.calculation_service.list(id).await?;
         Ok(WidgetDetails { widget, searches, calculations })
+    }
+
+    /// Exécute toutes les recherches et calculs du widget sans modifier sa configuration.
+    /// Les lignes des tables personnalisées sont lues une par une via un curseur SQL.
+    pub async fn test(&self, id: Uuid) -> Result<WidgetTestResult, AppError> {
+        let details = self.get(id).await?;
+        let source_calculations = details.calculations.iter()
+            .filter(|calculation| matches!(calculation.operation.as_str(), "sum" | "average"))
+            .cloned()
+            .collect::<Vec<_>>();
+
+        let searches_by_id = details.searches.iter()
+            .map(|search| (search.uuid, search))
+            .collect::<HashMap<_, _>>();
+
+        let mut calculations_by_search: HashMap<Uuid, Vec<dashboard_calculations::Model>> = HashMap::new();
+        for calculation in &source_calculations {
+            let search_id = calculation.search_uuid.ok_or_else(|| {
+                AppError::Validation(format!("calculation '{}' has no search", calculation.name))
+            })?;
+            let field_id = calculation.field_uuid.ok_or_else(|| {
+                AppError::Validation(format!("calculation '{}' has no numeric field", calculation.name))
+            })?;
+            let search = searches_by_id.get(&search_id).ok_or_else(|| {
+                AppError::Validation(format!("search {search_id} referenced by calculation '{}' not found", calculation.name))
+            })?;
+            let field = self.repository.find_field(field_id).await?
+                .ok_or_else(|| AppError::Validation(format!("field {field_id} referenced by calculation '{}' not found", calculation.name)))?;
+            if field.table_uuid != search.table_uuid {
+                return Err(AppError::Validation(format!(
+                    "field '{}' does not belong to search '{}'", field.name, search.name
+                )));
+            }
+            calculations_by_search.entry(search_id).or_default().push(calculation.clone());
+        }
+
+        let mut source_accumulators: HashMap<Uuid, HashMap<String, (f64, i64)>> = HashMap::new();
+        let mut search_bucket_counts: HashMap<Uuid, HashMap<String, i64>> = HashMap::new();
+        let mut search_results = Vec::with_capacity(details.searches.len());
+
+        for search in &details.searches {
+            let source_for_search = calculations_by_search.get(&search.uuid).cloned().unwrap_or_default();
+            let field_ids = source_for_search.iter()
+                .filter_map(|calculation| calculation.field_uuid)
+                .collect::<Vec<_>>();
+            let mut bucket_counts: HashMap<String, i64> = HashMap::new();
+            let mut bucket_accumulators: HashMap<Uuid, HashMap<String, (f64, i64)>> = HashMap::new();
+
+            let processed_records = self.record_service.for_each_dashboard_record(
+                search.table_uuid,
+                Some(search.filter.clone()),
+                search.date_field_uuid,
+                &field_ids,
+                &details.widget.frequency,
+                details.widget.calculation_scope == "period",
+                |period, values| {
+                    let period = period.unwrap_or_else(|| "global".to_string());
+                    *bucket_counts.entry(period.clone()).or_insert(0) += 1;
+
+                    for calculation in &source_for_search {
+                        let field_id = calculation.field_uuid.expect("validated source calculation field");
+                        let accumulator = bucket_accumulators
+                            .entry(calculation.uuid)
+                            .or_default()
+                            .entry(period.clone())
+                            .or_insert((0.0, 0));
+                        if let Some(value) = values.get(&field_id).and_then(json_number) {
+                            accumulator.0 += value;
+                            accumulator.1 += 1;
+                        }
+                    }
+                    Ok(())
+                },
+            ).await?;
+
+            for (calculation_id, buckets) in bucket_accumulators {
+                source_accumulators.insert(calculation_id, buckets);
+            }
+
+            let mut buckets = bucket_counts.iter()
+                .map(|(period, count)| SearchTestBucket {
+                    period: period.clone(),
+                    record_count: *count,
+                })
+                .collect::<Vec<_>>();
+            buckets.sort_by(|left, right| left.period.cmp(&right.period));
+            search_bucket_counts.insert(search.uuid, bucket_counts);
+
+            search_results.push(SearchTestResult {
+                search_uuid: search.uuid,
+                name: search.name.clone(),
+                processed_records,
+                buckets,
+            });
+        }
+
+        let calculations_by_id = details.calculations.iter()
+            .map(|calculation| (calculation.uuid, calculation))
+            .collect::<HashMap<_, _>>();
+        let mut periods = search_bucket_counts.values()
+            .flat_map(|buckets| buckets.keys().cloned())
+            .collect::<HashSet<_>>();
+        if details.widget.calculation_scope == "global" {
+            periods.insert("global".to_string());
+        }
+        let mut periods = periods.into_iter().collect::<Vec<_>>();
+        periods.sort();
+
+        let mut calculation_results = Vec::with_capacity(details.calculations.len());
+        for calculation in &details.calculations {
+            let mut values = Vec::with_capacity(periods.len());
+            for period in &periods {
+                let value = evaluate_dashboard_calculation(
+                    calculation.uuid,
+                    period,
+                    &calculations_by_id,
+                    &source_accumulators,
+                    &mut HashSet::new(),
+                )?;
+                let count = calculation.search_uuid
+                    .and_then(|search_id| search_bucket_counts.get(&search_id))
+                    .and_then(|buckets| buckets.get(period))
+                    .copied()
+                    .unwrap_or(0);
+                values.push(CalculationTestValue {
+                    period: period.clone(),
+                    value,
+                    count,
+                });
+            }
+            calculation_results.push(CalculationTestResult {
+                calculation_uuid: calculation.uuid,
+                name: calculation.name.clone(),
+                operation: calculation.operation.clone(),
+                values,
+            });
+        }
+
+        Ok(WidgetTestResult {
+            widget_uuid: details.widget.uuid,
+            searches: search_results,
+            calculations: calculation_results,
+        })
     }
 
     pub async fn create_full(&self, row_id: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
@@ -249,4 +405,63 @@ fn validate_widget(kind: &str, frequency: &str, scope: &str, name: &str) -> Resu
         ));
     }
     Ok(())
+}
+
+
+fn json_number(value: &serde_json::Value) -> Option<f64> {
+    value.as_f64()
+        .or_else(|| value.as_str().and_then(|value| value.parse::<f64>().ok()))
+        .filter(|value| value.is_finite())
+}
+
+fn evaluate_dashboard_calculation(
+    calculation_id: Uuid,
+    period: &str,
+    calculations: &HashMap<Uuid, &dashboard_calculations::Model>,
+    source_values: &HashMap<Uuid, HashMap<String, (f64, i64)>>,
+    visiting: &mut HashSet<Uuid>,
+) -> Result<Option<f64>, AppError> {
+    let calculation = calculations.get(&calculation_id).ok_or_else(|| {
+        AppError::Validation(format!("calculation {calculation_id} not found"))
+    })?;
+    if !visiting.insert(calculation_id) {
+        return Err(AppError::Validation(format!(
+            "circular dashboard calculation dependency involving '{}'", calculation.name
+        )));
+    }
+
+    let value = match calculation.operation.as_str() {
+        "sum" => source_values.get(&calculation_id)
+            .and_then(|buckets| buckets.get(period))
+            .map(|(sum, _)| *sum),
+        "average" => source_values.get(&calculation_id)
+            .and_then(|buckets| buckets.get(period))
+            .and_then(|(sum, count)| (*count > 0).then_some(*sum / *count as f64)),
+        "add" | "subtract" | "multiply" | "divide" => {
+            let left_id = calculation.left_calculation_uuid.ok_or_else(|| {
+                AppError::Validation(format!("calculation '{}' has no left operand", calculation.name))
+            })?;
+            let right_id = calculation.right_calculation_uuid.ok_or_else(|| {
+                AppError::Validation(format!("calculation '{}' has no right operand", calculation.name))
+            })?;
+            let left = evaluate_dashboard_calculation(left_id, period, calculations, source_values, visiting)?;
+            let right = evaluate_dashboard_calculation(right_id, period, calculations, source_values, visiting)?;
+            match (left, right) {
+                (Some(left), Some(right)) => match calculation.operation.as_str() {
+                    "add" => Some(left + right),
+                    "subtract" => Some(left - right),
+                    "multiply" => Some(left * right),
+                    "divide" if right != 0.0 => Some(left / right),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        operation => return Err(AppError::Validation(format!(
+            "unsupported dashboard calculation operation '{operation}'"
+        ))),
+    };
+
+    visiting.remove(&calculation_id);
+    Ok(value.filter(|value| value.is_finite()))
 }
