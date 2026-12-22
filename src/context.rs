@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use crate::auth::dto::UserSessionResponse;
+use crate::{auth::dto::UserSessionResponse, roles::dto::RoleResponse};
 
 #[derive(Clone, Debug)]
 pub struct RequestContext {
@@ -15,6 +15,7 @@ pub struct RequestContext {
     pub portal_table_uuid: Option<Uuid>,
 
     pub user_session: Option<UserSessionResponse>,
+    pub user_role: Option<RoleResponse>
 }
 
 impl RequestContext {
