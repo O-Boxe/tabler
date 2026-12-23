@@ -227,6 +227,8 @@ impl DashboardWidgetService {
             .collect::<HashSet<_>>();
         if calculation_scope == "global" {
             periods.insert("global".to_string());
+        } else {
+            complete_dashboard_periods(&mut periods, &details.widget.frequency);
         }
         let mut periods = periods.into_iter().collect::<Vec<_>>();
         periods.sort();
@@ -412,6 +414,56 @@ impl DashboardWidgetService {
         self.calculation_service.list(id).await
     }
 }
+
+
+/// Complète les périodes calendaires entre la première et la dernière période
+/// réellement observées. Les périodes sans enregistrement seront évaluées à zéro.
+fn complete_dashboard_periods(periods: &mut HashSet<String>, frequency: &str) {
+    let parse_period = |period: &str| -> Option<chrono::NaiveDate> {
+        match frequency {
+            "day" => chrono::NaiveDate::parse_from_str(period, "%Y-%m-%d").ok(),
+            "month" => chrono::NaiveDate::parse_from_str(
+                &format!("{period}-01"),
+                "%Y-%m-%d",
+            ).ok(),
+            "year" => chrono::NaiveDate::parse_from_str(
+                &format!("{period}-01-01"),
+                "%Y-%m-%d",
+            ).ok(),
+            _ => None,
+        }
+    };
+
+    let Some(first) = periods.iter().filter_map(|period| parse_period(period)).min() else {
+        return;
+    };
+    let Some(last) = periods.iter().filter_map(|period| parse_period(period)).max() else {
+        return;
+    };
+
+    let mut current = first;
+    while current <= last {
+        let period = match frequency {
+            "day" => current.format("%Y-%m-%d").to_string(),
+            "month" => current.format("%Y-%m").to_string(),
+            "year" => current.format("%Y").to_string(),
+            _ => return,
+        };
+        periods.insert(period);
+
+        let next = match frequency {
+            "day" => current.checked_add_days(chrono::Days::new(1)),
+            "month" => current.checked_add_months(chrono::Months::new(1)),
+            "year" => current.checked_add_months(chrono::Months::new(12)),
+            _ => None,
+        };
+        let Some(next) = next else {
+            break;
+        };
+        current = next;
+    }
+}
+
 fn scope_for_widget_type(kind: &str) -> Result<&'static str, AppError> {
     match kind {
         "kpi" => Ok("global"),
