@@ -15,7 +15,6 @@ pub struct Model {
     pub filter: Json,
     pub date_field_uuid: Uuid,
     pub position: i32,
-    pub hidden: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
