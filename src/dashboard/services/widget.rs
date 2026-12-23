@@ -465,13 +465,21 @@ fn evaluate_dashboard_calculation(
         )));
     }
 
+    // Une période peut exister dans une recherche sans exister dans une autre.
+    // L'absence de valeur dans cette période représente alors zéro, pas NULL.
     let value = match calculation.operation.as_str() {
-        "sum" => source_values.get(&calculation_id)
-            .and_then(|buckets| buckets.get(period))
-            .map(|(sum, _)| *sum),
-        "average" => source_values.get(&calculation_id)
-            .and_then(|buckets| buckets.get(period))
-            .and_then(|(sum, count)| (*count > 0).then_some(*sum / *count as f64)),
+        "sum" => Some(
+            source_values.get(&calculation_id)
+                .and_then(|buckets| buckets.get(period))
+                .map(|(sum, _)| *sum)
+                .unwrap_or(0.0)
+        ),
+        "average" => Some(
+            source_values.get(&calculation_id)
+                .and_then(|buckets| buckets.get(period))
+                .and_then(|(sum, count)| (*count > 0).then_some(*sum / *count as f64))
+                .unwrap_or(0.0)
+        ),
         "add" | "subtract" | "multiply" | "divide" => {
             let left_id = calculation.left_calculation_uuid.ok_or_else(|| {
                 AppError::Validation(format!("calculation '{}' has no left operand", calculation.name))
@@ -479,18 +487,20 @@ fn evaluate_dashboard_calculation(
             let right_id = calculation.right_calculation_uuid.ok_or_else(|| {
                 AppError::Validation(format!("calculation '{}' has no right operand", calculation.name))
             })?;
-            let left = evaluate_dashboard_calculation(left_id, period, calculations, source_values, visiting)?;
-            let right = evaluate_dashboard_calculation(right_id, period, calculations, source_values, visiting)?;
-            match (left, right) {
-                (Some(left), Some(right)) => match calculation.operation.as_str() {
-                    "add" => Some(left + right),
-                    "subtract" => Some(left - right),
-                    "multiply" => Some(left * right),
-                    "divide" if right != 0.0 => Some(left / right),
-                    _ => None,
-                },
-                _ => None,
-            }
+            let left = evaluate_dashboard_calculation(left_id, period, calculations, source_values, visiting)?
+                .unwrap_or(0.0);
+            let right = evaluate_dashboard_calculation(right_id, period, calculations, source_values, visiting)?
+                .unwrap_or(0.0);
+            Some(match calculation.operation.as_str() {
+                "add" => left + right,
+                "subtract" => left - right,
+                "multiply" => left * right,
+                // Une division par zéro n'a pas de résultat mathématique défini.
+                // Dans les séries du dashboard, on représente ce résultat par zéro.
+                "divide" if right != 0.0 => left / right,
+                "divide" => 0.0,
+                _ => unreachable!(),
+            })
         }
         operation => return Err(AppError::Validation(format!(
             "unsupported dashboard calculation operation '{operation}'"
