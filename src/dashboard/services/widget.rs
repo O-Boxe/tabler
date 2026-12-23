@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use chrono::Datelike;
 
 use super::super::repository::DashboardRepository;
 use super::{calculation::DashboardCalculationService, search::DashboardSearchService};
@@ -416,51 +417,49 @@ impl DashboardWidgetService {
 }
 
 
-/// Complète les périodes calendaires entre la première et la dernière période
-/// réellement observées. Les périodes sans enregistrement seront évaluées à zéro.
+/// Génère les périodes attendues selon la fréquence du widget :
+/// - jour : tous les jours du mois courant ;
+/// - mois : les douze mois de l'année courante ;
+/// - année : toutes les années entre la première et la dernière année observées.
 fn complete_dashboard_periods(periods: &mut HashSet<String>, frequency: &str) {
-    let parse_period = |period: &str| -> Option<chrono::NaiveDate> {
-        match frequency {
-            "day" => chrono::NaiveDate::parse_from_str(period, "%Y-%m-%d").ok(),
-            "month" => chrono::NaiveDate::parse_from_str(
-                &format!("{period}-01"),
-                "%Y-%m-%d",
-            ).ok(),
-            "year" => chrono::NaiveDate::parse_from_str(
-                &format!("{period}-01-01"),
-                "%Y-%m-%d",
-            ).ok(),
-            _ => None,
+    let today = chrono::Utc::now().date_naive();
+
+    match frequency {
+        "day" => {
+            periods.clear();
+            let Some(mut current) = chrono::NaiveDate::from_ymd_opt(today.year(), today.month(), 1) else {
+                return;
+            };
+            while current.month() == today.month() && current.year() == today.year() {
+                periods.insert(current.format("%Y-%m-%d").to_string());
+                let Some(next) = current.checked_add_days(chrono::Days::new(1)) else {
+                    break;
+                };
+                current = next;
+            }
         }
-    };
-
-    let Some(first) = periods.iter().filter_map(|period| parse_period(period)).min() else {
-        return;
-    };
-    let Some(last) = periods.iter().filter_map(|period| parse_period(period)).max() else {
-        return;
-    };
-
-    let mut current = first;
-    while current <= last {
-        let period = match frequency {
-            "day" => current.format("%Y-%m-%d").to_string(),
-            "month" => current.format("%Y-%m").to_string(),
-            "year" => current.format("%Y").to_string(),
-            _ => return,
-        };
-        periods.insert(period);
-
-        let next = match frequency {
-            "day" => current.checked_add_days(chrono::Days::new(1)),
-            "month" => current.checked_add_months(chrono::Months::new(1)),
-            "year" => current.checked_add_months(chrono::Months::new(12)),
-            _ => None,
-        };
-        let Some(next) = next else {
-            break;
-        };
-        current = next;
+        "month" => {
+            periods.clear();
+            for month in 1..=12 {
+                periods.insert(format!("{:04}-{:02}", today.year(), month));
+            }
+        }
+        "year" => {
+            let years = periods.iter()
+                .filter_map(|period| chrono::NaiveDate::parse_from_str(
+                    &format!("{period}-01-01"),
+                    "%Y-%m-%d",
+                ).ok())
+                .map(|date| date.year())
+                .collect::<Vec<_>>();
+            let (Some(first), Some(last)) = (years.iter().min(), years.iter().max()) else {
+                return;
+            };
+            for year in *first..=*last {
+                periods.insert(year.to_string());
+            }
+        }
+        _ => {}
     }
 }
 
