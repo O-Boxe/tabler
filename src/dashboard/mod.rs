@@ -34,6 +34,13 @@ pub struct CreateWidget {
     pub calculation_scope: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MoveWidget {
+    pub row_uuid: Uuid,
+    pub position: i16,
+    #[serde(default)]
+    pub swap_widget_uuid: Option<Uuid>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateWidget {
     pub position: Option<i16>,
     pub name: Option<String>,
