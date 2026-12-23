@@ -111,6 +111,14 @@ pub async fn update_widget(
 ) -> Result<Json<WidgetDetails>, AppError> {
     Ok(Json(s.dashboard_widget_service.update_full(id, p).await?))
 }
+pub async fn move_widget(
+    State(s): State<AppState>,
+    Path(id): Path<Uuid>,
+    Json(p): Json<crate::dashboard::MoveWidget>,
+) -> Result<(), AppError> {
+    s.dashboard_widget_service.move_to_row(id, p).await
+}
+
 pub async fn delete_widget(
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
