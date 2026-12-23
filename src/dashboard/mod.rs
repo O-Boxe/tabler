@@ -57,6 +57,8 @@ pub struct CreateSearch {
     pub filter: Value,
     pub date_field_uuid: Uuid,
     pub position: i32,
+    #[serde(default)]
+    pub hidden: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateSearch {
@@ -65,6 +67,7 @@ pub struct UpdateSearch {
     pub filter: Option<Value>,
     pub date_field_uuid: Option<Uuid>,
     pub position: Option<i32>,
+    pub hidden: Option<bool>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateCalculation {
