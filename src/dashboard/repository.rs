@@ -60,10 +60,11 @@ impl DashboardRepository {
             .all(&txn)
             .await?;
 
-        let max_position = row_widgets.iter().map(|widget| widget.position).max().unwrap_or(0);
         for (index, widget) in row_widgets.iter_mut().enumerate() {
             let mut active: widgets::ActiveModel = widget.clone().into();
-            active.position = Set(max_position.saturating_add(index as i16).saturating_add(1));
+            // Existing slots are non-negative; negative temporary slots avoid
+            // collisions without risking i16 overflow near the maximum value.
+            active.position = Set(-((index as i16) + 1));
             active.updated_at = Set(Utc::now().into());
             *widget = active.update(&txn).await?;
         }
