@@ -234,6 +234,22 @@ impl DashboardWidgetService {
         let mut periods = periods.into_iter().collect::<Vec<_>>();
         periods.sort();
 
+        // Les recherches exposent elles aussi toutes les périodes, avec un compteur à zéro
+        // lorsqu'aucun enregistrement ne correspond à cette période.
+        if calculation_scope == "period" {
+            for search_result in &mut search_results {
+                for period in &periods {
+                    if !search_result.buckets.iter().any(|bucket| bucket.period == *period) {
+                        search_result.buckets.push(SearchTestBucket {
+                            period: period.clone(),
+                            record_count: 0,
+                        });
+                    }
+                }
+                search_result.buckets.sort_by(|left, right| left.period.cmp(&right.period));
+            }
+        }
+
         let mut calculation_results = Vec::with_capacity(details.calculations.len());
         for calculation in &details.calculations {
             let mut values = Vec::with_capacity(periods.len());
