@@ -243,14 +243,12 @@ impl DashboardWidgetService {
             buckets.sort_by(|left, right| left.period.cmp(&right.period));
             search_bucket_counts.insert(search.uuid, bucket_counts);
 
-            if !search.hidden {
-                search_results.push(SearchTestResult {
-                    search_uuid: search.uuid,
-                    name: search.name.clone(),
-                    processed_records,
-                    buckets,
-                });
-            }
+            search_results.push(SearchTestResult {
+                search_uuid: search.uuid,
+                name: search.name.clone(),
+                processed_records,
+                buckets,
+            });
         }
 
         let calculations_by_id = details.calculations.iter()
@@ -283,26 +281,12 @@ impl DashboardWidgetService {
             }
         }
 
-        // Hide source aggregations belonging to hidden searches, and formulas
-        // depending on hidden calculations. Values remain available internally.
-        let mut hidden_calculation_ids = details.calculations.iter()
-            .filter(|calculation| matches!(calculation.operation.as_str(), "sum" | "average"))
-            .filter(|calculation| calculation.search_uuid
-                .and_then(|search_id| searches_by_id.get(&search_id))
-                .is_some_and(|search| search.hidden))
+        // Hidden calculations are still evaluated when another formula depends on them,
+        // but are omitted from the widget's public result.
+        let hidden_calculation_ids = details.calculations.iter()
+            .filter(|calculation| calculation.hidden)
             .map(|calculation| calculation.uuid)
             .collect::<HashSet<_>>();
-        loop {
-            let previous_len = hidden_calculation_ids.len();
-            for calculation in &details.calculations {
-                if calculation.left_calculation_uuid.is_some_and(|id| hidden_calculation_ids.contains(&id))
-                    || calculation.right_calculation_uuid.is_some_and(|id| hidden_calculation_ids.contains(&id))
-                {
-                    hidden_calculation_ids.insert(calculation.uuid);
-                }
-            }
-            if hidden_calculation_ids.len() == previous_len { break; }
-        }
 
         let mut calculation_results = Vec::with_capacity(details.calculations.len());
         for calculation in &details.calculations {
