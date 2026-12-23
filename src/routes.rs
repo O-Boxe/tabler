@@ -81,6 +81,10 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
             get(count_dashboard_search),
         )
         .route(
+            "/dashboard/widgets/{widget_id}/move",
+            post(move_widget),
+        )
+        .route(
             "/dashboard/widgets/{widget_id}/test",
             post(test_widget),
         )
