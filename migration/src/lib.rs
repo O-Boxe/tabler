@@ -21,6 +21,7 @@ mod m20261219_200000_add_identity_fields_to_portal_access;
 mod m20261220_100000_create_constants;
 mod m20261221_135002_add_table_uuid_to_role;
 mod m20261222_210000_create_dashboard_sheets;
+mod m20261223_100000_add_hidden_to_dashboard_searches;
 
 pub struct Migrator;
 
@@ -49,6 +50,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_100000_create_constants::Migration),
             Box::new(m20261221_135002_add_table_uuid_to_role::Migration),
             Box::new(m20261222_210000_create_dashboard_sheets::Migration),
+            Box::new(m20261223_100000_add_hidden_to_dashboard_searches::Migration),
         ]
     }
 }
