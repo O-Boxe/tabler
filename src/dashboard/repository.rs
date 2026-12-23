@@ -243,7 +243,6 @@ impl DashboardRepository {
                 filter: Set(search.filter),
                 date_field_uuid: Set(search.date_field_uuid),
                 position: Set(search.position),
-                hidden: Set(search.hidden),
             }.insert(&txn).await?;
         }
         for calculation in payload.calculations {
@@ -256,6 +255,7 @@ impl DashboardRepository {
                 operation: Set(calculation.operation),
                 left_calculation_uuid: Set(calculation.left_calculation_uuid),
                 right_calculation_uuid: Set(calculation.right_calculation_uuid),
+                hidden: Set(calculation.hidden),
             }.insert(&txn).await?;
         }
 
