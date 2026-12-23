@@ -63,11 +63,14 @@ impl DashboardRowService {
                     "columns_count cannot be lower than the number of widgets in this row".into(),
                 ));
             }
+            // Keep every widget visible after a resize, even when its previous
+            // position was outside the new column range or there were gaps.
+            return Ok(self
+                .repository
+                .save_row_with_compacted_widgets(model, p.position, count)
+                .await?);
         }
-        Ok(self
-            .repository
-            .save_row(model, p.position, p.columns_count)
-            .await?)
+        Ok(self.repository.save_row(model, p.position, None).await?)
     }
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         self.get(id).await?;
