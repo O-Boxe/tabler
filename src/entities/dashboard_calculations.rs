@@ -15,6 +15,7 @@ pub struct Model {
     pub operation: String,
     pub left_calculation_uuid: Option<Uuid>,
     pub right_calculation_uuid: Option<Uuid>,
+    pub hidden: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
