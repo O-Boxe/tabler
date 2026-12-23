@@ -134,10 +134,10 @@ impl DashboardRepository {
     }
     pub async fn find_search(&self, id: Uuid) -> Result<Option<searches::Model>, sea_orm::DbErr> { searches::Entity::find_by_id(id).one(&self.db).await }
     pub async fn create_search(&self, widget_id: Uuid, p: crate::dashboard::CreateSearch) -> Result<searches::Model, sea_orm::DbErr> {
-        searches::ActiveModel { uuid:Set(p.uuid.unwrap_or_else(Uuid::new_v4)), widget_uuid:Set(widget_id), name:Set(p.name), table_uuid:Set(p.table_uuid), filter:Set(p.filter), date_field_uuid:Set(p.date_field_uuid), position:Set(p.position), hidden:Set(p.hidden) }.insert(&self.db).await
+        searches::ActiveModel { uuid:Set(p.uuid.unwrap_or_else(Uuid::new_v4)), widget_uuid:Set(widget_id), name:Set(p.name), table_uuid:Set(p.table_uuid), filter:Set(p.filter), date_field_uuid:Set(p.date_field_uuid), position:Set(p.position) }.insert(&self.db).await
     }
     pub async fn save_search(&self, model: searches::Model, p: crate::dashboard::UpdateSearch) -> Result<searches::Model, sea_orm::DbErr> {
-        let mut a: searches::ActiveModel=model.into(); if let Some(v)=p.name {a.name=Set(v);} if let Some(v)=p.table_uuid {a.table_uuid=Set(v);} if let Some(v)=p.filter {a.filter=Set(v);} if let Some(v)=p.date_field_uuid {a.date_field_uuid=Set(v);} if let Some(v)=p.position {a.position=Set(v);} if let Some(v)=p.hidden {a.hidden=Set(v);} a.update(&self.db).await
+        let mut a: searches::ActiveModel=model.into(); if let Some(v)=p.name {a.name=Set(v);} if let Some(v)=p.table_uuid {a.table_uuid=Set(v);} if let Some(v)=p.filter {a.filter=Set(v);} if let Some(v)=p.date_field_uuid {a.date_field_uuid=Set(v);} if let Some(v)=p.position {a.position=Set(v);} a.update(&self.db).await
     }
     pub async fn delete_search(&self, id: Uuid) -> Result<(), sea_orm::DbErr> { searches::Entity::delete_by_id(id).exec(&self.db).await?; Ok(()) }
 
@@ -146,10 +146,10 @@ impl DashboardRepository {
     }
     pub async fn find_calculation(&self, id: Uuid) -> Result<Option<calculations::Model>, sea_orm::DbErr> { calculations::Entity::find_by_id(id).one(&self.db).await }
     pub async fn create_calculation(&self, widget_id: Uuid, p: crate::dashboard::CreateCalculation) -> Result<calculations::Model, sea_orm::DbErr> {
-        calculations::ActiveModel { uuid:Set(p.uuid.unwrap_or_else(Uuid::new_v4)), widget_uuid:Set(widget_id), search_uuid:Set(p.search_uuid), field_uuid:Set(p.field_uuid), name:Set(p.name), operation:Set(p.operation), left_calculation_uuid:Set(p.left_calculation_uuid), right_calculation_uuid:Set(p.right_calculation_uuid) }.insert(&self.db).await
+        calculations::ActiveModel { uuid:Set(p.uuid.unwrap_or_else(Uuid::new_v4)), widget_uuid:Set(widget_id), search_uuid:Set(p.search_uuid), field_uuid:Set(p.field_uuid), name:Set(p.name), operation:Set(p.operation), left_calculation_uuid:Set(p.left_calculation_uuid), right_calculation_uuid:Set(p.right_calculation_uuid), hidden:Set(p.hidden) }.insert(&self.db).await
     }
     pub async fn save_calculation(&self, model: calculations::Model, p: crate::dashboard::UpdateCalculation) -> Result<calculations::Model, sea_orm::DbErr> {
-        let mut a: calculations::ActiveModel=model.into(); if let Some(v)=p.search_uuid {a.search_uuid=Set(Some(v));} if let Some(v)=p.field_uuid {a.field_uuid=Set(Some(v));} if let Some(v)=p.name {a.name=Set(v);} if let Some(v)=p.operation {a.operation=Set(v);} if let Some(v)=p.left_calculation_uuid {a.left_calculation_uuid=Set(Some(v));} if let Some(v)=p.right_calculation_uuid {a.right_calculation_uuid=Set(Some(v));} a.update(&self.db).await
+        let mut a: calculations::ActiveModel=model.into(); if let Some(v)=p.search_uuid {a.search_uuid=Set(Some(v));} if let Some(v)=p.field_uuid {a.field_uuid=Set(Some(v));} if let Some(v)=p.name {a.name=Set(v);} if let Some(v)=p.operation {a.operation=Set(v);} if let Some(v)=p.left_calculation_uuid {a.left_calculation_uuid=Set(Some(v));} if let Some(v)=p.right_calculation_uuid {a.right_calculation_uuid=Set(Some(v));} if let Some(v)=p.hidden {a.hidden=Set(v);} a.update(&self.db).await
     }
     pub async fn delete_calculation(&self, id: Uuid) -> Result<(), sea_orm::DbErr> { calculations::Entity::delete_by_id(id).exec(&self.db).await?; Ok(()) }
 
@@ -182,7 +182,6 @@ impl DashboardRepository {
                 filter: Set(search.filter),
                 date_field_uuid: Set(search.date_field_uuid),
                 position: Set(search.position),
-                hidden: Set(search.hidden),
             }.insert(&txn).await?;
         }
 
@@ -196,6 +195,7 @@ impl DashboardRepository {
                 operation: Set(calculation.operation),
                 left_calculation_uuid: Set(calculation.left_calculation_uuid),
                 right_calculation_uuid: Set(calculation.right_calculation_uuid),
+                hidden: Set(calculation.hidden),
             }.insert(&txn).await?;
         }
 
