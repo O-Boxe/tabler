@@ -89,6 +89,37 @@ impl DashboardWidgetService {
         )?;
         Ok(self.repository.save_widget(model, p).await?)
     }
+    pub async fn move_to_row(
+        &self,
+        id: Uuid,
+        payload: crate::dashboard::MoveWidget,
+    ) -> Result<(), AppError> {
+        let source = self.get_model(id).await?;
+        let target_row = self.repository.find_row(payload.row_uuid).await?
+            .ok_or_else(|| AppError::Validation(format!("dashboard row {} not found", payload.row_uuid)))?;
+        let source_row = self.repository.find_row(source.row_uuid).await?
+            .ok_or_else(|| AppError::Validation(format!("dashboard row {} not found", source.row_uuid)))?;
+        if source_row.sheet_uuid != target_row.sheet_uuid {
+            return Err(AppError::Validation("a widget can only be moved within the same dashboard sheet".into()));
+        }
+        if payload.position < 0 || payload.position >= target_row.columns_count {
+            return Err(AppError::Validation("target widget position is outside the row columns".into()));
+        }
+        if let Some(other_id) = payload.swap_widget_uuid {
+            let other = self.get_model(other_id).await?;
+            if other.row_uuid != target_row.uuid {
+                return Err(AppError::Validation("target widget does not belong to the destination row".into()));
+            }
+        } else if source.row_uuid != target_row.uuid {
+            let widgets = self.repository.list_widgets(target_row.uuid).await?;
+            if widgets.len() >= target_row.columns_count as usize {
+                return Err(AppError::Validation("destination row has no free widget slot".into()));
+            }
+        }
+        self.repository.move_widget(id, target_row.uuid, payload.position, payload.swap_widget_uuid).await?;
+        Ok(())
+    }
+
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         self.get(id).await?;
         self.repository.delete_widget_full(id).await?;
