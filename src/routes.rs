@@ -19,7 +19,7 @@ use crate::custom_tables::handler::{
 };
 use crate::dashboard::handler::{
     create_row, create_sheet, create_widget, delete_row, delete_sheet, delete_widget, get_sheet,
-    count_dashboard_search, get_widget, list_rows, list_sheets, list_widgets, test_widget, update_row, update_sheet, update_widget,
+    count_dashboard_search, get_widget, list_rows, list_sheets, list_widgets, move_widget, test_widget, update_row, update_sheet, update_widget,
 };
 use crate::portal_access::handler::{
     create_portal_access, delete_portal_access, get_portal_access, get_portal_accesses,
@@ -86,7 +86,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         )
         .route(
             "/dashboard/widgets/{widget_id}",
-            get(get_widget).put(update_widget).delete(delete_widget),
+            get(get_widget).put(update_widget).delete(delete_widget).post(move_widget),
         )
         .route(
             "/portal-access",
