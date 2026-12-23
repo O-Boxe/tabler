@@ -90,7 +90,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         )
         .route(
             "/dashboard/widgets/{widget_id}",
-            get(get_widget).put(update_widget).delete(delete_widget).post(move_widget),
+            get(get_widget).put(update_widget).delete(delete_widget),
         )
         .route(
             "/portal-access",
