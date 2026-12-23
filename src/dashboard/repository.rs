@@ -55,6 +55,36 @@ impl DashboardRepository {
     pub async fn save_widget(&self, model: widgets::Model, p: crate::dashboard::UpdateWidget) -> Result<widgets::Model, sea_orm::DbErr> {
         let mut a: widgets::ActiveModel=model.into(); if let Some(v)=p.position {a.position=Set(v);} if let Some(v)=p.name {a.name=Set(v);} if let Some(v)=p.widget_type {a.widget_type=Set(v);} if let Some(v)=p.frequency {a.frequency=Set(v);} if let Some(v)=p.calculation_scope {a.calculation_scope=Set(v);} a.updated_at=Set(Utc::now().into()); a.update(&self.db).await
     }
+    pub async fn move_widget(
+        &self,
+        widget_id: Uuid,
+        target_row_id: Uuid,
+        target_position: i16,
+        swap_widget_id: Option<Uuid>,
+    ) -> Result<(), sea_orm::DbErr> {
+        let txn = self.db.begin().await?;
+        let source = widgets::Entity::find_by_id(widget_id).one(&txn).await?
+            .ok_or(sea_orm::DbErr::RecordNotFound(format!("dashboard widget {widget_id}")))?;
+        let mut source_active: widgets::ActiveModel = source.clone().into();
+        source_active.row_uuid = Set(target_row_id);
+        source_active.position = Set(target_position);
+        source_active.updated_at = Set(Utc::now().into());
+        source_active.update(&txn).await?;
+
+        if let Some(other_id) = swap_widget_id {
+            if other_id != widget_id {
+                let target = widgets::Entity::find_by_id(other_id).one(&txn).await?
+                    .ok_or(sea_orm::DbErr::RecordNotFound(format!("dashboard widget {other_id}")))?;
+                let mut target_active: widgets::ActiveModel = target.into();
+                target_active.row_uuid = Set(source.row_uuid);
+                target_active.position = Set(source.position);
+                target_active.updated_at = Set(Utc::now().into());
+                target_active.update(&txn).await?;
+            }
+        }
+        txn.commit().await?;
+        Ok(())
+    }
     pub async fn delete_widget(&self, id: Uuid) -> Result<(), sea_orm::DbErr> { widgets::Entity::delete_by_id(id).exec(&self.db).await?; Ok(()) }
 
     pub async fn list_searches(&self, widget_id: Uuid) -> Result<Vec<searches::Model>, sea_orm::DbErr> {
