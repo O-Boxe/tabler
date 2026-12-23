@@ -43,6 +43,47 @@ impl DashboardRepository {
     pub async fn save_row(&self, model: rows::Model, position: Option<i32>, columns_count: Option<i16>) -> Result<rows::Model, sea_orm::DbErr> {
         let mut active: rows::ActiveModel = model.into(); if let Some(v)=position { active.position=Set(v); } if let Some(v)=columns_count { active.columns_count=Set(v); } active.update(&self.db).await
     }
+
+    /// Updates the row width and compacts its widgets into consecutive slots.
+    /// Temporary positions avoid collisions when a (row_uuid, position) unique
+    /// constraint exists.
+    pub async fn save_row_with_compacted_widgets(
+        &self,
+        model: rows::Model,
+        position: Option<i32>,
+        columns_count: i16,
+    ) -> Result<rows::Model, sea_orm::DbErr> {
+        let txn = self.db.begin().await?;
+        let mut row_widgets = widgets::Entity::find()
+            .filter(widgets::Column::RowUuid.eq(model.uuid))
+            .order_by_asc(widgets::Column::Position)
+            .all(&txn)
+            .await?;
+
+        let max_position = row_widgets.iter().map(|widget| widget.position).max().unwrap_or(0);
+        for (index, widget) in row_widgets.iter_mut().enumerate() {
+            let mut active: widgets::ActiveModel = widget.clone().into();
+            active.position = Set(max_position.saturating_add(index as i16).saturating_add(1));
+            active.updated_at = Set(Utc::now().into());
+            *widget = active.update(&txn).await?;
+        }
+
+        for (index, widget) in row_widgets.into_iter().enumerate() {
+            let mut active: widgets::ActiveModel = widget.into();
+            active.position = Set(index as i16);
+            active.updated_at = Set(Utc::now().into());
+            active.update(&txn).await?;
+        }
+
+        let mut active: rows::ActiveModel = model.into();
+        if let Some(value) = position {
+            active.position = Set(value);
+        }
+        active.columns_count = Set(columns_count);
+        let updated = active.update(&txn).await?;
+        txn.commit().await?;
+        Ok(updated)
+    }
     pub async fn delete_row(&self, id: Uuid) -> Result<(), sea_orm::DbErr> { rows::Entity::delete_by_id(id).exec(&self.db).await?; Ok(()) }
 
     pub async fn list_widgets(&self, row_id: Uuid) -> Result<Vec<widgets::Model>, sea_orm::DbErr> {
