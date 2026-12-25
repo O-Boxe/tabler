@@ -431,6 +431,13 @@ where
                     });
                 }
                 Err(error) => {
+                    eprintln!(
+                        "[module-import] operation={} type={} action={:?} error={:#?}",
+                        index + 1,
+                        operation_name(operation),
+                        attempted_action,
+                        error,
+                    );
                     transaction.execute(Statement::from_string(
                         DatabaseBackend::Postgres,
                         format!("ROLLBACK TO SAVEPOINT {savepoint}"),
