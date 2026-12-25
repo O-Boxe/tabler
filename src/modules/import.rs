@@ -99,7 +99,7 @@ where
                 "create_custom_table" => {
                     let original_uuid = read_uuid_any(&procedure.data, &["uuid", "original_table_uuid", "table_uuid"], index)?;
                     let request: CreateCustomTableRequest = serde_json::from_value(strip_keys(
-                        &procedure.data, &["uuid"]
+                        &procedure.data, &["uuid", "original_table_uuid", "table_uuid"]
                     )).map_err(|error| procedure_error(index, error))?;
                     if request.plural_name.trim().is_empty() || request.singular_name.trim().is_empty() {
                         return Err(AppError::Validation(format!("procedure {} has an empty table name", index + 1)));
@@ -151,7 +151,7 @@ where
                         ))
                     })?;
                     let request: CreateCustomFieldRequest = serde_json::from_value(strip_keys(
-                        &procedure.data, &["uuid", "table_uuid"]
+                        &procedure.data, &["uuid", "original_field_uuid", "field_uuid", "table_uuid"]
                     )).map_err(|error| procedure_error(index, error))?;
                     request.validate().map_err(|error| AppError::Validation(error.to_string()))?;
 
@@ -238,13 +238,6 @@ where
     }
 }
 
-fn read_uuid(data: &Value, key: &str, index: usize) -> Result<Uuid, AppError> {
-    data.get(key).and_then(Value::as_str).and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or_else(|| AppError::Validation(format!(
-            "procedure {} is missing a valid '{}' UUID", index + 1, key
-        )))
-}
-
 fn read_uuid_any(data: &Value, keys: &[&str], index: usize) -> Result<Uuid, AppError> {
     for key in keys {
         if let Some(uuid) = data.get(*key).and_then(Value::as_str)
@@ -303,5 +296,8 @@ fn without_id(value: &Value) -> Value {
     let mut object = value.as_object().cloned().unwrap_or_default();
     object.remove("id");
     object.remove("table_uuid");
+    object.remove("original_table_uuid");
+    object.remove("original_field_uuid");
+    object.remove("field_uuid");
     Value::Object(object)
 }
