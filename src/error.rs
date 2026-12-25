@@ -80,7 +80,7 @@ impl IntoResponse for AppError {
         let status = self.status_code();
 
         if let AppError::Database(ref err) = self {
-            println!("Database error: {}", err);
+            eprintln!("[database-error] {err:#?}");
         }
 
         let body = Json(ErrorResponse {
