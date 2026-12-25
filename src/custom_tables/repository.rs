@@ -16,8 +16,15 @@ pub trait CustomTableRepository {
         uuid: Uuid,
     ) -> Result<Option<custom_tables::Model>, sea_orm::DbErr>;
 
+    async fn find_table_by_uuid_in_tx(
+        &self,
+        transaction: &DatabaseTransaction,
+        uuid: Uuid,
+    ) -> Result<Option<custom_tables::Model>, sea_orm::DbErr>;
+
     async fn create_table(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         plural_name: String,
         singular_name: String,
         symbol: String,
@@ -37,6 +44,7 @@ pub trait CustomTableRepository {
 
     async fn update_relation_metadata(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         model: custom_tables::Model,
         relation_display_fields: Option<serde_json::Value>,
         relation_filter_fields: Option<serde_json::Value>,
@@ -46,6 +54,12 @@ pub trait CustomTableRepository {
 
     async fn list_fields_by_table_uuid(
         &self,
+        table_uuid: Uuid,
+    ) -> Result<Vec<custom_table_fields::Model>, sea_orm::DbErr>;
+
+    async fn list_fields_by_table_uuid_in_tx(
+        &self,
+        transaction: &DatabaseTransaction,
         table_uuid: Uuid,
     ) -> Result<Vec<custom_table_fields::Model>, sea_orm::DbErr>;
 
@@ -113,8 +127,17 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
         custom_tables::Entity::find_by_id(uuid).one(&self.db).await
     }
 
+    async fn find_table_by_uuid_in_tx(
+        &self,
+        transaction: &DatabaseTransaction,
+        uuid: Uuid,
+    ) -> Result<Option<custom_tables::Model>, sea_orm::DbErr> {
+        custom_tables::Entity::find_by_id(uuid).one(transaction).await
+    }
+
     async fn create_table(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         plural_name: String,
         singular_name: String,
         symbol: String,
@@ -136,7 +159,10 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
             updated_at: Set(now),
         };
 
-        model.insert(&self.db).await
+        match transaction {
+            Some(tx) => model.insert(tx).await,
+            None => model.insert(&self.db).await,
+        }
     }
 
     async fn update_table(
@@ -173,6 +199,7 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
 
     async fn update_relation_metadata(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         model: custom_tables::Model,
         relation_display_fields: Option<serde_json::Value>,
         relation_filter_fields: Option<serde_json::Value>,
@@ -181,7 +208,10 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
         active.relation_display_fields = Set(relation_display_fields);
         active.relation_filter_fields = Set(relation_filter_fields);
         active.updated_at = Set(Utc::now().fixed_offset());
-        active.update(&self.db).await
+        match transaction {
+            Some(tx) => active.update(tx).await,
+            None => active.update(&self.db).await,
+        }
     }
 
     async fn delete_table(&self, uuid: Uuid) -> Result<(), sea_orm::DbErr> {
@@ -206,6 +236,19 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
             .order_by_asc(custom_table_fields::Column::CreatedAt)
             .order_by_asc(custom_table_fields::Column::Uuid)
             .all(&self.db)
+            .await
+    }
+
+    async fn list_fields_by_table_uuid_in_tx(
+        &self,
+        transaction: &DatabaseTransaction,
+        table_uuid: Uuid,
+    ) -> Result<Vec<custom_table_fields::Model>, sea_orm::DbErr> {
+        custom_table_fields::Entity::find()
+            .filter(custom_table_fields::Column::TableUuid.eq(table_uuid))
+            .order_by_asc(custom_table_fields::Column::CreatedAt)
+            .order_by_asc(custom_table_fields::Column::Uuid)
+            .all(transaction)
             .await
     }
 
