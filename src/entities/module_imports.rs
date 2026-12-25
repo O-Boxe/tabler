@@ -10,6 +10,8 @@ pub struct Model {
     pub uuid: Uuid,
     pub module_uuid: Uuid,
     pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub result: Json,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
