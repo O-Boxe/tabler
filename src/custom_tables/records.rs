@@ -859,7 +859,7 @@ where
         }
     }
 
-    async fn create_record_in_transaction(
+    pub async fn create_record_in_transaction(
         &self,
         table_uuid: Uuid,
         payload: serde_json::Value,
@@ -867,7 +867,7 @@ where
     ) -> Result<CustomTableRecordResponse, AppError> {
         let table = self
             .repository
-            .find_table_by_uuid(table_uuid)
+            .find_table_by_uuid_in_tx(transaction, table_uuid)
             .await?
             .ok_or(AppError::Validation(format!(
                 "table {} not found",
@@ -876,7 +876,7 @@ where
 
         let fields = self
             .repository
-            .list_fields_by_table_uuid(table_uuid)
+            .list_fields_by_table_uuid_in_tx(transaction, table_uuid)
             .await?;
 
         let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
