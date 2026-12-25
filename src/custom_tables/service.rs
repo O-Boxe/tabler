@@ -255,7 +255,10 @@ where
         ).await?;
 
         self.add_physical_column_to_custom_table_in_tx(transaction, table_uuid, &field).await?;
-        Ok(CustomFieldResponse::from(field))
+        let response = CustomFieldResponse::from(field);
+        payload.field_type.after_create(&response.props)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        Ok(response)
     }
 
     pub async fn update_field_props_in_transaction(
@@ -266,10 +269,22 @@ where
     ) -> Result<CustomFieldResponse, AppError> {
         let field = self.repository.find_field_by_uuid_in_tx(transaction, field_uuid).await?
             .ok_or(AppError::Validation(format!("field {} not found", field_uuid)))?;
+        let old_props = field.props.clone();
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        FieldTypeRegistry::run_hook(
+            field_type.as_str(),
+            FieldLifecycleEvent::BeforeUpdate,
+            Some(&old_props),
+            &props,
+        ).map_err(|err| AppError::Validation(err.to_string()))?;
         let updated = self.repository.update_field(
             Some(transaction), field, None, None, None, None, None, Some(props),
         ).await?;
-        Ok(CustomFieldResponse::from(updated))
+        let response = CustomFieldResponse::from(updated);
+        field_type.after_update(&old_props, &response.props)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        Ok(response)
     }
 
     pub async fn update_relation_metadata_in_transaction(
