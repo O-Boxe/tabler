@@ -351,11 +351,20 @@ where
         uuid: uuid::Uuid,
         payload: UpdateCustomTableRequest,
     ) -> Result<CustomTableResponse, AppError> {
-        let model = self
-            .repository
-            .find_table_by_uuid(uuid)
-            .await?
-            .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
+        self.update_table_with_transaction(uuid, payload, None).await
+    }
+
+    pub async fn update_table_with_transaction(
+        &self,
+        uuid: uuid::Uuid,
+        payload: UpdateCustomTableRequest,
+        transaction: Option<&DatabaseTransaction>,
+    ) -> Result<CustomTableResponse, AppError> {
+        let model = match transaction {
+            Some(tx) => self.repository.find_table_by_uuid_in_tx(tx, uuid).await?,
+            None => self.repository.find_table_by_uuid(uuid).await?,
+        }
+        .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
 
         let plural_name = payload.plural_name.map(|v| v.trim().to_string());
         let singular_name = payload.singular_name.map(|v| v.trim().to_string());
@@ -367,17 +376,15 @@ where
             .or(Some(model.normalized_name.clone()));
         let slug = normalized_name.clone().map(|value| slugify(&value));
 
-        let table = self
-            .repository
-            .update_table(
-                model,
-                plural_name,
-                singular_name,
-                symbol,
-                normalized_name,
-                slug,
-            )
-            .await?;
+        let table = self.repository.update_table(
+            transaction,
+            model,
+            plural_name,
+            singular_name,
+            symbol,
+            normalized_name,
+            slug,
+        ).await?;
 
         Ok(table.into())
     }
@@ -598,6 +605,49 @@ where
         Ok(())
     }
 
+    async fn validate_relation_multiple_layout_props_with_transaction(
+        &self,
+        props: &serde_json::Value,
+        transaction: Option<&DatabaseTransaction>,
+    ) -> Result<(), AppError> {
+        let Some(field_uuids) = configured_line_management_field_uuids(props)
+            .map_err(|err| AppError::Validation(err.to_string()))?
+        else {
+            return Ok(());
+        };
+        if field_uuids.is_empty() {
+            return Ok(());
+        }
+
+        let table_uuid = props.get("table_uuid")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .ok_or_else(|| AppError::Validation(
+                "relation_multiple table_uuid must be a valid UUID".to_string()
+            ))?;
+
+        let related_table = match transaction {
+            Some(tx) => self.repository.find_table_by_uuid_in_tx(tx, table_uuid).await?,
+            None => self.repository.find_table_by_uuid(table_uuid).await?,
+        };
+        related_table.ok_or(AppError::Validation(format!(
+            "related table {} not found", table_uuid
+        )))?;
+
+        let related_fields = match transaction {
+            Some(tx) => self.repository.list_fields_by_table_uuid_in_tx(tx, table_uuid).await?,
+            None => self.repository.list_fields_by_table_uuid(table_uuid).await?,
+        }.into_iter().map(|field| field.uuid).collect::<HashSet<_>>();
+
+        if let Some(field_uuid) = field_uuids.into_iter().find(|uuid| !related_fields.contains(uuid)) {
+            return Err(AppError::Validation(format!(
+                "line_management field {} does not belong to related table {}",
+                field_uuid, table_uuid
+            )));
+        }
+        Ok(())
+    }
+
     pub async fn update_field(
         &self,
         field_uuid: uuid::Uuid,
@@ -607,10 +657,25 @@ where
         is_required: Option<bool>,
         props: Option<serde_json::Value>,
     ) -> Result<CustomFieldResponse, AppError> {
-        let field = self
-            .repository
-            .find_field_by_uuid(field_uuid)
-            .await?
+        self.update_field_with_transaction(
+            field_uuid, name, field_type, is_unique, is_required, props, None,
+        ).await
+    }
+
+    pub async fn update_field_with_transaction(
+        &self,
+        field_uuid: uuid::Uuid,
+        name: Option<String>,
+        field_type: Option<FieldType>,
+        is_unique: Option<bool>,
+        is_required: Option<bool>,
+        props: Option<serde_json::Value>,
+        transaction: Option<&DatabaseTransaction>,
+    ) -> Result<CustomFieldResponse, AppError> {
+        let field = match transaction {
+            Some(tx) => self.repository.find_field_by_uuid_in_tx(tx, field_uuid).await?,
+            None => self.repository.find_field_by_uuid(field_uuid).await?,
+        }
             .ok_or(AppError::Validation(format!(
                 "field {} not found",
                 field_uuid
@@ -648,7 +713,7 @@ where
             )
             .map_err(|err| AppError::Validation(err.to_string()))?;
             if next_type == FieldType::RelationMultiple {
-                self.validate_relation_multiple_layout_props(&next_props)
+                self.validate_relation_multiple_layout_props_with_transaction(&next_props, transaction)
                     .await?;
             }
         }
@@ -685,11 +750,16 @@ where
                 next_field.props = next_props.clone();
             }
 
-            let views = custom_table_views::Entity::find()
-                .filter(custom_table_views::Column::TableUuid.eq(field.table_uuid))
-                .all(self.repository.db())
-                .await
-                .map_err(AppError::from)?;
+            let views = match transaction {
+                Some(tx) => custom_table_views::Entity::find()
+                    .filter(custom_table_views::Column::TableUuid.eq(field.table_uuid))
+                    .all(tx)
+                    .await,
+                None => custom_table_views::Entity::find()
+                    .filter(custom_table_views::Column::TableUuid.eq(field.table_uuid))
+                    .all(self.repository.db())
+                    .await,
+            }.map_err(AppError::from)?;
             for view in views {
                 validate_layout(&view.layout, &next_fields).map_err(|error| {
                     AppError::Validation(format!(
@@ -701,30 +771,34 @@ where
         }
 
         if target_required && !field.is_required {
-            self.ensure_required_field_is_safe_for_table(
+            self.ensure_required_field_is_safe_for_table_with_transaction(
                 field.table_uuid,
                 &next_normalized
                     .clone()
                     .unwrap_or_else(|| field.normalized_name.clone()),
+                transaction,
             )
             .await?;
         }
 
-        let transaction = self.repository.db().begin().await?;
+        let owned_transaction = if transaction.is_none() {
+            Some(self.repository.db().begin().await?)
+        } else {
+            None
+        };
+        let active_transaction = transaction.or(owned_transaction.as_ref())
+            .expect("an owned transaction is created when no transaction is supplied");
 
-        let updated = self
-            .repository
-            .update_field(
-                Some(&transaction),
-                field,
-                next_name,
-                next_normalized,
-                field_type.map(|t| t.as_str().to_string()),
-                is_unique,
-                is_required,
-                props,
-            )
-            .await?;
+        let updated = self.repository.update_field(
+            Some(active_transaction),
+            field,
+            next_name,
+            next_normalized,
+            field_type.map(|t| t.as_str().to_string()),
+            is_unique,
+            is_required,
+            props,
+        ).await?;
 
         let response = CustomFieldResponse::from(updated.clone());
         if let Some(field_type) = &field_type {
@@ -733,10 +807,12 @@ where
                 .map_err(|err| AppError::Validation(err.to_string()))?;
         }
 
-        self.sync_physical_field_update_in_tx(&transaction, field_uuid, &response, &previous_field)
+        self.sync_physical_field_update_in_tx(active_transaction, field_uuid, &response, &previous_field)
             .await?;
 
-        transaction.commit().await?;
+        if let Some(owned) = owned_transaction {
+            owned.commit().await?;
+        }
 
         Ok(response)
     }
@@ -829,14 +905,10 @@ where
         response: &CustomFieldResponse,
         previous: &crate::entities::custom_table_fields::Model,
     ) -> Result<(), AppError> {
-        let table = self
-            .repository
-            .find_table_by_uuid(previous.table_uuid)
+        let table = self.repository
+            .find_table_by_uuid_in_tx(transaction, previous.table_uuid)
             .await?
-            .ok_or(AppError::Validation(format!(
-                "table {} not found",
-                previous.table_uuid
-            )))?;
+            .ok_or(AppError::Validation(format!("table {} not found", previous.table_uuid)))?;
 
         let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let previous_name = sanitize_sql_identifier(&previous.normalized_name);
@@ -1047,19 +1119,24 @@ where
         table_uuid: uuid::Uuid,
         field_name: &str,
     ) -> Result<(), AppError> {
+        self.ensure_required_field_is_safe_for_table_with_transaction(table_uuid, field_name, None).await
+    }
+
+    async fn ensure_required_field_is_safe_for_table_with_transaction(
+        &self,
+        table_uuid: uuid::Uuid,
+        field_name: &str,
+        transaction: Option<&DatabaseTransaction>,
+    ) -> Result<(), AppError> {
         let normalized = normalize_name(field_name);
         if normalized == "id" {
             return Ok(());
         }
 
-        let table = self
-            .repository
-            .find_table_by_uuid(table_uuid)
-            .await?
-            .ok_or(AppError::Validation(format!(
-                "table {} not found",
-                table_uuid
-            )))?;
+        let table = match transaction {
+            Some(tx) => self.repository.find_table_by_uuid_in_tx(tx, table_uuid).await?,
+            None => self.repository.find_table_by_uuid(table_uuid).await?,
+        }.ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
 
         let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let column_name = sanitize_sql_identifier(field_name);
@@ -1067,15 +1144,10 @@ where
         let exists_sql = format!(
             "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '{table_name}' AND column_name = '{column_name}' LIMIT 1;"
         );
-        let exists = self
-            .repository
-            .db()
-            .query_one(Statement::from_string(
-                DatabaseBackend::Postgres,
-                exists_sql,
-            ))
-            .await
-            .map_err(AppError::from)?;
+        let exists = match transaction {
+            Some(tx) => tx.query_one(Statement::from_string(DatabaseBackend::Postgres, exists_sql)).await,
+            None => self.repository.db().query_one(Statement::from_string(DatabaseBackend::Postgres, exists_sql)).await,
+        }.map_err(AppError::from)?;
 
         if exists.is_none() {
             return Ok(());
@@ -1085,12 +1157,10 @@ where
             "SELECT COUNT(*) AS count FROM {table_name} WHERE {column_name} IS NULL OR {column_name} = ''",
         );
 
-        let row = self
-            .repository
-            .db()
-            .query_one(Statement::from_string(DatabaseBackend::Postgres, count_sql))
-            .await
-            .map_err(AppError::from)?
+        let row = match transaction {
+            Some(tx) => tx.query_one(Statement::from_string(DatabaseBackend::Postgres, count_sql)).await,
+            None => self.repository.db().query_one(Statement::from_string(DatabaseBackend::Postgres, count_sql)).await,
+        }.map_err(AppError::from)?
             .ok_or_else(|| AppError::Validation("unable to validate table rows".to_string()))?;
 
         let count: i64 = row.try_get("", "count").map_err(AppError::from)?;
