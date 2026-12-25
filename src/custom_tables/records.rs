@@ -2271,12 +2271,20 @@ fn validate_record_against_fields(
         let value = obj.get(&name).or_else(|| obj.get(&field.name));
 
         if let Some(value) = value {
-            if field.is_required && value.is_null() {
-                return Err(AppError::Validation(format!(
-                    "field '{}' cannot be null",
-                    field.name
-                )));
+            if value.is_null() {
+                if field.is_required {
+                    return Err(AppError::Validation(format!(
+                        "field '{}' cannot be null",
+                        field.name
+                    )));
+                }
+
+                // SQL NULL is a valid value for optional fields. Do not pass it
+                // to field validators, which validate the concrete value type
+                // (for example, a text field requires a JSON string).
+                continue;
             }
+
             let props = field.props.clone();
             field_type
                 .validate_value(value, &props)
