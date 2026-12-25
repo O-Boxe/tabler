@@ -124,6 +124,7 @@ where
         let table = self
             .repository
             .create_table(
+                None,
                 plural_name.to_string(),
                 singular_name.to_string(),
                 payload.symbol.trim().to_string(),
@@ -233,6 +234,7 @@ where
 
         self.repository
             .update_relation_metadata(
+                None,
                 model,
                 relation_display_fields,
                 relation_filter_fields,
