@@ -464,11 +464,196 @@ where
 
     pub async fn execute_import(
         &self,
-        _definition: &ModuleDefinitionDto,
-    ) -> Result<Value, AppError> {
-        Err(AppError::Validation(
-            "module import execution is not implemented yet".into(),
-        ))
+        definition: &ModuleDefinitionDto,
+    ) -> Result<ModuleImportTestResult, AppError> {
+        let preview = self.preview_import(definition).await?;
+        let transaction = self.table_service.begin_transaction().await?;
+        let mut results = Vec::with_capacity(definition.operations.len());
+        let mut resolved_tables: HashMap<Uuid, Uuid> = HashMap::new();
+        let mut table_mappings: HashMap<Uuid, Uuid> = HashMap::new();
+        let mut field_mappings: HashMap<Uuid, Uuid> = HashMap::new();
+
+        let execution: Result<(), AppError> = async {
+            for (index, operation) in definition.operations.iter().enumerate() {
+                let action = match operation {
+                    ModuleImportOperationDto::CreateCustomTable(data) => {
+                        let table_preview = preview.tables.iter()
+                            .find(|table| table.original_table_uuid == data.uuid)
+                            .ok_or_else(|| procedure_error(index, "table is missing from preview"))?;
+
+                        let (target_uuid, action) = match table_preview.action {
+                            PreviewAction::Ignored => (None, PreviewAction::Ignored),
+                            PreviewAction::Create => {
+                                let table = self.table_service
+                                    .create_table_in_transaction(data.table.clone(), &transaction)
+                                    .await?;
+                                (Some(table.uuid), PreviewAction::Create)
+                            }
+                            PreviewAction::Update => {
+                                let target_uuid = table_preview.target_table_uuid
+                                    .ok_or_else(|| procedure_error(index, "preview has no target table UUID"))?;
+                                let table = self.table_service.update_table_with_transaction(
+                                    target_uuid,
+                                    UpdateCustomTableRequest {
+                                        plural_name: Some(data.table.plural_name.clone()),
+                                        singular_name: Some(data.table.singular_name.clone()),
+                                        symbol: Some(data.table.symbol.clone()),
+                                    },
+                                    Some(&transaction),
+                                ).await?;
+                                (Some(table.uuid), PreviewAction::Update)
+                            }
+                            PreviewAction::Unchanged => (
+                                table_preview.target_table_uuid
+                                    .ok_or_else(|| procedure_error(index, "preview has no target table UUID"))?,
+                                PreviewAction::Unchanged,
+                            ).into(),
+                        };
+
+                        if let Some(target_uuid) = target_uuid {
+                            resolved_tables.insert(data.uuid, target_uuid);
+                            table_mappings.insert(data.uuid, target_uuid);
+                        }
+                        action
+                    }
+                    ModuleImportOperationDto::CreateCustomTableField(data) => {
+                        let table_preview = preview.tables.iter()
+                            .find(|table| table.original_table_uuid == data.table_uuid)
+                            .ok_or_else(|| procedure_error(index, "field table is missing from preview"))?;
+                        let field_preview = table_preview.fields.iter()
+                            .find(|field| field.original_field_uuid == data.uuid)
+                            .ok_or_else(|| procedure_error(index, "field is missing from preview"))?;
+
+                        if field_preview.action == PreviewAction::Ignored {
+                            PreviewAction::Ignored
+                        } else {
+                            let target_table_uuid = resolved_tables.get(&data.table_uuid).copied()
+                                .or(table_preview.target_table_uuid)
+                                .ok_or_else(|| procedure_error(index, "target table was not created or resolved"))?;
+
+                            let target_field = if data.field.field_type.as_str() == "id" {
+                                let table = self.table_service
+                                    .get_table_with_fields_in_transaction(target_table_uuid, &transaction)
+                                    .await?;
+                                table.custom_fields.unwrap_or_default().into_iter()
+                                    .find(|field| field.normalized_name == "id")
+                                    .ok_or_else(|| procedure_error(index, "created table has no id field"))?
+                            } else {
+                                match field_preview.action {
+                                    PreviewAction::Create => self.table_service.create_field_in_transaction(
+                                        target_table_uuid, data.field.clone(), &transaction,
+                                    ).await?,
+                                    PreviewAction::Update => {
+                                        let target_field_uuid = field_preview.target_field_uuid
+                                            .ok_or_else(|| procedure_error(index, "preview has no target field UUID"))?;
+                                        self.table_service.update_field_with_transaction(
+                                            target_field_uuid,
+                                            Some(data.field.name.clone()),
+                                            Some(data.field.field_type),
+                                            Some(data.field.is_unique.unwrap_or(false)),
+                                            Some(data.field.is_required.unwrap_or(false)),
+                                            Some(data.field.props.clone().unwrap_or_else(|| serde_json::json!({}))),
+                                            Some(&transaction),
+                                        ).await?
+                                    }
+                                    PreviewAction::Unchanged => {
+                                        let target_field_uuid = field_preview.target_field_uuid
+                                            .ok_or_else(|| procedure_error(index, "preview has no target field UUID"))?;
+                                        self.table_service.find_field(target_field_uuid).await?
+                                            .ok_or_else(|| procedure_error(index, "target field no longer exists"))?
+                                    }
+                                    PreviewAction::Ignored => unreachable!(),
+                                }
+                            };
+                            field_mappings.insert(data.uuid, target_field.uuid);
+                            if data.field.field_type.as_str() == "id" && field_preview.action == PreviewAction::Create {
+                                PreviewAction::Unchanged
+                            } else {
+                                field_preview.action
+                            }
+                        }
+                    }
+                    ModuleImportOperationDto::CreateCustomTableRecord(data) => {
+                        let table_preview = preview.tables.iter()
+                            .find(|table| table.original_table_uuid == data.table_uuid)
+                            .ok_or_else(|| procedure_error(index, "record table is missing from preview"))?;
+                        if data.ignore || table_preview.action == PreviewAction::Ignored {
+                            PreviewAction::Ignored
+                        } else {
+                            let target_table_uuid = resolved_tables.get(&data.table_uuid).copied()
+                                .or(table_preview.target_table_uuid)
+                                .ok_or_else(|| procedure_error(index, "target table was not created or resolved"))?;
+
+                            let record_id = data.values.get("id")
+                                .map(value_to_record_id)
+                                .transpose()
+                                .map_err(|message| procedure_error(index, &message))?;
+                            let existing = match record_id.as_deref() {
+                                Some(id) => self.record_service.find_record_in_transaction(
+                                    target_table_uuid, id, &transaction,
+                                ).await?,
+                                None => None,
+                            };
+
+                            match existing {
+                                None => {
+                                    self.record_service.create_record_in_transaction(
+                                        target_table_uuid,
+                                        Value::Object(data.values.clone()),
+                                        &transaction,
+                                    ).await?;
+                                    PreviewAction::Create
+                                }
+                                Some(existing) => {
+                                    let incoming = without_id(&Value::Object(data.values.clone()));
+                                    let current = without_id(&existing.values);
+                                    if incoming == current {
+                                        PreviewAction::Unchanged
+                                    } else {
+                                        let id = record_id.ok_or_else(|| procedure_error(index, "existing record has no id"))?;
+                                        self.record_service.update_record_in_transaction(
+                                            target_table_uuid, id, incoming, &transaction,
+                                        ).await?;
+                                        PreviewAction::Update
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+
+                results.push(ImportOperationTestResult {
+                    operation_index: index + 1,
+                    operation: operation_name(operation),
+                    action,
+                    success: true,
+                    error: None,
+                });
+            }
+
+            let table_mappings = table_mappings.into_iter().collect::<Vec<_>>();
+            let field_mappings = field_mappings.into_iter().collect::<Vec<_>>();
+            self.import_repository.save_import_mappings(
+                &transaction,
+                definition.module_uuid,
+                &table_mappings,
+                &field_mappings,
+            ).await.map_err(AppError::from)?;
+
+            Ok(())
+        }.await;
+
+        if let Err(error) = execution {
+            transaction.rollback().await.map_err(AppError::from)?;
+            return Err(error);
+        }
+
+        transaction.commit().await.map_err(AppError::from)?;
+        Ok(ModuleImportTestResult {
+            preview,
+            success: true,
+            operations: results,
+        })
     }
 }
 
