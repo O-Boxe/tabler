@@ -19,6 +19,8 @@ pub enum AppError {
     // role
     #[error("role not found")]
     RoleNotFound,
+    #[error("module import not found")]
+    ModuleImportNotFound,
 
     // auth
     #[error("invalid credentials")]
@@ -57,6 +59,7 @@ impl AppError {
             Self::EmailAlreadyExists => StatusCode::CONFLICT,
             
             Self::RoleNotFound => StatusCode::NOT_FOUND,
+            Self::ModuleImportNotFound => StatusCode::NOT_FOUND,
 
             Self::Validation(_) => StatusCode::BAD_REQUEST,
 
