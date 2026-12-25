@@ -67,14 +67,52 @@ impl NavigationRepository {
         let existing = navigation_group_custom_tables::Entity::find()
             .filter(navigation_group_custom_tables::Column::TableUuid.eq(table_uuid))
             .one(&txn).await?;
+
+        let old_group_uuid = existing.as_ref().map(|item| item.group_uuid);
+        let mut target_items = navigation_group_custom_tables::Entity::find()
+            .filter(navigation_group_custom_tables::Column::GroupUuid.eq(group_uuid))
+            .order_by_asc(navigation_group_custom_tables::Column::Position)
+            .all(&txn).await?;
+        target_items.retain(|item| item.table_uuid != table_uuid);
+
+        let insert_at = position.max(0).min(target_items.len() as i32) as usize;
         let model = if let Some(existing) = existing {
             let mut active: navigation_group_custom_tables::ActiveModel = existing.into();
             active.group_uuid = Set(group_uuid);
-            active.position = Set(position);
-            active.update(&txn).await?
+            active.position = Set(insert_at as i32);
+            let model = active.update(&txn).await?;
+            target_items.insert(insert_at, model.clone());
+            model
         } else {
-            navigation_group_custom_tables::ActiveModel { uuid: Set(Uuid::new_v4()), group_uuid: Set(group_uuid), table_uuid: Set(table_uuid), position: Set(position) }.insert(&txn).await?
+            let model = navigation_group_custom_tables::ActiveModel {
+                uuid: Set(Uuid::new_v4()),
+                group_uuid: Set(group_uuid),
+                table_uuid: Set(table_uuid),
+                position: Set(insert_at as i32),
+            }.insert(&txn).await?;
+            target_items.insert(insert_at, model.clone());
+            model
         };
+
+        for (index, item) in target_items.iter().enumerate() {
+            if item.table_uuid == table_uuid { continue; }
+            let mut active: navigation_group_custom_tables::ActiveModel = item.clone().into();
+            active.position = Set(index as i32);
+            active.update(&txn).await?;
+        }
+
+        if let Some(old_group_uuid) = old_group_uuid.filter(|old| *old != group_uuid) {
+            let old_items = navigation_group_custom_tables::Entity::find()
+                .filter(navigation_group_custom_tables::Column::GroupUuid.eq(old_group_uuid))
+                .order_by_asc(navigation_group_custom_tables::Column::Position)
+                .all(&txn).await?;
+            for (index, item) in old_items.iter().enumerate() {
+                let mut active: navigation_group_custom_tables::ActiveModel = item.clone().into();
+                active.position = Set(index as i32);
+                active.update(&txn).await?;
+            }
+        }
+
         txn.commit().await?;
         Ok(model)
     }
@@ -88,14 +126,52 @@ impl NavigationRepository {
         let existing = navigation_group_dashboard_sheets::Entity::find()
             .filter(navigation_group_dashboard_sheets::Column::DashboardSheetUuid.eq(sheet_uuid))
             .one(&txn).await?;
+
+        let old_group_uuid = existing.as_ref().map(|item| item.group_uuid);
+        let mut target_items = navigation_group_dashboard_sheets::Entity::find()
+            .filter(navigation_group_dashboard_sheets::Column::GroupUuid.eq(group_uuid))
+            .order_by_asc(navigation_group_dashboard_sheets::Column::Position)
+            .all(&txn).await?;
+        target_items.retain(|item| item.dashboard_sheet_uuid != sheet_uuid);
+
+        let insert_at = position.max(0).min(target_items.len() as i32) as usize;
         let model = if let Some(existing) = existing {
             let mut active: navigation_group_dashboard_sheets::ActiveModel = existing.into();
             active.group_uuid = Set(group_uuid);
-            active.position = Set(position);
-            active.update(&txn).await?
+            active.position = Set(insert_at as i32);
+            let model = active.update(&txn).await?;
+            target_items.insert(insert_at, model.clone());
+            model
         } else {
-            navigation_group_dashboard_sheets::ActiveModel { uuid: Set(Uuid::new_v4()), group_uuid: Set(group_uuid), dashboard_sheet_uuid: Set(sheet_uuid), position: Set(position) }.insert(&txn).await?
+            let model = navigation_group_dashboard_sheets::ActiveModel {
+                uuid: Set(Uuid::new_v4()),
+                group_uuid: Set(group_uuid),
+                dashboard_sheet_uuid: Set(sheet_uuid),
+                position: Set(insert_at as i32),
+            }.insert(&txn).await?;
+            target_items.insert(insert_at, model.clone());
+            model
         };
+
+        for (index, item) in target_items.iter().enumerate() {
+            if item.dashboard_sheet_uuid == sheet_uuid { continue; }
+            let mut active: navigation_group_dashboard_sheets::ActiveModel = item.clone().into();
+            active.position = Set(index as i32);
+            active.update(&txn).await?;
+        }
+
+        if let Some(old_group_uuid) = old_group_uuid.filter(|old| *old != group_uuid) {
+            let old_items = navigation_group_dashboard_sheets::Entity::find()
+                .filter(navigation_group_dashboard_sheets::Column::GroupUuid.eq(old_group_uuid))
+                .order_by_asc(navigation_group_dashboard_sheets::Column::Position)
+                .all(&txn).await?;
+            for (index, item) in old_items.iter().enumerate() {
+                let mut active: navigation_group_dashboard_sheets::ActiveModel = item.clone().into();
+                active.position = Set(index as i32);
+                active.update(&txn).await?;
+            }
+        }
+
         txn.commit().await?;
         Ok(model)
     }
