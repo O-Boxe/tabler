@@ -351,9 +351,9 @@ where
                                     target_field_uuid,
                                     Some(data.field.name.clone()),
                                     Some(data.field.field_type),
-                                    data.field.is_unique,
-                                    data.field.is_required,
-                                    data.field.props.clone(),
+                                    Some(data.field.is_unique.unwrap_or(false)),
+                                    Some(data.field.is_required.unwrap_or(false)),
+                                    Some(data.field.props.clone().unwrap_or_else(|| serde_json::json!({}))),
                                     Some(&transaction),
                                 ).await?;
                                 Ok(PreviewAction::Update)
@@ -401,7 +401,7 @@ where
                                     attempted_action = PreviewAction::Unchanged;
                                     Ok(PreviewAction::Unchanged)
                                 } else {
-                                    let id = record_id.expect("existing record requires an id");
+                                    let id = record_id.ok_or_else(|| procedure_error(index, "existing record has no id"))?;
                                     self.record_service.update_record_in_transaction(
                                         target_table_uuid,
                                         id,
