@@ -998,9 +998,19 @@ where
                 }
             }
         }
-        let record = self
-            .get_record_on_connection(transaction, table_uuid, record_id.to_string())
-            .await?;
+        let select_columns = fields.iter().map(|field| {
+            let column_name = sanitize_sql_identifier(&field.normalized_name);
+            format!("{column_name}::text AS \"{column_name}\"")
+        }).collect::<Vec<_>>();
+        let row = transaction.query_one(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!(
+                "SELECT {} FROM {table_name} WHERE id = {record_id} LIMIT 1",
+                select_columns.join(", ")
+            ),
+        )).await.map_err(AppError::from)?
+            .ok_or_else(|| AppError::Validation(format!("record {} not found", record_id)))?;
+        let record = record_from_row(&fields, table_uuid, &row)?;
         for field in &fields {
             if field.normalized_name == "id" {
                 continue;
