@@ -684,6 +684,27 @@ where
         Ok(result.records.into_iter().next())
     }
 
+    pub async fn find_record_in_transaction(
+        &self,
+        table_uuid: Uuid,
+        record_id: &str,
+        transaction: &DatabaseTransaction,
+    ) -> Result<Option<CustomTableRecordResponse>, AppError> {
+        let table = self.repository.find_table_by_uuid_in_tx(transaction, table_uuid).await?
+            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+        let fields = self.repository.list_fields_by_table_uuid_in_tx(transaction, table_uuid).await?;
+        let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let columns = fields.iter().map(|field| {
+            let name = sanitize_sql_identifier(&field.normalized_name);
+            format!("{name}::text AS \"{name}\"")
+        }).collect::<Vec<_>>();
+        let id = parse_record_id(record_id)?;
+        let sql = format!("SELECT {} FROM {table_name} WHERE id = {id} LIMIT 1", columns.join(", "));
+        let rows = transaction.query_all(Statement::from_string(DatabaseBackend::Postgres, sql))
+            .await.map_err(AppError::from)?;
+        rows.first().map(|row| record_from_row(&fields, table_uuid, row)).transpose()
+    }
+
     pub async fn get_record(
         &self,
         table_uuid: Uuid,
@@ -1222,7 +1243,7 @@ where
         }
     }
 
-    async fn update_record_in_transaction(
+    pub async fn update_record_in_transaction(
         &self,
         table_uuid: Uuid,
         record_id: String,
@@ -1231,7 +1252,7 @@ where
     ) -> Result<CustomTableRecordResponse, AppError> {
         let table = self
             .repository
-            .find_table_by_uuid(table_uuid)
+            .find_table_by_uuid_in_tx(transaction, table_uuid)
             .await?
             .ok_or(AppError::Validation(format!(
                 "table {} not found",
@@ -1240,7 +1261,7 @@ where
 
         let fields = self
             .repository
-            .list_fields_by_table_uuid(table_uuid)
+            .list_fields_by_table_uuid_in_tx(transaction, table_uuid)
             .await?;
         let existing = self
             .get_record_on_connection(transaction, table_uuid, record_id.clone())
