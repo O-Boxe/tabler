@@ -28,6 +28,7 @@ mod m20261225_130000_refactor_module_imports;
 mod m20261225_140000_add_created_at_to_module_imports;
 mod m20261225_150000_add_result_to_module_imports;
 mod m20261225_160000_create_navigation;
+mod m20261225_170000_create_query_field_statistics;
 
 pub struct Migrator;
 
@@ -63,6 +64,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_140000_add_created_at_to_module_imports::Migration),
             Box::new(m20261225_150000_add_result_to_module_imports::Migration),
             Box::new(m20261225_160000_create_navigation::Migration),
+            Box::new(m20261225_170000_create_query_field_statistics::Migration),
         ]
     }
 }
