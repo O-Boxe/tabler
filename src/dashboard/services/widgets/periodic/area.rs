@@ -1,0 +1,24 @@
+use async_trait::async_trait;
+use uuid::Uuid;
+
+use crate::{dashboard::WidgetTestResult, error::AppError};
+use super::super::contract::DashboardWidget;
+use super::base::PeriodicWidgetBase;
+
+#[derive(Clone)]
+pub struct AreaChartWidget { base: PeriodicWidgetBase }
+
+impl AreaChartWidget {
+    pub fn new(base: PeriodicWidgetBase) -> Self { Self { base } }
+}
+
+#[async_trait]
+impl DashboardWidget for AreaChartWidget {
+    fn validate_config(&self, widget_type: &str, frequency: &str, name: &str) -> Result<(), AppError> {
+        self.base.validate_config(widget_type, frequency, name)
+    }
+    async fn delete(&self, id: Uuid) -> Result<(), AppError> { self.base.delete(id).await }
+    async fn get_data(&self, id: Uuid) -> Result<WidgetTestResult, AppError> {
+        self.base.get_data(id, "area_chart").await
+    }
+}
