@@ -236,7 +236,7 @@ where
 
         let normalized_name = normalize_name(plural_name);
         let slug = slugify(&normalized_name);
-        if self.repository.list_tables().await?.iter().any(|existing| {
+        if self.repository.list_tables_in_tx(transaction).await?.iter().any(|existing| {
             existing.normalized_name == normalized_name || existing.slug == slug
         }) {
             return Err(AppError::Validation(format!(
