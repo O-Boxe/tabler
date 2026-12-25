@@ -27,7 +27,7 @@ pub async fn execute_widget_data(
         let searches = search_service.list(id).await?;
         let calculations = calculation_service.list(id).await?;
         let details = WidgetDetails { widget, searches, calculations };
-        let calculation_scope = scope_for_widget_type(&details.widget.widget_type)?;
+        let calculation_scope = calculation_scope;
         let source_calculations = details.calculations.iter()
             .filter(|calculation| matches!(calculation.operation.as_str(), "sum" | "average" | "count"))
             .cloned()
