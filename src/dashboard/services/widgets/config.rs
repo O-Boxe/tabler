@@ -2,7 +2,7 @@ use crate::error::AppError;
 
 pub fn scope_for_widget_type(kind: &str) -> Result<&'static str, AppError> {
     match kind {
-        "kpi" | "pie_chart" => Ok("global"),
+        "kpi" => Ok("global"),
         "chart" | "bar_chart" | "area_chart" => Ok("period"),
         _ => Err(AppError::Validation("unsupported dashboard widget type".into())),
     }
@@ -12,7 +12,7 @@ pub fn validate_widget(kind: &str, frequency: &str, scope: &str, name: &str) -> 
     if name.trim().is_empty() {
         return Err(AppError::Validation("widget name is required".into()));
     }
-    if !matches!(kind, "kpi" | "pie_chart" | "chart" | "bar_chart" | "area_chart") {
+    if !matches!(kind, "kpi" | "chart" | "bar_chart" | "area_chart") {
         return Err(AppError::Validation("unsupported dashboard widget type".into()));
     }
     if !matches!(frequency, "day" | "month" | "year") {
