@@ -34,7 +34,7 @@ pub struct AreaChartWidget { pub(crate) base: PeriodicWidgetBase }
 
 impl LineChartWidget { pub fn new(base: PeriodicWidgetBase) -> Self { Self { base } } }
 impl BarChartWidget { pub fn new(base: PeriodicWidgetBase) -> Self { Self { base } } }
-impl AreaChartWidget { pub fn new(base: PeriodicWidgetBase) -> Self { Self { base } }
+impl AreaChartWidget { pub fn new(base: PeriodicWidgetBase) -> Self { Self { base } } }
 
 macro_rules! impl_periodic_widget {
     ($widget:ty, $kind:literal) => {
