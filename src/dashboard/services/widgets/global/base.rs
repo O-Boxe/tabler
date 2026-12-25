@@ -12,7 +12,7 @@ impl GlobalWidgetBase {
     pub fn new(common: DashboardWidgetBase) -> Self { Self { common } }
 
     pub fn validate_config(&self, widget_type: &str, frequency: &str, name: &str) -> Result<(), AppError> {
-        if !matches!(widget_type, "kpi") {
+        if !matches!(widget_type, "kpi" | "pie_chart") {
             return Err(AppError::Validation("global widget type is not supported".into()));
         }
         self.common.validate_config(widget_type, frequency, name)
