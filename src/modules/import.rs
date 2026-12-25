@@ -93,7 +93,6 @@ where
         let mut preview = ModuleImportPreview { module_uuid, tables: Vec::new() };
         let mut table_indexes: HashMap<Uuid, usize> = HashMap::new();
         let mut resolved_tables: HashMap<Uuid, Uuid> = HashMap::new();
-        let mut resolved_fields: HashMap<Uuid, Uuid> = HashMap::new();
 
         for (index, procedure) in procedures.into_iter().enumerate() {
             match procedure.op.as_str() {
@@ -102,13 +101,16 @@ where
                     let request: CreateCustomTableRequest = serde_json::from_value(strip_keys(
                         &procedure.data, &["uuid"]
                     )).map_err(|error| procedure_error(index, error))?;
+                    if request.plural_name.trim().is_empty() || request.singular_name.trim().is_empty() {
+                        return Err(AppError::Validation(format!("procedure {} has an empty table name", index + 1)));
+                    }
 
                     let mapped_uuid = self.import_repository
                         .find_table_mapping(module_uuid, original_uuid).await?;
-                    let target = if self.table_service.get_table_with_fields(original_uuid).await.is_ok() {
-                        Some(self.table_service.get_table_with_fields(original_uuid).await?)
+                    let target = if let Some(table) = self.table_service.find_table_with_fields(original_uuid).await? {
+                        Some(table)
                     } else if let Some(uuid) = mapped_uuid {
-                        self.table_service.get_table_with_fields(uuid).await.ok()
+                        self.table_service.find_table_with_fields(uuid).await?
                     } else {
                         None
                     };
@@ -151,18 +153,19 @@ where
                     let request: CreateCustomFieldRequest = serde_json::from_value(strip_keys(
                         &procedure.data, &["uuid", "table_uuid"]
                     )).map_err(|error| procedure_error(index, error))?;
+                    request.validate().map_err(|error| AppError::Validation(error.to_string()))?;
 
                     let mapped_uuid = self.import_repository
                         .find_field_mapping(module_uuid, original_field_uuid).await?;
                     let target_table_uuid = resolved_tables.get(&original_table_uuid).copied();
                     let existing = if let Some(uuid) = mapped_uuid {
-                        self.table_service.get_field(uuid).await.ok()
+                        self.table_service.find_field(uuid).await?
                     } else {
-                        self.table_service.get_field(original_field_uuid).await.ok()
+                        self.table_service.find_field(original_field_uuid).await?
                     };
 
                     let (target_uuid, action) = match existing {
-                        Some(field) if target_table_uuid.is_none_or(|table_uuid| table_uuid == field.table_uuid) => {
+                        Some(field) if target_table_uuid == Some(field.table_uuid) => {
                             let action = if field_matches(&field, &request) {
                                 PreviewAction::Unchanged
                             } else {
@@ -173,9 +176,6 @@ where
                         _ => (None, PreviewAction::Create),
                     };
 
-                    if let Some(uuid) = target_uuid {
-                        resolved_fields.insert(original_field_uuid, uuid);
-                    }
                     preview.tables[table_index].fields.push(FieldImportPreview {
                         original_field_uuid,
                         target_field_uuid: target_uuid,
