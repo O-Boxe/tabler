@@ -102,6 +102,20 @@ where
         }
     }
 
+    pub async fn find_imports(
+        &self,
+        module_uuid: Option<Uuid>,
+    ) -> Result<Vec<crate::entities::module_imports::Model>, AppError> {
+        self.import_repository.find_imports(module_uuid).await.map_err(AppError::from)
+    }
+
+    pub async fn find_import(
+        &self,
+        import_uuid: Uuid,
+    ) -> Result<Option<crate::entities::module_imports::Model>, AppError> {
+        self.import_repository.find_import(import_uuid).await.map_err(AppError::from)
+    }
+
     /// Analyze a module definition without changing application data.
     pub async fn preview_import(
         &self,
