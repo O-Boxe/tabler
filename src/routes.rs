@@ -28,7 +28,7 @@ use crate::portal_access::handler::{
 use crate::portal_auth::handler::{create_password, invite_record};
 use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
-use crate::modules::handler::{execute_module_import, preview_module_import, test_module_import};
+use crate::modules::handler::{execute_module_import, get_module_import, get_module_imports, preview_module_import, test_module_import};
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
 
 pub fn create_routes(state: AppState) -> Router<AppState> {
@@ -41,6 +41,8 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/users", post(create_user));
 
     let private_routes = Router::new()
+        .route("/modules/imports", get(get_module_imports))
+        .route("/modules/imports/{uuid}", get(get_module_import))
         .route("/modules/imports/preview", post(preview_module_import))
         .route("/modules/imports/test", post(test_module_import))
         .route("/modules/imports/execute", post(execute_module_import))
