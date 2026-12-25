@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     custom_tables::{
+        duplicate::{DuplicateCustomTableRequest, DuplicateCustomTableResponse},
         dto::{
             CreateCustomFieldRequest, CreateCustomTableRequest, CreateCustomTableViewRequest,
             UpdateCustomTableRelationMetadataRequest, UpdateCustomTableRequest,
@@ -60,6 +61,14 @@ pub async fn get_custom_table(
         let table = state.custom_table_service.get_table(uuid).await?;
         Ok(Json(table))
     }
+}
+
+pub async fn duplicate_custom_table(
+    State(state): State<AppState>,
+    Json(payload): Json<DuplicateCustomTableRequest>,
+) -> Result<Json<DuplicateCustomTableResponse>, AppError> {
+    let result = state.custom_table_duplicate_service.duplicate(payload).await?;
+    Ok(Json(result))
 }
 
 pub async fn create_custom_table(
