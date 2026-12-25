@@ -208,7 +208,7 @@ where
                     match existing {
                         None => preview.tables[table_index].records.create += 1,
                         Some(record) => {
-                            let incoming = without_id(values);
+                            let incoming = without_id(&Value::Object(values.clone()));
                             let current = without_id(&record.values);
                             if incoming == current {
                                 preview.tables[table_index].records.unchanged += 1;
