@@ -26,6 +26,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
     modules::{import::ModuleImportService, import_repository::SeaOrmModuleImportRepository},
+    navigation::{repository::NavigationRepository, service::NavigationService},
     auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
     dashboard::{repository::DashboardRepository, services::{calculation::DashboardCalculationService, row::DashboardRowService, search::DashboardSearchService, sheet::DashboardSheetService, widget::DashboardWidgetService}},
     custom_tables::{
@@ -96,7 +97,10 @@ async fn main() {
         custom_table_record_service.clone(),
     );
 
+    let navigation_service = NavigationService::new(NavigationRepository::new(db.clone()));
+
     let state = AppState {
+        navigation_service,
         module_import_service,
         constant_service: constants::service::ConstantService::new(constants::repository::ConstantRepository::new(db.clone())),
         db,
