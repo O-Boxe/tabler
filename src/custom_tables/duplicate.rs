@@ -89,6 +89,13 @@ where
         }) {
             let mut props = field.props.clone();
             rewrite_references(&mut props, source.uuid, target.uuid, &HashMap::new());
+            // relation_multiple line-management field UUIDs can only be remapped
+            // after every destination field has been created.
+            if field.field_type == FieldType::RelationMultiple.as_str() {
+                if let Some(object) = props.as_object_mut() {
+                    object.remove("line_management");
+                }
+            }
 
             let created = self
                 .table_service
