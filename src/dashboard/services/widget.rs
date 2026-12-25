@@ -160,7 +160,7 @@ impl DashboardWidgetService {
         let details = self.get(id).await?;
         let calculation_scope = scope_for_widget_type(&details.widget.widget_type)?;
         let source_calculations = details.calculations.iter()
-            .filter(|calculation| matches!(calculation.operation.as_str(), "sum" | "average"))
+            .filter(|calculation| matches!(calculation.operation.as_str(), "sum" | "average" | "count"))
             .cloned()
             .collect::<Vec<_>>();
 
@@ -173,18 +173,20 @@ impl DashboardWidgetService {
             let search_id = calculation.search_uuid.ok_or_else(|| {
                 AppError::Validation(format!("calculation '{}' has no search", calculation.name))
             })?;
-            let field_id = calculation.field_uuid.ok_or_else(|| {
-                AppError::Validation(format!("calculation '{}' has no numeric field", calculation.name))
-            })?;
             let search = searches_by_id.get(&search_id).ok_or_else(|| {
                 AppError::Validation(format!("search {search_id} referenced by calculation '{}' not found", calculation.name))
             })?;
-            let field = self.repository.find_field(field_id).await?
-                .ok_or_else(|| AppError::Validation(format!("field {field_id} referenced by calculation '{}' not found", calculation.name)))?;
-            if field.table_uuid != search.table_uuid {
-                return Err(AppError::Validation(format!(
-                    "field '{}' does not belong to search '{}'", field.name, search.name
-                )));
+            if matches!(calculation.operation.as_str(), "sum" | "average") {
+                let field_id = calculation.field_uuid.ok_or_else(|| {
+                    AppError::Validation(format!("calculation '{}' has no numeric field", calculation.name))
+                })?;
+                let field = self.repository.find_field(field_id).await?
+                    .ok_or_else(|| AppError::Validation(format!("field {field_id} referenced by calculation '{}' not found", calculation.name)))?;
+                if field.table_uuid != search.table_uuid {
+                    return Err(AppError::Validation(format!(
+                        "field '{}' does not belong to search '{}'", field.name, search.name
+                    )));
+                }
             }
             calculations_by_search.entry(search_id).or_default().push(calculation.clone());
         }
@@ -213,14 +215,18 @@ impl DashboardWidgetService {
                     *bucket_counts.entry(period.clone()).or_insert(0) += 1;
 
                     for calculation in &source_for_search {
-                        let field_id = calculation.field_uuid.ok_or_else(|| {
-                            AppError::Validation(format!("calculation '{}' has no numeric field", calculation.name))
-                        })?;
                         let accumulator = bucket_accumulators
                             .entry(calculation.uuid)
                             .or_default()
                             .entry(period.clone())
                             .or_insert((0.0, 0));
+                        if calculation.operation == "count" {
+                            accumulator.1 += 1;
+                            continue;
+                        }
+                        let field_id = calculation.field_uuid.ok_or_else(|| {
+                            AppError::Validation(format!("calculation '{}' has no numeric field", calculation.name))
+                        })?;
                         if let Some(value) = values.get(&field_id).and_then(json_number) {
                             accumulator.0 += value;
                             accumulator.1 += 1;
@@ -375,13 +381,18 @@ impl DashboardWidgetService {
             }
         }
         for calculation in &payload.calculations {
-            let source = matches!(calculation.operation.as_str(), "sum" | "average");
+            let source = matches!(calculation.operation.as_str(), "sum" | "average" | "count");
             let binary = matches!(calculation.operation.as_str(), "add" | "subtract" | "multiply" | "divide");
             if !source && !binary {
                 return Err(AppError::Validation(format!("unsupported calculation operation '{}'", calculation.operation)));
             }
-            if source && (calculation.search_uuid.is_none() || calculation.field_uuid.is_none() || calculation.left_calculation_uuid.is_some() || calculation.right_calculation_uuid.is_some()) {
-                return Err(AppError::Validation("sum/average calculations require search_uuid and field_uuid only".into()));
+            let valid_source = match calculation.operation.as_str() {
+                "sum" | "average" => calculation.search_uuid.is_some() && calculation.field_uuid.is_some(),
+                "count" => calculation.search_uuid.is_some() && calculation.field_uuid.is_none(),
+                _ => false,
+            };
+            if source && (!valid_source || calculation.left_calculation_uuid.is_some() || calculation.right_calculation_uuid.is_some()) {
+                return Err(AppError::Validation("sum/average require search_uuid and field_uuid; count requires search_uuid only".into()));
             }
             if binary && (calculation.search_uuid.is_some() || calculation.field_uuid.is_some() || calculation.left_calculation_uuid.is_none() || calculation.right_calculation_uuid.is_none()) {
                 return Err(AppError::Validation("combined calculations require left and right calculation UUIDs only".into()));
@@ -580,6 +591,12 @@ fn evaluate_dashboard_calculation(
             source_values.get(&calculation_id)
                 .and_then(|buckets| buckets.get(period))
                 .map(|(sum, _)| *sum)
+                .unwrap_or(0.0)
+        ),
+        "count" => Some(
+            source_values.get(&calculation_id)
+                .and_then(|buckets| buckets.get(period))
+                .map(|(_, count)| *count as f64)
                 .unwrap_or(0.0)
         ),
         "average" => Some(
