@@ -198,6 +198,18 @@ where
                     let mut values = record.values;
                     if let Value::Object(ref mut object) = values {
                         object.remove("id");
+
+                        // A SQL NULL on an optional source field means "no value".
+                        // Omit the key entirely so record creation handles it like
+                        // an unset/undefined field instead of validating JSON null.
+                        for field in source_fields.iter().filter(|field| !field.is_required) {
+                            if object
+                                .get(&field.normalized_name)
+                                .is_some_and(Value::is_null)
+                            {
+                                object.remove(&field.normalized_name);
+                            }
+                        }
                     }
 
                     self.record_service
