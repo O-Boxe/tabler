@@ -1,1 +1,28 @@
-pub use super::base::PieChartWidget;
+use async_trait::async_trait;
+use uuid::Uuid;
+
+use crate::{dashboard::WidgetTestResult, error::AppError};
+use super::super::contract::DashboardWidget;
+use super::base::GlobalWidgetBase;
+
+#[derive(Clone)]
+pub struct PieChartWidget {
+    base: GlobalWidgetBase,
+}
+
+impl PieChartWidget {
+    pub fn new(base: GlobalWidgetBase) -> Self { Self { base } }
+}
+
+#[async_trait]
+impl DashboardWidget for PieChartWidget {
+    fn validate_config(&self, widget_type: &str, frequency: &str, name: &str) -> Result<(), AppError> {
+        self.base.validate_config(widget_type, frequency, name)
+    }
+
+    async fn delete(&self, id: Uuid) -> Result<(), AppError> { self.base.delete(id).await }
+
+    async fn get_data(&self, id: Uuid) -> Result<WidgetTestResult, AppError> {
+        self.base.get_data(id, "pie_chart").await
+    }
+}
