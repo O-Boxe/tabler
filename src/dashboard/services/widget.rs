@@ -72,7 +72,7 @@ impl DashboardWidgetService {
         self.widgets.validate_config(&p.widget_type, &p.frequency, &p.name)?;
         Ok(self.repository.create_widget(row_id, p).await?)
     }
-        pub async fn update(
+    pub async fn update(
         &self,
         id: Uuid,
         mut p: UpdateWidget,
@@ -118,7 +118,7 @@ impl DashboardWidgetService {
         Ok(())
     }
 
-        pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
+    pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
         let widget = self.get_model(id).await?;
         self.widgets.delete(id, &widget.widget_type).await
     }
@@ -153,7 +153,7 @@ impl DashboardWidgetService {
 
     /// Exécute toutes les recherches et calculs du widget sans modifier sa configuration.
     /// Les lignes des tables personnalisées sont lues une par une via un curseur SQL.
-        /// Délègue l'exécution au widget concret (global ou périodique).
+    /// Délègue l'exécution au widget concret (global ou périodique).
     pub async fn test(&self, id: Uuid) -> Result<WidgetTestResult, AppError> {
         let widget = self.get_model(id).await?;
         self.widgets.get_data(id, &widget.widget_type).await
