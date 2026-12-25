@@ -808,6 +808,29 @@ where
         Ok(())
     }
 
+    async fn get_record_in_transaction(
+        &self,
+        transaction: &DatabaseTransaction,
+        table_uuid: Uuid,
+        record_id: String,
+    ) -> Result<CustomTableRecordResponse, AppError> {
+        let table = self.repository.find_table_by_uuid_in_tx(transaction, table_uuid).await?
+            .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
+        let fields = self.repository.list_fields_by_table_uuid_in_tx(transaction, table_uuid).await?;
+        let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        let columns = fields.iter().map(|field| {
+            let name = sanitize_sql_identifier(&field.normalized_name);
+            format!("{name}::text AS \"{name}\"")
+        }).collect::<Vec<_>>();
+        let id = parse_record_id(&record_id)?;
+        let sql = format!("SELECT {} FROM {table_name} WHERE id = {id} LIMIT 1", columns.join(", "));
+        let rows = transaction.query_all(Statement::from_string(DatabaseBackend::Postgres, sql))
+            .await.map_err(AppError::from)?;
+        let row = rows.into_iter().next()
+            .ok_or_else(|| AppError::Validation(format!("record {} not found", record_id)))?;
+        record_from_row(&fields, table_uuid, &row)
+    }
+
     async fn get_record_on_connection<C: ConnectionTrait + Sync>(
         &self,
         connection: &C,
@@ -1264,7 +1287,7 @@ where
             .list_fields_by_table_uuid_in_tx(transaction, table_uuid)
             .await?;
         let existing = self
-            .get_record_on_connection(transaction, table_uuid, record_id.clone())
+            .get_record_in_transaction(transaction, table_uuid, record_id.clone())
             .await?;
         let payload_obj = payload.as_object().ok_or_else(|| {
             AppError::Validation("record payload must be a JSON object".to_string())
@@ -1412,7 +1435,7 @@ where
             }
         }
         let updated = self
-            .get_record_on_connection(transaction, table_uuid, record_id)
+            .get_record_in_transaction(transaction, table_uuid, record_id)
             .await?;
         let mut deleted_line_records = HashSet::new();
         for (related_table_uuid, related_record_id) in line_records_to_delete {
