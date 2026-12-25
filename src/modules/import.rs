@@ -21,6 +21,7 @@ pub enum PreviewAction {
     Create,
     Update,
     Unchanged,
+    Ignored,
 }
 
 #[derive(Clone, Debug, Serialize, Default)]
@@ -28,6 +29,7 @@ pub struct RecordPreviewCounts {
     pub create: u64,
     pub update: u64,
     pub unchanged: u64,
+    pub ignored: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -57,6 +59,8 @@ pub struct ModuleImportPreview {
 #[derive(Clone, Debug, Deserialize)]
 struct ImportProcedure {
     op: String,
+    #[serde(default)]
+    ignore: bool,
     data: Value,
 }
 
@@ -94,11 +98,13 @@ where
         let mut resolved_tables: HashMap<Uuid, Uuid> = HashMap::new();
 
         for (index, procedure) in procedures.into_iter().enumerate() {
+            let ignored = procedure.ignore || procedure.data.get("ignore").and_then(Value::as_bool).unwrap_or(false);
+
             match procedure.op.as_str() {
                 "create_custom_table" => {
                     let original_uuid = read_uuid_any(&procedure.data, &["uuid", "original_table_uuid", "table_uuid"], index)?;
                     let request: CreateCustomTableRequest = serde_json::from_value(strip_keys(
-                        &procedure.data, &["uuid", "original_table_uuid", "table_uuid"]
+                        &procedure.data, &["uuid", "original_table_uuid", "table_uuid", "ignore"]
                     )).map_err(|error| procedure_error(index, error))?;
                     if request.plural_name.trim().is_empty() || request.singular_name.trim().is_empty() {
                         return Err(AppError::Validation(format!("procedure {} has an empty table name", index + 1)));
@@ -114,7 +120,9 @@ where
                         None
                     };
 
-                    let (target_uuid, action) = match target {
+                    let (target_uuid, action) = if ignored {
+                        (None, PreviewAction::Ignored)
+                    } else { match target {
                         Some(table) => {
                             let action = if table_matches(&table, &request) {
                                 PreviewAction::Unchanged
@@ -124,7 +132,7 @@ where
                             (Some(table.uuid), action)
                         }
                         None => (None, PreviewAction::Create),
-                    };
+                    }};
 
                     if let Some(uuid) = target_uuid {
                         resolved_tables.insert(original_uuid, uuid);
@@ -150,9 +158,19 @@ where
                         ))
                     })?;
                     let request: CreateCustomFieldRequest = serde_json::from_value(strip_keys(
-                        &procedure.data, &["uuid", "original_field_uuid", "field_uuid", "table_uuid"]
+                        &procedure.data, &["uuid", "original_field_uuid", "field_uuid", "table_uuid", "ignore"]
                     )).map_err(|error| procedure_error(index, error))?;
                     request.validate().map_err(|error| AppError::Validation(error.to_string()))?;
+
+                    if ignored || preview.tables[table_index].action == PreviewAction::Ignored {
+                        preview.tables[table_index].fields.push(FieldImportPreview {
+                            original_field_uuid,
+                            target_field_uuid: None,
+                            name: request.name,
+                            action: PreviewAction::Ignored,
+                        });
+                        continue;
+                    }
 
                     let mapped_uuid = self.import_repository
                         .find_field_mapping(module_uuid, original_field_uuid).await?;
@@ -190,6 +208,10 @@ where
                             index + 1, original_table_uuid
                         ))
                     })?;
+                    if ignored || preview.tables[table_index].action == PreviewAction::Ignored {
+                        preview.tables[table_index].records.ignored += 1;
+                        continue;
+                    }
                     let Some(target_table_uuid) = resolved_tables.get(&original_table_uuid).copied() else {
                         // Records for a table that would itself be created are new by definition.
                         preview.tables[table_index].records.create += 1;
