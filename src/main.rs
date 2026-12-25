@@ -7,6 +7,7 @@ mod dashboard;
 mod entities;
 mod error;
 mod middleware;
+mod modules;
 mod portal_access;
 mod portal_auth;
 mod routes;
@@ -23,6 +24,7 @@ use state::AppState;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
+    modules::import::ModuleImportService,
     auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
     dashboard::{repository::DashboardRepository, services::{calculation::DashboardCalculationService, row::DashboardRowService, search::DashboardSearchService, sheet::DashboardSheetService, widget::DashboardWidgetService}},
     custom_tables::{
@@ -88,6 +90,7 @@ async fn main() {
     );
 
     let state = AppState {
+        module_import_service: ModuleImportService::new(),
         constant_service: constants::service::ConstantService::new(constants::repository::ConstantRepository::new(db.clone())),
         db,
         auth,
