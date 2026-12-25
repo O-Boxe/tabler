@@ -241,10 +241,7 @@ where
         props: serde_json::Value,
         transaction: &DatabaseTransaction,
     ) -> Result<CustomFieldResponse, AppError> {
-        let fields = self.repository.list_fields_by_table_uuid_in_tx(transaction, Uuid::nil()).await?;
-        let _ = fields;
-        // The field is resolved from the transaction so newly created fields are visible.
-        let field = self.repository.find_field_by_uuid(field_uuid).await?
+        let field = self.repository.find_field_by_uuid_in_tx(transaction, field_uuid).await?
             .ok_or(AppError::Validation(format!("field {} not found", field_uuid)))?;
         let updated = self.repository.update_field(
             Some(transaction), field, None, None, None, None, None, Some(props),
@@ -1044,7 +1041,7 @@ where
     ) -> Result<(), AppError> {
         let table = self
             .repository
-            .find_table_by_uuid(table_uuid)
+            .find_table_by_uuid_in_tx(transaction, table_uuid)
             .await?
             .ok_or(AppError::Validation(format!(
                 "table {} not found",
