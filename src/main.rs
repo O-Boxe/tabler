@@ -8,6 +8,7 @@ mod entities;
 mod error;
 mod middleware;
 mod modules;
+mod navigation;
 mod portal_access;
 mod portal_auth;
 mod routes;
