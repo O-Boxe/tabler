@@ -41,6 +41,8 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/users", post(create_user));
 
     let private_routes = Router::new()
+        .route("/modules/imports/preview", post(preview_module_import))
+        .route("/modules/imports/test", post(test_module_import))
         .route("/constant-groups", get(get_groups).post(create_group))
         .route("/constant-groups/{uuid}", delete(delete_group))
         .route("/constants", get(get_constants).post(create_constant))
