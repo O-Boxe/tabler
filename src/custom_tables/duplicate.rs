@@ -1,195 +1,208 @@
-use std::str::FromStr;
+use std::collections::HashMap;
 
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseBackend, EntityTrait, Statement, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    custom_tables::{field_type::FieldType, repository::CustomTableRepository},
-    entities::{custom_table_fields, custom_tables},
+    custom_tables::{
+        dto::{
+            CreateCustomFieldRequest, CreateCustomTableRequest,
+            CustomTableResponse, UpdateCustomTableRelationMetadataRequest,
+        },
+        field_type::FieldType,
+        records::CustomTableRecordService,
+        repository::CustomTableRepository,
+        service::CustomTableService,
+    },
     error::AppError,
 };
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DuplicateCustomTableRequest {
     pub table_uuid: Uuid,
-    pub name: String,
+    pub plural_name: String,
+    pub singular_name: String,
+    pub symbol: String,
     #[serde(default)]
     pub include_records: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DuplicateCustomTableResponse {
-    pub table: crate::custom_tables::dto::CustomTableResponse,
-    pub records_copied: bool,
+    pub table: CustomTableResponse,
+    pub records_copied: u64,
 }
 
 #[derive(Clone)]
 pub struct CustomTableDuplicateService<R> {
-    repository: R,
+    table_service: CustomTableService<R>,
+    record_service: CustomTableRecordService<R>,
 }
 
-impl<R: CustomTableRepository> CustomTableDuplicateService<R> {
-    pub fn new(repository: R) -> Self {
-        Self { repository }
+impl<R> CustomTableDuplicateService<R>
+where
+    R: CustomTableRepository + Clone,
+{
+    pub fn new(
+        table_service: CustomTableService<R>,
+        record_service: CustomTableRecordService<R>,
+    ) -> Self {
+        Self {
+            table_service,
+            record_service,
+        }
     }
 
     pub async fn duplicate(
         &self,
         payload: DuplicateCustomTableRequest,
     ) -> Result<DuplicateCustomTableResponse, AppError> {
-        let name = payload.name.trim();
-        if name.is_empty() {
-            return Err(AppError::Validation("name is required".into()));
+        if payload.plural_name.trim().is_empty()
+            || payload.singular_name.trim().is_empty()
+        {
+            return Err(AppError::Validation(
+                "plural_name and singular_name are required".to_string(),
+            ));
         }
 
-        let source = self.repository.find_table_by_uuid(payload.table_uuid).await?
-            .ok_or_else(|| AppError::Validation(format!("table {} not found", payload.table_uuid)))?;
-        let source_fields = self.repository.list_fields_by_table_uuid(source.uuid).await?;
+        let source = self
+            .table_service
+            .get_table_with_fields(payload.table_uuid)
+            .await?;
 
-        let normalized_name = normalize_name(name);
-        if normalized_name.is_empty() {
-            return Err(AppError::Validation("name must contain at least one letter or number".into()));
+        let target = self
+            .table_service
+            .create_table(CreateCustomTableRequest {
+                plural_name: payload.plural_name,
+                singular_name: payload.singular_name,
+                symbol: payload.symbol,
+            })
+            .await?;
+
+        let source_fields = source.custom_fields.clone().unwrap_or_default();
+        let mut field_uuid_map = HashMap::new();
+
+        // create_table creates the mandatory id field itself.
+        for field in source_fields.iter().filter(|field| {
+            field.normalized_name != "id" && field.field_type != FieldType::Id.as_str()
+        }) {
+            let mut props = field.props.clone();
+            rewrite_references(&mut props, source.uuid, target.uuid, &HashMap::new());
+
+            let created = self
+                .table_service
+                .create_field(
+                    target.uuid,
+                    CreateCustomFieldRequest {
+                        name: field.name.clone(),
+                        normalized_name: Some(field.normalized_name.clone()),
+                        field_type: FieldType::from_str(&field.field_type)
+                            .map_err(|error| AppError::Validation(error.to_string()))?,
+                        is_unique: Some(field.is_unique),
+                        is_required: Some(field.is_required),
+                        props: Some(props),
+                    },
+                )
+                .await?;
+
+            field_uuid_map.insert(field.uuid, created.uuid);
         }
-        let slug = normalized_name.clone();
 
-        let target = self.repository.create_table(
-            name.to_string(),
-            name.to_string(),
-            source.symbol.clone(),
-            normalized_name,
-            slug,
-        ).await?;
-
-        let source_table_name = sanitize_identifier(&format!("custom_table_{}", source.slug));
-        let target_table_name = sanitize_identifier(&format!("custom_table_{}", target.slug));
-
-        self.repository.db().execute(Statement::from_string(
-            DatabaseBackend::Postgres,
-            format!("CREATE TABLE {target_table_name} ();"),
-        )).await.map_err(AppError::from)?;
-
-        let mut field_uuid_map = std::collections::HashMap::new();
-        let mut created_fields = Vec::with_capacity(source_fields.len());
-
-        for field in &source_fields {
-            let field_type = FieldType::from_str(&field.r#type)
-                .map_err(|error| AppError::Validation(error.to_string()))?;
+        // Rewrite references between fields after every destination UUID is known.
+        for field in source_fields.iter().filter(|field| {
+            field.normalized_name != "id" && field.field_type != FieldType::Id.as_str()
+        }) {
+            let new_uuid = field_uuid_map.get(&field.uuid).ok_or_else(|| {
+                AppError::Validation(format!("missing duplicated field mapping for {}", field.uuid))
+            })?;
             let mut props = field.props.clone();
             rewrite_references(&mut props, source.uuid, target.uuid, &field_uuid_map);
 
-            let created = self.repository.create_field(
-                None,
-                target.uuid,
-                field.name.clone(),
-                field.normalized_name.clone(),
-                field.r#type.clone(),
-                field.is_unique,
-                field.is_required,
-                props.clone(),
-            ).await?;
-
-            field_uuid_map.insert(field.uuid, created.uuid);
-            created_fields.push((created, field_type, props));
+            self.table_service
+                .update_field(
+                    *new_uuid,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(props),
+                )
+                .await?;
         }
 
-        // Les références à des champs déclarés plus tard sont réécrites après
-        // que toute la correspondance UUID source -> destination est connue.
-        for (created, field_type, stored_props) in &created_fields {
-            let mut props = stored_props.clone();
-            rewrite_references(&mut props, source.uuid, target.uuid, &field_uuid_map);
-            let column = sanitize_identifier(&created.normalized_name);
-            let sql_type = field_type.postgres_sql_type(&props)
-                .map_err(|error| AppError::Validation(error.to_string()))?;
-            let default = field_type.postgres_sql_default(&props)
-                .map_err(|error| AppError::Validation(error.to_string()))?
-                .map(|value| format!(" DEFAULT {value}"))
-                .unwrap_or_default();
-            let identity = if *field_type == FieldType::Id {
-                " GENERATED BY DEFAULT AS IDENTITY"
-            } else {
-                ""
-            };
-            let nullability = if created.is_required { " NOT NULL" } else { " NULL" };
-            let unique = if created.is_unique { " UNIQUE" } else { "" };
-            let sql = format!(
-                "ALTER TABLE {target_table_name} ADD COLUMN {column} {sql_type}{default}{identity}{nullability}{unique};"
-            );
-            self.repository.db().execute(Statement::from_string(DatabaseBackend::Postgres, sql))
-                .await.map_err(AppError::from)?;
+        // Keep relation display/filter metadata, but point it at the new field UUIDs.
+        let relation_display_fields = rewrite_metadata(
+            source.relation_display_fields.clone(),
+            &field_uuid_map,
+        );
+        let relation_filter_fields = rewrite_metadata(
+            source.relation_filter_fields.clone(),
+            &field_uuid_map,
+        );
 
-            // Synchronise les propriétés réécrites (notamment les auto-relations).
-            if created.props != props {
-                let mut active: custom_table_fields::ActiveModel = created.clone().into();
-                active.props = Set(props);
-                active.update(self.repository.db()).await.map_err(AppError::from)?;
-            }
-        }
+        let metadata_payload: UpdateCustomTableRelationMetadataRequest =
+            serde_json::from_value(serde_json::json!({
+                "relation_display_fields": relation_display_fields,
+                "relation_filter_fields": relation_filter_fields,
+            }))
+            .map_err(|error| AppError::Validation(error.to_string()))?;
 
-        let mut target_model = target.clone();
-        let mut active: custom_tables::ActiveModel = target_model.clone().into();
-        active.relation_display_fields = Set(rewrite_metadata(
-            source.relation_display_fields.clone(), &field_uuid_map,
-        ));
-        active.relation_filter_fields = Set(rewrite_metadata(
-            source.relation_filter_fields.clone(), &field_uuid_map,
-        ));
-        target_model = active.update(self.repository.db()).await.map_err(AppError::from)?;
+        self.table_service
+            .update_relation_metadata(target.uuid, metadata_payload)
+            .await?;
 
+        let mut records_copied = 0_u64;
         if payload.include_records {
-            let columns = source_fields.iter()
-                .filter(|field| field.normalized_name != "id")
-                .map(|field| sanitize_identifier(&field.normalized_name))
-                .collect::<Vec<_>>();
-            if !columns.is_empty() {
-                let column_list = columns.join(", ");
-                let sql = format!(
-                    "INSERT INTO {target_table_name} ({column_list}) SELECT {column_list} FROM {source_table_name};"
-                );
-                self.repository.db().execute(Statement::from_string(DatabaseBackend::Postgres, sql))
-                    .await.map_err(AppError::from)?;
-            } else {
-                let row = self.repository.db().query_one(Statement::from_string(
-                    DatabaseBackend::Postgres,
-                    format!("SELECT COUNT(*) AS total FROM {source_table_name};"),
-                )).await.map_err(AppError::from)?
-                    .ok_or_else(|| AppError::Validation("unable to count source records".into()))?;
-                let total: i64 = row.try_get("", "total").map_err(AppError::from)?;
-                for _ in 0..total {
-                    self.repository.db().execute(Statement::from_string(
-                        DatabaseBackend::Postgres,
-                        format!("INSERT INTO {target_table_name} DEFAULT VALUES;"),
-                    )).await.map_err(AppError::from)?;
+            const PAGE_SIZE: u64 = 500;
+            loop {
+                let page = self
+                    .record_service
+                    .list_records_by_table(
+                        source.uuid,
+                        None,
+                        Some(records_copied),
+                        Some(PAGE_SIZE),
+                    )
+                    .await?;
+
+                if page.records.is_empty() {
+                    break;
+                }
+
+                for record in page.records {
+                    let mut values = record.values;
+                    if let Value::Object(ref mut object) = values {
+                        object.remove("id");
+                    }
+
+                    self.record_service
+                        .create_record(target.uuid, values)
+                        .await?;
+                    records_copied += 1;
+                }
+
+                if records_copied >= page.total as u64 {
+                    break;
                 }
             }
         }
 
+        let table = self.table_service.get_table_with_fields(target.uuid).await?;
+
         Ok(DuplicateCustomTableResponse {
-            table: target_model.into(),
-            records_copied: payload.include_records,
+            table,
+            records_copied,
         })
     }
 }
 
-fn normalize_name(value: &str) -> String {
-    value.trim().to_lowercase().chars().map(|ch| {
-        if ch.is_ascii_alphanumeric() { ch } else { '_' }
-    }).collect::<String>().split('_').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("_")
-}
-
-fn sanitize_identifier(value: &str) -> String {
-    let value = value.chars().map(|ch| {
-        if ch.is_ascii_alphanumeric() || ch == '_' { ch } else { '_' }
-    }).collect::<String>();
-    if value.is_empty() || value.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
-        format!("_{value}")
-    } else {
-        value
-    }
-}
-
-fn rewrite_references(value: &mut Value, source_table: Uuid, target_table: Uuid, fields: &std::collections::HashMap<Uuid, Uuid>) {
+fn rewrite_references(
+    value: &mut Value,
+    source_table: Uuid,
+    target_table: Uuid,
+    fields: &HashMap<Uuid, Uuid>,
+) {
     match value {
         Value::String(text) => {
             if text == &source_table.to_string() {
@@ -200,15 +213,23 @@ fn rewrite_references(value: &mut Value, source_table: Uuid, target_table: Uuid,
                 }
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|item| rewrite_references(item, source_table, target_table, fields)),
-        Value::Object(object) => object.values_mut().for_each(|item| rewrite_references(item, source_table, target_table, fields)),
+        Value::Array(items) => {
+            for item in items {
+                rewrite_references(item, source_table, target_table, fields);
+            }
+        }
+        Value::Object(object) => {
+            for item in object.values_mut() {
+                rewrite_references(item, source_table, target_table, fields);
+            }
+        }
         _ => {}
     }
 }
 
 fn rewrite_metadata(
     metadata: Option<Value>,
-    fields: &std::collections::HashMap<Uuid, Uuid>,
+    fields: &HashMap<Uuid, Uuid>,
 ) -> Option<Value> {
     metadata.map(|mut value| {
         rewrite_references(&mut value, Uuid::nil(), Uuid::nil(), fields);
