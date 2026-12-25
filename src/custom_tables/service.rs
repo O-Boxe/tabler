@@ -154,6 +154,15 @@ where
         let normalized_name = normalize_name(plural_name);
         let slug = slugify(&normalized_name);
 
+        if self.repository.list_tables().await?.iter().any(|table| {
+            table.normalized_name == normalized_name || table.slug == slug
+        }) {
+            return Err(AppError::Validation(format!(
+                "a table with normalized_name '{}' or slug '{}' already exists",
+                normalized_name, slug
+            )));
+        }
+
         let table = self
             .repository
             .create_table(
@@ -227,6 +236,15 @@ where
 
         let normalized_name = normalize_name(plural_name);
         let slug = slugify(&normalized_name);
+        if self.repository.list_tables().await?.iter().any(|existing| {
+            existing.normalized_name == normalized_name || existing.slug == slug
+        }) {
+            return Err(AppError::Validation(format!(
+                "a table with normalized_name '{}' or slug '{}' already exists",
+                normalized_name, slug
+            )));
+        }
+
         let table = self.repository.create_table(
             Some(transaction),
             plural_name.to_string(),
@@ -274,6 +292,15 @@ where
         let normalized_name = payload.normalized_name.unwrap_or_else(|| normalize_name(name));
         if payload.field_type == FieldType::Id && normalized_name != "id" {
             return Err(AppError::Validation("the id field type is reserved for the id column".to_string()));
+        }
+        if self.repository.list_fields_by_table_uuid_in_tx(transaction, table_uuid).await?
+            .iter()
+            .any(|field| field.normalized_name == normalized_name)
+        {
+            return Err(AppError::Validation(format!(
+                "a field with normalized_name '{}' already exists in table {}",
+                normalized_name, table_uuid
+            )));
         }
 
         let field = self.repository.create_field(
@@ -517,6 +544,15 @@ where
             return Err(AppError::Validation(
                 "the id field type is reserved for the id column".to_string(),
             ));
+        }
+        if self.repository.list_fields_by_table_uuid(table_uuid).await?
+            .iter()
+            .any(|field| field.normalized_name == normalized_name)
+        {
+            return Err(AppError::Validation(format!(
+                "a field with normalized_name '{}' already exists in table {}",
+                normalized_name, table_uuid
+            )));
         }
 
         if payload.is_required.unwrap_or(false) {
