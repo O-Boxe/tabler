@@ -14,13 +14,36 @@ impl FieldTypeDefinition for RelationFieldType {
     }
 
     fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
-        raw.trim().parse::<i64>().ok().filter(|id| *id > 0).map(Value::from).ok_or_else(|| FieldTypeError::InvalidProps(format!("'{}' is not a valid related record ID", raw)))
+        let value = raw.trim();
+
+        // accepte les nombre et les nombre a virgule .0
+        let id = value
+            .parse::<i64>()
+            .ok()
+            .or_else(|| {
+                value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite() && n.fract() == 0.0)
+                    .and_then(|n| {
+                        if n > 0.0 && n <= i64::MAX as f64 {
+                            Some(n as i64)
+                        } else {
+                            None
+                        }
+                    })
+            })
+            .filter(|id| *id > 0);
+
+        id.map(Value::from).ok_or_else(|| {
+            FieldTypeError::InvalidProps(format!("'{}' is not a valid related record ID", raw))
+        })
     }
 
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
-        let table_uuid = props.get("table_uuid").ok_or_else(|| {
-            FieldTypeError::MissingRequiredProp("table_uuid".to_string())
-        })?;
+        let table_uuid = props
+            .get("table_uuid")
+            .ok_or_else(|| FieldTypeError::MissingRequiredProp("table_uuid".to_string()))?;
 
         if !table_uuid.is_string() {
             return Err(FieldTypeError::InvalidProps(
@@ -156,11 +179,7 @@ mod tests {
         );
         assert_eq!(
             RelationFieldType
-                .build_sql_filter(
-                    "related_record",
-                    FieldFilterOperator::In,
-                    &json!([4, 42])
-                )
+                .build_sql_filter("related_record", FieldFilterOperator::In, &json!([4, 42]))
                 .unwrap(),
             "related_record IN (4, 42)"
         );
