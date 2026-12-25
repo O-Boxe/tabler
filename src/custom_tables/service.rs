@@ -1254,9 +1254,8 @@ where
         response: &CustomFieldResponse,
         previous: &crate::entities::custom_table_fields::Model,
     ) -> Result<(), AppError> {
-        let table = self
-            .repository
-            .find_table_by_uuid(previous.table_uuid)
+        let table = self.repository
+            .find_table_by_uuid_in_tx(transaction, previous.table_uuid)
             .await?
             .ok_or(AppError::Validation(format!(
                 "table {} not found",
