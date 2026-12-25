@@ -103,7 +103,7 @@ impl ModuleImportRepository for SeaOrmModuleImportRepository {
             uuid: Set(import_uuid),
             module_uuid: Set(module_uuid),
             created_at: Set(Utc::now().fixed_offset()),
-            result: Set(sea_orm::prelude::Json(result)),
+            result: Set(result.into()),
         }
         .insert(transaction)
         .await?;

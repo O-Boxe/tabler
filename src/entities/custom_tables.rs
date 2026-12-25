@@ -31,6 +31,10 @@ pub enum Relation {
     CustomTableViews,
     #[sea_orm(has_many = "super::dashboard_searches::Entity")]
     DashboardSearches,
+    #[sea_orm(has_one = "super::hidden_custom_tables::Entity")]
+    HiddenCustomTables,
+    #[sea_orm(has_many = "super::navigation_group_custom_tables::Entity")]
+    NavigationGroupCustomTables,
     #[sea_orm(has_one = "super::portal_access::Entity")]
     PortalAccess,
     #[sea_orm(has_many = "super::roles::Entity")]
@@ -52,6 +56,18 @@ impl Related<super::custom_table_views::Entity> for Entity {
 impl Related<super::dashboard_searches::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::DashboardSearches.def()
+    }
+}
+
+impl Related<super::hidden_custom_tables::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::HiddenCustomTables.def()
+    }
+}
+
+impl Related<super::navigation_group_custom_tables::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::NavigationGroupCustomTables.def()
     }
 }
 

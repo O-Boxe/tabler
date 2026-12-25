@@ -17,11 +17,19 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::dashboard_rows::Entity")]
     DashboardRows,
+    #[sea_orm(has_many = "super::navigation_group_dashboard_sheets::Entity")]
+    NavigationGroupDashboardSheets,
 }
 
 impl Related<super::dashboard_rows::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::DashboardRows.def()
+    }
+}
+
+impl Related<super::navigation_group_dashboard_sheets::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::NavigationGroupDashboardSheets.def()
     }
 }
 

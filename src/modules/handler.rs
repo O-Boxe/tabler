@@ -71,6 +71,6 @@ pub async fn get_module_import(
         uuid: import.uuid,
         module_uuid: import.module_uuid,
         created_at: import.created_at,
-        result: import.result.0,
+        result: import.result,
     }))
 }
