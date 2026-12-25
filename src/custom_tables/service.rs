@@ -158,6 +158,29 @@ where
         self.repository.db().begin().await.map_err(AppError::from)
     }
 
+    pub async fn get_table_with_fields_in_transaction(
+        &self,
+        uuid: Uuid,
+        transaction: &DatabaseTransaction,
+    ) -> Result<CustomTableResponse, AppError> {
+        let table = self.repository.find_table_by_uuid_in_tx(transaction, uuid).await?
+            .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
+        let fields = self.repository.list_fields_by_table_uuid_in_tx(transaction, uuid).await?;
+        Ok(CustomTableResponse {
+            uuid: table.uuid,
+            plural_name: table.plural_name,
+            singular_name: table.singular_name,
+            normalized_name: table.normalized_name,
+            slug: table.slug,
+            symbol: table.symbol,
+            relation_display_fields: table.relation_display_fields,
+            relation_filter_fields: table.relation_filter_fields,
+            custom_fields: Some(fields.into_iter().map(CustomFieldResponse::from).collect()),
+            created_at: table.created_at,
+            updated_at: table.updated_at,
+        })
+    }
+
     pub async fn create_table_in_transaction(
         &self,
         payload: CreateCustomTableRequest,
