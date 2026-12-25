@@ -49,7 +49,6 @@ impl DashboardWidgets {
     fn widget_for_type(&self, widget_type: &str) -> Result<Box<dyn DashboardWidget>, AppError> {
         let widget: Box<dyn DashboardWidget> = match widget_type {
             "kpi" => Box::new(global::KpiWidget::new(global::GlobalWidgetBase::new(self.common.clone()))),
-            "pie_chart" => Box::new(global::PieChartWidget::new(global::GlobalWidgetBase::new(self.common.clone()))),
             "chart" => Box::new(periodic::LineChartWidget::new(periodic::PeriodicWidgetBase::new(self.common.clone()))),
             "bar_chart" => Box::new(periodic::BarChartWidget::new(periodic::PeriodicWidgetBase::new(self.common.clone()))),
             "area_chart" => Box::new(periodic::AreaChartWidget::new(periodic::PeriodicWidgetBase::new(self.common.clone()))),
