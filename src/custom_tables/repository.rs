@@ -34,6 +34,7 @@ pub trait CustomTableRepository {
 
     async fn update_table(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         model: custom_tables::Model,
         plural_name: Option<String>,
         singular_name: Option<String>,
@@ -173,6 +174,7 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
 
     async fn update_table(
         &self,
+        transaction: Option<&DatabaseTransaction>,
         model: custom_tables::Model,
         plural_name: Option<String>,
         singular_name: Option<String>,
@@ -200,7 +202,10 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
         }
 
         active.updated_at = Set(now);
-        active.update(&self.db).await
+        match transaction {
+            Some(tx) => active.update(tx).await,
+            None => active.update(&self.db).await,
+        }
     }
 
     async fn update_relation_metadata(
