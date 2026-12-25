@@ -339,7 +339,7 @@ where
                         match field_preview.action {
                             PreviewAction::Ignored => Ok(PreviewAction::Ignored),
                             PreviewAction::Create => {
-                                let field = self.table_service.create_field_in_transaction(
+                                self.table_service.create_field_in_transaction(
                                     target_table_uuid, data.field.clone(), &transaction,
                                 ).await?;
                                 Ok(PreviewAction::Create)
@@ -358,11 +358,7 @@ where
                                 ).await?;
                                 Ok(PreviewAction::Update)
                             }
-                            PreviewAction::Unchanged => {
-                                let target_field_uuid = field_preview.target_field_uuid
-                                    .ok_or_else(|| procedure_error(index, "preview has no target field UUID"))?;
-                                Ok(PreviewAction::Unchanged)
-                            }
+                            PreviewAction::Unchanged => Ok(PreviewAction::Unchanged),
                         }
                     }
                     ModuleImportOperationDto::CreateCustomTableRecord(data) => {
