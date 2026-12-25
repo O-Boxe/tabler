@@ -217,7 +217,9 @@ where
         Ok(DuplicateCustomTableResponse {
             table,
             records_copied,
-        })}
+        })
+    }
+}
 
 fn rewrite_references(
     value: &mut Value,
