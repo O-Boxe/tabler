@@ -178,10 +178,9 @@ impl DashboardWidgetService {
     pub async fn update_full(&self, id: Uuid, mut payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
         let current = self.get_model(id).await?;
         payload.widget.calculation_scope = scope_for_widget_type(&payload.widget.widget_type)?.to_string();
-        validate_widget(
+        self.widgets.validate_config(
             &payload.widget.widget_type,
             &payload.widget.frequency,
-            &payload.widget.calculation_scope,
             &payload.widget.name,
         )?;
         // Validate nested payload references before opening the write transaction.
