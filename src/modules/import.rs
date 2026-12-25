@@ -71,6 +71,8 @@ pub struct ImportOperationTestResult {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ModuleImportTestResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub import_uuid: Option<Uuid>,
     pub preview: ModuleImportPreview,
     pub success: bool,
     pub operations: Vec<ImportOperationTestResult>,
@@ -474,7 +476,7 @@ where
 
         transaction.rollback().await.map_err(AppError::from)?;
         let success = results.iter().all(|result| result.success);
-        Ok(ModuleImportTestResult { preview, success, operations: results })
+        Ok(ModuleImportTestResult { import_uuid: None, preview, success, operations: results })
     }
 
     pub async fn execute_import(
@@ -646,15 +648,6 @@ where
                 });
             }
 
-            let table_mappings = table_mappings.into_iter().collect::<Vec<_>>();
-            let field_mappings = field_mappings.into_iter().collect::<Vec<_>>();
-            self.import_repository.save_import_mappings(
-                &transaction,
-                definition.module_uuid,
-                &table_mappings,
-                &field_mappings,
-            ).await.map_err(AppError::from)?;
-
             Ok(())
         }.await;
 
@@ -663,12 +656,32 @@ where
             return Err(error);
         }
 
-        transaction.commit().await.map_err(AppError::from)?;
-        Ok(ModuleImportTestResult {
-            preview,
+        let import_uuid = Uuid::new_v4();
+        let import_result = ModuleImportTestResult {
+            import_uuid: Some(import_uuid),
+            preview: preview.clone(),
             success: true,
             operations: results,
-        })
+        };
+        let result_json = serde_json::to_value(&import_result)
+            .map_err(|error| AppError::Validation(format!("failed to serialize import result: {error}")))?;
+        let table_mappings = table_mappings.into_iter().collect::<Vec<_>>();
+        let field_mappings = field_mappings.into_iter().collect::<Vec<_>>();
+
+        if let Err(error) = self.import_repository.save_import_mappings(
+            &transaction,
+            import_uuid,
+            definition.module_uuid,
+            result_json,
+            &table_mappings,
+            &field_mappings,
+        ).await {
+            transaction.rollback().await.map_err(AppError::from)?;
+            return Err(AppError::from(error));
+        }
+
+        transaction.commit().await.map_err(AppError::from)?;
+        Ok(import_result)
     }
 }
 
