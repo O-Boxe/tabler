@@ -141,16 +141,21 @@ fn validate_shape(
     left: Option<Uuid>,
     right: Option<Uuid>,
 ) -> Result<(), AppError> {
-    let source = matches!(op, "sum" | "average");
+    let source = matches!(op, "sum" | "average" | "count");
     let binary = matches!(op, "add" | "subtract" | "multiply" | "divide");
     if !source && !binary {
         return Err(AppError::Validation(format!(
             "unsupported calculation operation '{op}'"
         )));
     }
-    if source && (search.is_none() || field.is_none() || left.is_some() || right.is_some()) {
+    let valid_source = match op {
+        "sum" | "average" => search.is_some() && field.is_some(),
+        "count" => search.is_some() && field.is_none(),
+        _ => false,
+    };
+    if source && (!valid_source || left.is_some() || right.is_some()) {
         return Err(AppError::Validation(
-            "sum/average calculations require search_uuid and field_uuid only".into(),
+            "sum/average require search_uuid and field_uuid; count requires search_uuid only".into(),
         ));
     }
     if binary && (search.is_some() || field.is_some() || left.is_none() || right.is_none()) {
