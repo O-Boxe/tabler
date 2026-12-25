@@ -35,7 +35,7 @@ impl DashboardWidgets {
     }
 
     pub fn validate_config(&self, widget_type: &str, frequency: &str, name: &str) -> Result<(), AppError> {
-        self.common.validate_config(widget_type, frequency, name)
+        self.widget_for_type(widget_type)?.validate_config(widget_type, frequency, name)
     }
 
     pub async fn delete(&self, widget_id: Uuid, widget_type: &str) -> Result<(), AppError> {
