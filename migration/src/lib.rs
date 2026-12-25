@@ -27,6 +27,7 @@ mod m20261225_120000_create_imported_custom_tables;
 mod m20261225_130000_refactor_module_imports;
 mod m20261225_140000_add_created_at_to_module_imports;
 mod m20261225_150000_add_result_to_module_imports;
+mod m20261225_160000_create_navigation;
 
 pub struct Migrator;
 
@@ -61,6 +62,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_130000_refactor_module_imports::Migration),
             Box::new(m20261225_140000_add_created_at_to_module_imports::Migration),
             Box::new(m20261225_150000_add_result_to_module_imports::Migration),
+            Box::new(m20261225_160000_create_navigation::Migration),
         ]
     }
 }
