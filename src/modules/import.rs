@@ -7,7 +7,6 @@ use uuid::Uuid;
 use crate::{
     custom_tables::{
         dto::{CreateCustomFieldRequest, CreateCustomTableRequest, CustomFieldResponse, CustomTableResponse},
-        field_type::FieldType,
         records::CustomTableRecordService,
         repository::CustomTableRepository,
         service::CustomTableService,
@@ -184,7 +183,7 @@ where
                     });
                 }
                 "create_custom_table_record" => {
-                    let original_table_uuid = read_uuid(&procedure.data, "table_uuid", index)?;
+                    let original_table_uuid = read_uuid_any(&procedure.data, &["table_uuid", "original_table_uuid"], index)?;
                     let table_index = *table_indexes.get(&original_table_uuid).ok_or_else(|| {
                         AppError::Validation(format!(
                             "procedure {} references table {} before its create_custom_table procedure",
