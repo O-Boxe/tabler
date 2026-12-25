@@ -3,6 +3,7 @@ mod client;
 mod context;
 mod constants;
 mod custom_tables;
+mod database;
 mod dashboard;
 mod entities;
 mod error;
@@ -25,6 +26,7 @@ use state::AppState;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
+    database::query_statistics::QueryStatisticsService,
     modules::{import::ModuleImportService, import_repository::SeaOrmModuleImportRepository},
     navigation::{repository::NavigationRepository, service::NavigationService},
     auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
@@ -53,6 +55,8 @@ async fn main() {
         .expect("Failed to connect to database");
 
     println!("✅ Connected to PostgreSQL");
+
+    let query_statistics_service = QueryStatisticsService::new(db.clone());
 
     let user_repository = SeaOrmUserRepository::new(db.clone());
     let user_service = UserService::new(user_repository);
@@ -104,6 +108,7 @@ async fn main() {
         module_import_service,
         constant_service: constants::service::ConstantService::new(constants::repository::ConstantRepository::new(db.clone())),
         db,
+        query_statistics_service,
         auth,
         portal_auth_service,
         user_service,
