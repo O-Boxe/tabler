@@ -7,6 +7,7 @@ use crate::{
     portal_auth::service::PortalAuthService,
     custom_tables::{
         records::CustomTableRecordService,
+        duplicate::CustomTableDuplicateService,
         import::ImportService,
         export::ExportService,
         repository::SeaOrmCustomTableRepository,
@@ -28,6 +29,7 @@ pub struct AppState {
     pub role_service: RoleService<SeaOrmRoleRepository>,
     pub portal_access_service: PortalAccessService<SeaOrmPortalAccessRepository>,
     pub custom_table_service: CustomTableService<SeaOrmCustomTableRepository>,
+    pub custom_table_duplicate_service: CustomTableDuplicateService<SeaOrmCustomTableRepository>,
     pub custom_table_record_service: CustomTableRecordService<SeaOrmCustomTableRepository>,
     pub import_service: ImportService<SeaOrmCustomTableRepository>,
     pub export_service: ExportService<SeaOrmCustomTableRepository>,
