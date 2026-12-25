@@ -11,6 +11,11 @@ pub trait CustomTableRepository {
 
     async fn list_tables(&self) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr>;
 
+    async fn list_tables_in_tx(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr>;
+
     async fn find_table_by_uuid(
         &self,
         uuid: Uuid,
@@ -125,6 +130,13 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
 
     async fn list_tables(&self) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr> {
         custom_tables::Entity::find().all(&self.db).await
+    }
+
+    async fn list_tables_in_tx(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr> {
+        custom_tables::Entity::find().all(transaction).await
     }
 
     async fn find_table_by_uuid(
