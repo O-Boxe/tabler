@@ -78,6 +78,12 @@ where
         Ok(table.into())
     }
 
+    pub async fn get_field(&self, uuid: Uuid) -> Result<CustomFieldResponse, AppError> {
+        let field = self.repository.find_field_by_uuid(uuid).await?
+            .ok_or(AppError::Validation(format!("field {} not found", uuid)))?;
+        Ok(field.into())
+    }
+
     pub async fn get_table_with_fields(
         &self,
         uuid: uuid::Uuid,
