@@ -97,7 +97,7 @@ where
         for (index, procedure) in procedures.into_iter().enumerate() {
             match procedure.op.as_str() {
                 "create_custom_table" => {
-                    let original_uuid = read_uuid(&procedure.data, "uuid", index)?;
+                    let original_uuid = read_uuid_any(&procedure.data, &["uuid", "original_table_uuid", "table_uuid"], index)?;
                     let request: CreateCustomTableRequest = serde_json::from_value(strip_keys(
                         &procedure.data, &["uuid"]
                     )).map_err(|error| procedure_error(index, error))?;
@@ -142,8 +142,8 @@ where
                     preview.tables.push(item);
                 }
                 "create_custom_table_field" => {
-                    let original_field_uuid = read_uuid(&procedure.data, "uuid", index)?;
-                    let original_table_uuid = read_uuid(&procedure.data, "table_uuid", index)?;
+                    let original_field_uuid = read_uuid_any(&procedure.data, &["uuid", "original_field_uuid", "field_uuid"], index)?;
+                    let original_table_uuid = read_uuid_any(&procedure.data, &["table_uuid", "original_table_uuid"], index)?;
                     let table_index = *table_indexes.get(&original_table_uuid).ok_or_else(|| {
                         AppError::Validation(format!(
                             "procedure {} references table {} before its create_custom_table procedure",
@@ -243,6 +243,21 @@ fn read_uuid(data: &Value, key: &str, index: usize) -> Result<Uuid, AppError> {
         .ok_or_else(|| AppError::Validation(format!(
             "procedure {} is missing a valid '{}' UUID", index + 1, key
         )))
+}
+
+fn read_uuid_any(data: &Value, keys: &[&str], index: usize) -> Result<Uuid, AppError> {
+    for key in keys {
+        if let Some(uuid) = data.get(*key).and_then(Value::as_str)
+            .and_then(|value| Uuid::parse_str(value).ok())
+        {
+            return Ok(uuid);
+        }
+    }
+    Err(AppError::Validation(format!(
+        "procedure {} is missing a valid UUID (expected one of: {})",
+        index + 1,
+        keys.join(", ")
+    )))
 }
 
 fn strip_keys(data: &Value, keys: &[&str]) -> Value {
