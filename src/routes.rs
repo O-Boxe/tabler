@@ -28,6 +28,7 @@ use crate::portal_access::handler::{
 use crate::portal_auth::handler::{create_password, invite_record};
 use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
+use crate::modules::handler::{preview_module_import, test_module_import};
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
 
 pub fn create_routes(state: AppState) -> Router<AppState> {
