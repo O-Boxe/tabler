@@ -23,6 +23,7 @@ mod m20261221_135002_add_table_uuid_to_role;
 mod m20261222_210000_create_dashboard_sheets;
 mod m20261223_100000_add_hidden_to_dashboard_searches;
 mod m20261223_110000_move_hidden_to_dashboard_calculations;
+mod m20261225_120000_create_imported_custom_tables;
 
 pub struct Migrator;
 
@@ -53,6 +54,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261222_210000_create_dashboard_sheets::Migration),
             Box::new(m20261223_100000_add_hidden_to_dashboard_searches::Migration),
             Box::new(m20261223_110000_move_hidden_to_dashboard_calculations::Migration),
+            Box::new(m20261225_120000_create_imported_custom_tables::Migration),
         ]
     }
 }
