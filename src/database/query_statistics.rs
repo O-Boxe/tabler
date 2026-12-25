@@ -14,6 +14,7 @@ pub struct QueryMeasurement {
 struct QueryFieldUsage {
     table_uuid: Uuid,
     field_uuid: Uuid,
+    field_type: String,
     filter_type: String,
 }
 
@@ -30,11 +31,13 @@ impl QueryMeasurement {
         &mut self,
         table_uuid: Uuid,
         field_uuid: Uuid,
+        field_type: impl Into<String>,
         filter_type: impl Into<String>,
     ) {
         self.fields.insert(QueryFieldUsage {
             table_uuid,
             field_uuid,
+            field_type: field_type.into(),
             filter_type: filter_type.into(),
         });
     }
@@ -77,6 +80,7 @@ impl QueryStatisticsService {
             INSERT INTO query_field_statistics (
                 table_uuid,
                 field_uuid,
+                field_type,
                 filter_type,
                 execution_count,
                 total_duration_us,
@@ -87,6 +91,7 @@ impl QueryStatisticsService {
             SELECT
                 usage.table_uuid,
                 usage.field_uuid,
+                usage.field_type,
                 usage.filter_type,
                 1,
                 $2,
@@ -96,11 +101,16 @@ impl QueryStatisticsService {
             FROM jsonb_to_recordset($1::jsonb) AS usage(
                 table_uuid UUID,
                 field_uuid UUID,
+                field_type TEXT,
                 filter_type TEXT
             )
             ON CONFLICT (table_uuid, field_uuid, filter_type)
             DO UPDATE SET
                 execution_count = query_field_statistics.execution_count + 1,
+                average_duration_us = (
+                    (query_field_statistics.average_duration_us * query_field_statistics.execution_count)
+                    + EXCLUDED.total_duration_us
+                ) / (query_field_statistics.execution_count + 1),
                 total_duration_us = query_field_statistics.total_duration_us + EXCLUDED.total_duration_us,
                 max_duration_us = GREATEST(
                     query_field_statistics.max_duration_us,
