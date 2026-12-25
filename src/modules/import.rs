@@ -361,7 +361,19 @@ where
                                 ).await?;
                                 Ok(PreviewAction::Update)
                             }
-                            PreviewAction::Unchanged => Ok(PreviewAction::Unchanged),
+                            PreviewAction::Unchanged => {
+                                if data.field.field_type.as_str() == "id" {
+                                    let table = self.table_service
+                                        .get_table_with_fields_in_transaction(target_table_uuid, &transaction)
+                                        .await?;
+                                    if !table.custom_fields.unwrap_or_default().iter()
+                                        .any(|field| field.normalized_name == "id")
+                                    {
+                                        return Err(procedure_error(index, "created table has no id field"));
+                                    }
+                                }
+                                Ok(PreviewAction::Unchanged)
+                            }
                         }
                     }
                     ModuleImportOperationDto::CreateCustomTableRecord(data) => {
