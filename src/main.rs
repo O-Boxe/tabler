@@ -58,6 +58,7 @@ async fn main() {
     let custom_table_record_service =
         CustomTableRecordService::new(custom_table_repository.clone());
     let import_service = ImportService::new(custom_table_repository.clone(), custom_table_record_service.clone());
+    let custom_table_duplicate_service = CustomTableDuplicateService::new(custom_table_service.clone(), custom_table_record_service.clone());
     let export_service = ExportService::new(custom_table_repository.clone(), custom_table_record_service.clone());
     let custom_table_view_service =
         CustomTableViewService::new(custom_table_repository.clone());
@@ -93,10 +94,7 @@ async fn main() {
         portal_auth_service,
         user_service,
         custom_table_service,
-        custom_table_duplicate_service: CustomTableDuplicateService::new(
-            custom_table_service.clone(),
-            custom_table_record_service.clone(),
-        ),
+        custom_table_duplicate_service,
         custom_table_record_service,
         import_service,
         export_service,
