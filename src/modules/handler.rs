@@ -16,3 +16,12 @@ pub async fn test_module_import(
     let result = state.module_import_service.test_import(&definition).await?;
     Ok(Json(result))
 }
+
+
+pub async fn execute_module_import(
+    State(state): State<AppState>,
+    Json(definition): Json<ModuleDefinitionDto>,
+) -> Result<Json<ModuleImportTestResult>, AppError> {
+    let result = state.module_import_service.execute_import(&definition).await?;
+    Ok(Json(result))
+}
