@@ -1522,16 +1522,16 @@ where
 
         let table = self
             .repository
-            .find_table_by_uuid(table_uuid)
+            .find_table_by_uuid_in_tx(transaction, table_uuid)
             .await?
             .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
 
         let fields = self
             .repository
-            .list_fields_by_table_uuid(table_uuid)
+            .list_fields_by_table_uuid_in_tx(transaction, table_uuid)
             .await?;
         let record = self
-            .get_record_on_connection(transaction, table_uuid, record_id.clone())
+            .get_record_in_transaction(transaction, table_uuid, record_id.clone())
             .await?;
         for field in &fields {
             if field.normalized_name == "id" {
