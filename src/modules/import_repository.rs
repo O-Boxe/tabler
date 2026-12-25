@@ -1,5 +1,6 @@
 use async_trait::async_trait;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
+use chrono::Utc;
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set};
 use uuid::Uuid;
 
 use crate::entities::{module_imported_fields, module_imported_tables, module_imports};
@@ -19,6 +20,14 @@ pub trait ModuleImportRepository: Send + Sync {
         module_import_uuid: Uuid,
         original_field_uuid: Uuid,
     ) -> Result<Option<Uuid>, sea_orm::DbErr>;
+
+    async fn save_import_mappings(
+        &self,
+        transaction: &DatabaseTransaction,
+        module_uuid: Uuid,
+        table_mappings: &[(Uuid, Uuid)],
+        field_mappings: &[(Uuid, Uuid)],
+    ) -> Result<Uuid, sea_orm::DbErr>;
 }
 
 #[derive(Clone)]
@@ -69,4 +78,45 @@ impl ModuleImportRepository for SeaOrmModuleImportRepository {
             .await?
             .map(|mapping| mapping.created_field_uuid))
     }
+    async fn save_import_mappings(
+        &self,
+        transaction: &DatabaseTransaction,
+        module_uuid: Uuid,
+        table_mappings: &[(Uuid, Uuid)],
+        field_mappings: &[(Uuid, Uuid)],
+    ) -> Result<Uuid, sea_orm::DbErr> {
+        let import_uuid = Uuid::new_v4();
+        module_imports::ActiveModel {
+            uuid: Set(import_uuid),
+            module_uuid: Set(module_uuid),
+            created_at: Set(Utc::now().fixed_offset()),
+        }
+        .insert(transaction)
+        .await?;
+
+        for (original_uuid, created_uuid) in table_mappings {
+            module_imported_tables::ActiveModel {
+                uuid: Set(Uuid::new_v4()),
+                module_import_uuid: Set(import_uuid),
+                original_table_uuid: Set(*original_uuid),
+                created_table_uuid: Set(*created_uuid),
+            }
+            .insert(transaction)
+            .await?;
+        }
+
+        for (original_uuid, created_uuid) in field_mappings {
+            module_imported_fields::ActiveModel {
+                uuid: Set(Uuid::new_v4()),
+                module_import_uuid: Set(import_uuid),
+                original_field_uuid: Set(*original_uuid),
+                created_field_uuid: Set(*created_uuid),
+            }
+            .insert(transaction)
+            .await?;
+        }
+
+        Ok(import_uuid)
+    }
+
 }
