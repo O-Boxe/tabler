@@ -84,6 +84,7 @@ impl QueryStatisticsService {
                 filter_type,
                 execution_count,
                 total_duration_us,
+                average_duration_us,
                 max_duration_us,
                 total_rows,
                 last_executed_at
@@ -94,6 +95,7 @@ impl QueryStatisticsService {
                 usage.field_type,
                 usage.filter_type,
                 1,
+                $2,
                 $2,
                 $2,
                 $3,
