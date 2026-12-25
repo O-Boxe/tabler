@@ -404,11 +404,34 @@ where
         payload: UpdateCustomTableRequest,
         transaction: Option<&DatabaseTransaction>,
     ) -> Result<CustomTableResponse, AppError> {
-        let model = match transaction {
-            Some(tx) => self.repository.find_table_by_uuid_in_tx(tx, uuid).await?,
-            None => self.repository.find_table_by_uuid(uuid).await?,
+        if let Some(transaction) = transaction {
+            return self
+                .update_table_in_transaction(uuid, payload, transaction)
+                .await;
         }
-        .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
+
+        // Keep the physical table rename and metadata update atomic, even when
+        // this method is called without an existing transaction.
+        let transaction = self.repository.db().begin().await.map_err(AppError::from)?;
+        let result = self
+            .update_table_in_transaction(uuid, payload, &transaction)
+            .await?;
+        transaction.commit().await.map_err(AppError::from)?;
+
+        Ok(result)
+    }
+
+    async fn update_table_in_transaction(
+        &self,
+        uuid: Uuid,
+        payload: UpdateCustomTableRequest,
+        transaction: &DatabaseTransaction,
+    ) -> Result<CustomTableResponse, AppError> {
+        let model = self
+            .repository
+            .find_table_by_uuid_in_tx(transaction, uuid)
+            .await?
+            .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
 
         let plural_name = payload.plural_name.map(|v| v.trim().to_string());
         let singular_name = payload.singular_name.map(|v| v.trim().to_string());
@@ -417,18 +440,38 @@ where
         let normalized_name = plural_name
             .clone()
             .map(|value| normalize_name(&value))
-            .or(Some(model.normalized_name.clone()));
-        let slug = normalized_name.clone().map(|value| slugify(&value));
+            .unwrap_or_else(|| model.normalized_name.clone());
+        let new_slug = slugify(&normalized_name);
 
-        let table = self.repository.update_table(
-            transaction,
-            model,
-            plural_name,
-            singular_name,
-            symbol,
-            normalized_name,
-            slug,
-        ).await?;
+        // The physical PostgreSQL table is named from the slug. Rename it
+        // before updating metadata so both changes remain consistent.
+        if new_slug != model.slug {
+            let old_table_name =
+                sanitize_sql_identifier(&format!("custom_table_{}", model.slug));
+            let new_table_name =
+                sanitize_sql_identifier(&format!("custom_table_{}", new_slug));
+
+            transaction
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    format!("ALTER TABLE {old_table_name} RENAME TO {new_table_name};"),
+                ))
+                .await
+                .map_err(AppError::from)?;
+        }
+
+        let table = self
+            .repository
+            .update_table(
+                Some(transaction),
+                model,
+                plural_name,
+                singular_name,
+                symbol,
+                Some(normalized_name),
+                Some(new_slug),
+            )
+            .await?;
 
         Ok(table.into())
     }
