@@ -208,6 +208,9 @@ where
                             };
                             (Some(field.uuid), action)
                         }
+                        _ if target_table_uuid.is_none() && data.field.field_type.as_str() == "id" => {
+                            (None, PreviewAction::Unchanged)
+                        }
                         _ => (None, PreviewAction::Create),
                     };
 
@@ -504,10 +507,10 @@ where
                                 (Some(table.uuid), PreviewAction::Update)
                             }
                             PreviewAction::Unchanged => (
-                                table_preview.target_table_uuid
-                                    .ok_or_else(|| procedure_error(index, "preview has no target table UUID"))?,
+                                Some(table_preview.target_table_uuid
+                                    .ok_or_else(|| procedure_error(index, "preview has no target table UUID"))?),
                                 PreviewAction::Unchanged,
-                            ).into(),
+                            ),
                         };
 
                         if let Some(target_uuid) = target_uuid {
