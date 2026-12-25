@@ -198,6 +198,28 @@ where
                     let mut values = record.values;
                     if let Value::Object(ref mut object) = values {
                         object.remove("id");
+
+                        // Text fields must always be represented as JSON strings.
+                        // Normalize legacy/non-string scalar values while copying.
+                        for field in &source_fields {
+                            if field.field_type != FieldType::Text.as_str() {
+                                continue;
+                            }
+                            if let Some(value) = object.get_mut(&field.normalized_name) {
+                                if !value.is_null() && !value.is_string() {
+                                    *value = Value::String(match value {
+                                        Value::Bool(value) => value.to_string(),
+                                        Value::Number(value) => value.to_string(),
+                                        Value::Array(_) | Value::Object(_) => {
+                                            serde_json::to_string(value).map_err(|error| {
+                                                AppError::Validation(error.to_string())
+                                            })?
+                                        }
+                                        Value::Null | Value::String(_) => unreachable!(),
+                                    });
+                                }
+                            }
+                        }
                     }
 
                     self.record_service
