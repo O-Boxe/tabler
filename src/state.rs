@@ -1,5 +1,7 @@
 use sea_orm::DatabaseConnection;
 
+use crate::database::query_statistics::QueryStatisticsService;
+
 use crate::modules::{import::ModuleImportService, import_repository::SeaOrmModuleImportRepository};
 use crate::navigation::{repository::NavigationRepository, service::NavigationService};
 
@@ -27,6 +29,7 @@ pub struct AppState {
     pub navigation_service: NavigationService,
     pub module_import_service: ModuleImportService<SeaOrmModuleImportRepository, SeaOrmCustomTableRepository>,
     pub db: DatabaseConnection,
+    pub query_statistics_service: QueryStatisticsService,
     pub constant_service: ConstantService,
     pub auth: AuthService<SeaOrmAuthRepository>,
     pub portal_auth_service: PortalAuthService<SeaOrmAuthRepository>,
