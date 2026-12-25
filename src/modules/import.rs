@@ -160,8 +160,6 @@ where
                     let request: CreateCustomFieldRequest = serde_json::from_value(strip_keys(
                         &procedure.data, &["uuid", "original_field_uuid", "field_uuid", "table_uuid", "ignore"]
                     )).map_err(|error| procedure_error(index, error))?;
-                    request.validate().map_err(|error| AppError::Validation(error.to_string()))?;
-
                     if ignored || preview.tables[table_index].action == PreviewAction::Ignored {
                         preview.tables[table_index].fields.push(FieldImportPreview {
                             original_field_uuid,
@@ -171,6 +169,7 @@ where
                         });
                         continue;
                     }
+                    request.validate().map_err(|error| AppError::Validation(error.to_string()))?;
 
                     let mapped_uuid = self.import_repository
                         .find_field_mapping(module_uuid, original_field_uuid).await?;
@@ -320,5 +319,6 @@ fn without_id(value: &Value) -> Value {
     object.remove("original_table_uuid");
     object.remove("original_field_uuid");
     object.remove("field_uuid");
+    object.remove("ignore");
     Value::Object(object)
 }
