@@ -27,6 +27,7 @@ use crate::{
     dashboard::{repository::DashboardRepository, services::{calculation::DashboardCalculationService, row::DashboardRowService, search::DashboardSearchService, sheet::DashboardSheetService, widget::DashboardWidgetService}},
     custom_tables::{
         records::CustomTableRecordService,
+        duplicate::CustomTableDuplicateService,
         import::ImportService,
         export::ExportService,
         repository::SeaOrmCustomTableRepository,
@@ -92,6 +93,7 @@ async fn main() {
         portal_auth_service,
         user_service,
         custom_table_service,
+        custom_table_duplicate_service: CustomTableDuplicateService::new(custom_table_repository.clone()),
         custom_table_record_service,
         import_service,
         export_service,
