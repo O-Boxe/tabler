@@ -1,18 +1,21 @@
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
     custom_tables::{
-        dto::{CreateCustomFieldRequest, CreateCustomTableRequest, CustomFieldResponse, CustomTableResponse},
+        dto::{CustomFieldResponse, CustomTableResponse},
         records::CustomTableRecordService,
         repository::CustomTableRepository,
         service::CustomTableService,
     },
     error::AppError,
-    modules::import_repository::ModuleImportRepository,
+    modules::{
+        dto::{ModuleDefinitionDto, ModuleImportOperationDto},
+        import_repository::ModuleImportRepository,
+    },
 };
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -56,14 +59,6 @@ pub struct ModuleImportPreview {
     pub tables: Vec<TableImportPreview>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-struct ImportProcedure {
-    op: String,
-    #[serde(default)]
-    ignore: bool,
-    data: Value,
-}
-
 #[derive(Clone)]
 pub struct ModuleImportService<I, R> {
     import_repository: I,
@@ -81,108 +76,115 @@ where
         table_service: CustomTableService<R>,
         record_service: CustomTableRecordService<R>,
     ) -> Self {
-        Self { import_repository, table_service, record_service }
+        Self {
+            import_repository,
+            table_service,
+            record_service,
+        }
     }
 
-    /// Analyzes a module procedure array without writing to the database.
+    /// Analyze a module definition without changing application data.
     pub async fn preview_import(
         &self,
-        module_uuid: Uuid,
-        module_definition: &Value,
+        definition: &ModuleDefinitionDto,
     ) -> Result<ModuleImportPreview, AppError> {
-        let procedures: Vec<ImportProcedure> = serde_json::from_value(module_definition.clone())
-            .map_err(|error| AppError::Validation(format!("invalid module procedure file: {error}")))?;
+        let latest_import_uuid = self
+            .import_repository
+            .find_latest_import_uuid(definition.module_uuid)
+            .await?;
 
-        let mut preview = ModuleImportPreview { module_uuid, tables: Vec::new() };
+        let mut preview = ModuleImportPreview {
+            module_uuid: definition.module_uuid,
+            tables: Vec::new(),
+        };
         let mut table_indexes: HashMap<Uuid, usize> = HashMap::new();
         let mut resolved_tables: HashMap<Uuid, Uuid> = HashMap::new();
 
-        for (index, procedure) in procedures.into_iter().enumerate() {
-            let ignored = procedure.ignore || procedure.data.get("ignore").and_then(Value::as_bool).unwrap_or(false);
-
-            match procedure.op.as_str() {
-                "create_custom_table" => {
-                    let original_uuid = read_uuid_any(&procedure.data, &["uuid", "original_table_uuid", "table_uuid"], index)?;
-                    let request: CreateCustomTableRequest = serde_json::from_value(strip_keys(
-                        &procedure.data, &["uuid", "original_table_uuid", "table_uuid", "ignore"]
-                    )).map_err(|error| procedure_error(index, error))?;
-                    if request.plural_name.trim().is_empty() || request.singular_name.trim().is_empty() {
-                        return Err(AppError::Validation(format!("procedure {} has an empty table name", index + 1)));
+        for (index, operation) in definition.operations.iter().enumerate() {
+            match operation {
+                ModuleImportOperationDto::CreateCustomTable(data) => {
+                    if table_indexes.contains_key(&data.uuid) {
+                        return Err(procedure_error(index, "table is declared more than once"));
                     }
 
-                    let mapped_uuid = self.import_repository
-                        .find_table_mapping(module_uuid, original_uuid).await?;
-                    let target = if let Some(table) = self.table_service.find_table_with_fields(original_uuid).await? {
-                        Some(table)
-                    } else if let Some(uuid) = mapped_uuid {
-                        self.table_service.find_table_with_fields(uuid).await?
-                    } else {
-                        None
+                    let mapped_uuid = match latest_import_uuid {
+                        Some(import_uuid) => self.import_repository
+                            .find_table_mapping(import_uuid, data.uuid).await?,
+                        None => None,
                     };
 
-                    let (target_uuid, action) = if ignored {
-                        (None, PreviewAction::Ignored)
-                    } else { match target {
-                        Some(table) => {
-                            let action = if table_matches(&table, &request) {
-                                PreviewAction::Unchanged
-                            } else {
-                                PreviewAction::Update
-                            };
-                            (Some(table.uuid), action)
-                        }
-                        None => (None, PreviewAction::Create),
-                    }};
+                    // A mapping from the latest import takes precedence. If no mapping
+                    // exists, matching UUIDs allow importing a module into its source DB.
+                    let existing = if let Some(target_uuid) = mapped_uuid {
+                        self.table_service.find_table_with_fields(target_uuid).await?
+                    } else {
+                        self.table_service.find_table_with_fields(data.uuid).await?
+                    };
 
-                    if let Some(uuid) = target_uuid {
-                        resolved_tables.insert(original_uuid, uuid);
+                    let (target_uuid, action) = if data.ignore {
+                        (None, PreviewAction::Ignored)
+                    } else {
+                        match existing {
+                            Some(table) => {
+                                let action = if table_matches(&table, &data.table) {
+                                    PreviewAction::Unchanged
+                                } else {
+                                    PreviewAction::Update
+                                };
+                                (Some(table.uuid), action)
+                            }
+                            None => (None, PreviewAction::Create),
+                        }
+                    };
+
+                    if let Some(target_uuid) = target_uuid {
+                        resolved_tables.insert(data.uuid, target_uuid);
                     }
-                    let item = TableImportPreview {
-                        original_table_uuid: original_uuid,
+
+                    table_indexes.insert(data.uuid, preview.tables.len());
+                    preview.tables.push(TableImportPreview {
+                        original_table_uuid: data.uuid,
                         target_table_uuid: target_uuid,
-                        plural_name: request.plural_name.clone(),
+                        plural_name: data.table.plural_name.clone(),
                         action,
                         fields: Vec::new(),
                         records: RecordPreviewCounts::default(),
-                    };
-                    table_indexes.insert(original_uuid, preview.tables.len());
-                    preview.tables.push(item);
+                    });
                 }
-                "create_custom_table_field" => {
-                    let original_field_uuid = read_uuid_any(&procedure.data, &["uuid", "original_field_uuid", "field_uuid"], index)?;
-                    let original_table_uuid = read_uuid_any(&procedure.data, &["table_uuid", "original_table_uuid"], index)?;
-                    let table_index = *table_indexes.get(&original_table_uuid).ok_or_else(|| {
-                        AppError::Validation(format!(
-                            "procedure {} references table {} before its create_custom_table procedure",
-                            index + 1, original_table_uuid
-                        ))
+                ModuleImportOperationDto::CreateCustomTableField(data) => {
+                    let table_index = *table_indexes.get(&data.table_uuid).ok_or_else(|| {
+                        procedure_error(index, "field references a table that must be declared first")
                     })?;
-                    let request: CreateCustomFieldRequest = serde_json::from_value(strip_keys(
-                        &procedure.data, &["uuid", "original_field_uuid", "field_uuid", "table_uuid", "ignore"]
-                    )).map_err(|error| procedure_error(index, error))?;
-                    if ignored || preview.tables[table_index].action == PreviewAction::Ignored {
+
+                    if data.ignore || preview.tables[table_index].action == PreviewAction::Ignored {
                         preview.tables[table_index].fields.push(FieldImportPreview {
-                            original_field_uuid,
+                            original_field_uuid: data.uuid,
                             target_field_uuid: None,
-                            name: request.name,
+                            name: data.field.name.clone(),
                             action: PreviewAction::Ignored,
                         });
                         continue;
                     }
-                    request.validate().map_err(|error| AppError::Validation(error.to_string()))?;
 
-                    let mapped_uuid = self.import_repository
-                        .find_field_mapping(module_uuid, original_field_uuid).await?;
-                    let target_table_uuid = resolved_tables.get(&original_table_uuid).copied();
-                    let existing = if let Some(uuid) = mapped_uuid {
-                        self.table_service.find_field(uuid).await?
-                    } else {
-                        self.table_service.find_field(original_field_uuid).await?
+                    data.field.validate()
+                        .map_err(|error| procedure_error(index, &error.to_string()))?;
+
+                    let mapped_uuid = match latest_import_uuid {
+                        Some(import_uuid) => self.import_repository
+                            .find_field_mapping(import_uuid, data.uuid).await?,
+                        None => None,
                     };
 
-                    let (target_uuid, action) = match existing {
-                        Some(field) if target_table_uuid == Some(field.table_uuid) => {
-                            let action = if field_matches(&field, &request) {
+                    let existing = if let Some(target_uuid) = mapped_uuid {
+                        self.table_service.find_field(target_uuid).await?
+                    } else {
+                        self.table_service.find_field(data.uuid).await?
+                    };
+
+                    let target_table_uuid = resolved_tables.get(&data.table_uuid).copied();
+                    let (target_field_uuid, action) = match existing {
+                        Some(field) if Some(field.table_uuid) == target_table_uuid => {
+                            let action = if field_matches(&field, &data.field) {
                                 PreviewAction::Unchanged
                             } else {
                                 PreviewAction::Update
@@ -193,42 +195,39 @@ where
                     };
 
                     preview.tables[table_index].fields.push(FieldImportPreview {
-                        original_field_uuid,
-                        target_field_uuid: target_uuid,
-                        name: request.name,
+                        original_field_uuid: data.uuid,
+                        target_field_uuid,
+                        name: data.field.name.clone(),
                         action,
                     });
                 }
-                "create_custom_table_record" => {
-                    let original_table_uuid = read_uuid_any(&procedure.data, &["table_uuid", "original_table_uuid"], index)?;
-                    let table_index = *table_indexes.get(&original_table_uuid).ok_or_else(|| {
-                        AppError::Validation(format!(
-                            "procedure {} references table {} before its create_custom_table procedure",
-                            index + 1, original_table_uuid
-                        ))
+                ModuleImportOperationDto::CreateCustomTableRecord(data) => {
+                    let table_index = *table_indexes.get(&data.table_uuid).ok_or_else(|| {
+                        procedure_error(index, "record references a table that must be declared first")
                     })?;
-                    if ignored || preview.tables[table_index].action == PreviewAction::Ignored {
+
+                    if data.ignore || preview.tables[table_index].action == PreviewAction::Ignored {
                         preview.tables[table_index].records.ignored += 1;
                         continue;
                     }
-                    let Some(target_table_uuid) = resolved_tables.get(&original_table_uuid).copied() else {
-                        // Records for a table that would itself be created are new by definition.
+
+                    let Some(target_table_uuid) = resolved_tables.get(&data.table_uuid).copied() else {
+                        // The target table does not exist yet; its records will be created.
                         preview.tables[table_index].records.create += 1;
                         continue;
                     };
 
-                    let values = record_values(&procedure.data)?;
-                    let record_id = values.get("id").map(value_to_record_id).transpose()?;
-                    let existing = if let Some(record_id) = record_id {
-                        self.record_service.find_record(target_table_uuid, &record_id).await?
-                    } else {
-                        None
+                    let record_id = data.values.get("id").map(value_to_record_id).transpose()
+                        .map_err(|message| procedure_error(index, &message))?;
+                    let existing = match record_id {
+                        Some(record_id) => self.record_service.find_record(target_table_uuid, &record_id).await?,
+                        None => None,
                     };
 
                     match existing {
                         None => preview.tables[table_index].records.create += 1,
                         Some(record) => {
-                            let incoming = without_id(&Value::Object(values.clone()));
+                            let incoming = without_id(&Value::Object(data.values.clone()));
                             let current = without_id(&record.values);
                             if incoming == current {
                                 preview.tables[table_index].records.unchanged += 1;
@@ -238,11 +237,6 @@ where
                         }
                     }
                 }
-                operation => {
-                    return Err(AppError::Validation(format!(
-                        "procedure {} has unsupported operation '{}'", index + 1, operation
-                    )));
-                }
             }
         }
 
@@ -251,45 +245,25 @@ where
 
     pub async fn execute_import(
         &self,
-        _module_uuid: Uuid,
-        _module_definition: &Value,
+        _definition: &ModuleDefinitionDto,
     ) -> Result<Value, AppError> {
-        Err(AppError::Validation("module import execution is not implemented yet".into()))
+        Err(AppError::Validation(
+            "module import execution is not implemented yet".into(),
+        ))
     }
 }
 
-fn read_uuid_any(data: &Value, keys: &[&str], index: usize) -> Result<Uuid, AppError> {
-    for key in keys {
-        if let Some(uuid) = data.get(*key).and_then(Value::as_str)
-            .and_then(|value| Uuid::parse_str(value).ok())
-        {
-            return Ok(uuid);
-        }
-    }
-    Err(AppError::Validation(format!(
-        "procedure {} is missing a valid UUID (expected one of: {})",
-        index + 1,
-        keys.join(", ")
-    )))
+fn procedure_error(index: usize, message: &str) -> AppError {
+    AppError::Validation(format!("operation {}: {}", index + 1, message))
 }
 
-fn strip_keys(data: &Value, keys: &[&str]) -> Value {
-    let mut object = data.as_object().cloned().unwrap_or_default();
-    for key in keys { object.remove(*key); }
-    Value::Object(object)
-}
-
-fn procedure_error(index: usize, error: serde_json::Error) -> AppError {
-    AppError::Validation(format!("invalid data in procedure {}: {error}", index + 1))
-}
-
-fn table_matches(existing: &CustomTableResponse, incoming: &CreateCustomTableRequest) -> bool {
+fn table_matches(existing: &CustomTableResponse, incoming: &crate::custom_tables::dto::CreateCustomTableRequest) -> bool {
     existing.plural_name == incoming.plural_name.trim()
         && existing.singular_name == incoming.singular_name.trim()
         && existing.symbol == incoming.symbol.trim()
 }
 
-fn field_matches(existing: &CustomFieldResponse, incoming: &CreateCustomFieldRequest) -> bool {
+fn field_matches(existing: &CustomFieldResponse, incoming: &crate::custom_tables::dto::CreateCustomFieldRequest) -> bool {
     existing.name == incoming.name.trim()
         && incoming.normalized_name.as_ref().is_none_or(|name| existing.normalized_name == *name)
         && existing.field_type == incoming.field_type.as_str()
@@ -298,27 +272,16 @@ fn field_matches(existing: &CustomFieldResponse, incoming: &CreateCustomFieldReq
         && existing.props == incoming.props.clone().unwrap_or_else(|| serde_json::json!({}))
 }
 
-fn record_values(data: &Value) -> Result<&Map<String, Value>, AppError> {
-    data.get("values").and_then(Value::as_object)
-        .or_else(|| data.as_object())
-        .ok_or_else(|| AppError::Validation("record data must be a JSON object".into()))
-}
-
-fn value_to_record_id(value: &Value) -> Result<String, AppError> {
+fn value_to_record_id(value: &Value) -> Result<String, String> {
     match value {
         Value::String(value) => Ok(value.clone()),
         Value::Number(value) => Ok(value.to_string()),
-        _ => Err(AppError::Validation("record id must be a string or number".into())),
+        _ => Err("record id must be a string or number".into()),
     }
 }
 
 fn without_id(value: &Value) -> Value {
-    let mut object = value.as_object().cloned().unwrap_or_default();
+    let mut object: Map<String, Value> = value.as_object().cloned().unwrap_or_default();
     object.remove("id");
-    object.remove("table_uuid");
-    object.remove("original_table_uuid");
-    object.remove("original_field_uuid");
-    object.remove("field_uuid");
-    object.remove("ignore");
     Value::Object(object)
 }
