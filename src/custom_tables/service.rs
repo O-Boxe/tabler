@@ -36,6 +36,30 @@ where
         Self { repository }
     }
 
+    pub async fn table_exists_by_slug_or_normalized_name(
+        &self,
+        transaction: Option<&DatabaseTransaction>,
+        slug: &str,
+        normalized_name: &str,
+    ) -> Result<bool, AppError> {
+        self.repository
+            .table_exists_by_slug_or_normalized_name(transaction, slug, normalized_name)
+            .await
+            .map_err(AppError::from)
+    }
+
+    pub async fn field_exists_by_normalized_name(
+        &self,
+        transaction: Option<&DatabaseTransaction>,
+        table_uuid: Uuid,
+        normalized_name: &str,
+    ) -> Result<bool, AppError> {
+        self.repository
+            .field_exists_by_normalized_name(transaction, table_uuid, normalized_name)
+            .await
+            .map_err(AppError::from)
+    }
+
     pub async fn list_tables(&self) -> Result<Vec<CustomTableResponse>, AppError> {
         let tables = self.repository.list_tables().await?;
 
@@ -154,9 +178,7 @@ where
         let normalized_name = normalize_name(plural_name);
         let slug = slugify(&normalized_name);
 
-        if self.repository.list_tables().await?.iter().any(|table| {
-            table.normalized_name == normalized_name || table.slug == slug
-        }) {
+        if self.table_exists_by_slug_or_normalized_name(None, &slug, &normalized_name).await? {
             return Err(AppError::Validation(format!(
                 "a table with normalized_name '{}' or slug '{}' already exists",
                 normalized_name, slug
@@ -236,9 +258,7 @@ where
 
         let normalized_name = normalize_name(plural_name);
         let slug = slugify(&normalized_name);
-        if self.repository.list_tables_in_tx(transaction).await?.iter().any(|existing| {
-            existing.normalized_name == normalized_name || existing.slug == slug
-        }) {
+        if self.table_exists_by_slug_or_normalized_name(Some(transaction), &slug, &normalized_name).await? {
             return Err(AppError::Validation(format!(
                 "a table with normalized_name '{}' or slug '{}' already exists",
                 normalized_name, slug
@@ -293,10 +313,7 @@ where
         if payload.field_type == FieldType::Id && normalized_name != "id" {
             return Err(AppError::Validation("the id field type is reserved for the id column".to_string()));
         }
-        if self.repository.list_fields_by_table_uuid_in_tx(transaction, table_uuid).await?
-            .iter()
-            .any(|field| field.normalized_name == normalized_name)
-        {
+        if self.field_exists_by_normalized_name(Some(transaction), table_uuid, &normalized_name).await? {
             return Err(AppError::Validation(format!(
                 "a field with normalized_name '{}' already exists in table {}",
                 normalized_name, table_uuid
@@ -545,10 +562,7 @@ where
                 "the id field type is reserved for the id column".to_string(),
             ));
         }
-        if self.repository.list_fields_by_table_uuid(table_uuid).await?
-            .iter()
-            .any(|field| field.normalized_name == normalized_name)
-        {
+        if self.field_exists_by_normalized_name(None, table_uuid, &normalized_name).await? {
             return Err(AppError::Validation(format!(
                 "a field with normalized_name '{}' already exists in table {}",
                 normalized_name, table_uuid
