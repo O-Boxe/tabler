@@ -10,6 +10,8 @@ pub use super::dashboard_rows::Entity as DashboardRows;
 pub use super::dashboard_searches::Entity as DashboardSearches;
 pub use super::dashboard_sheets::Entity as DashboardSheets;
 pub use super::dashboard_widgets::Entity as DashboardWidgets;
+pub use super::imported_custom_table_fields::Entity as ImportedCustomTableFields;
+pub use super::imported_custom_tables::Entity as ImportedCustomTables;
 pub use super::portal_access::Entity as PortalAccess;
 pub use super::portal_access_sessions::Entity as PortalAccessSessions;
 pub use super::portal_record_access::Entity as PortalRecordAccess;

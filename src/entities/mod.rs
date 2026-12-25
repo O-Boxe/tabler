@@ -12,6 +12,8 @@ pub mod dashboard_rows;
 pub mod dashboard_searches;
 pub mod dashboard_sheets;
 pub mod dashboard_widgets;
+pub mod imported_custom_table_fields;
+pub mod imported_custom_tables;
 pub mod portal_access;
 pub mod portal_access_sessions;
 pub mod portal_record_access;
