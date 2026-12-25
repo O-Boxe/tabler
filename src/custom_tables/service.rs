@@ -84,6 +84,33 @@ where
         Ok(field.into())
     }
 
+    pub async fn find_table_with_fields(
+        &self,
+        uuid: Uuid,
+    ) -> Result<Option<CustomTableResponse>, AppError> {
+        let Some(table) = self.repository.find_table_by_uuid(uuid).await? else {
+            return Ok(None);
+        };
+        let fields = self.repository.list_fields_by_table_uuid(uuid).await?;
+        Ok(Some(CustomTableResponse {
+            uuid: table.uuid,
+            plural_name: table.plural_name,
+            singular_name: table.singular_name,
+            normalized_name: table.normalized_name,
+            slug: table.slug,
+            symbol: table.symbol,
+            relation_display_fields: table.relation_display_fields,
+            relation_filter_fields: table.relation_filter_fields,
+            custom_fields: Some(fields.into_iter().map(CustomFieldResponse::from).collect()),
+            created_at: table.created_at,
+            updated_at: table.updated_at,
+        }))
+    }
+
+    pub async fn find_field(&self, uuid: Uuid) -> Result<Option<CustomFieldResponse>, AppError> {
+        Ok(self.repository.find_field_by_uuid(uuid).await?.map(Into::into))
+    }
+
     pub async fn get_table_with_fields(
         &self,
         uuid: uuid::Uuid,
