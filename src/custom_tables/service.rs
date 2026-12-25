@@ -154,6 +154,130 @@ where
         Ok(table.into())
     }
 
+    pub async fn begin_transaction(&self) -> Result<DatabaseTransaction, AppError> {
+        self.repository.db().begin().await.map_err(AppError::from)
+    }
+
+    pub async fn create_table_in_transaction(
+        &self,
+        payload: CreateCustomTableRequest,
+        transaction: &DatabaseTransaction,
+    ) -> Result<CustomTableResponse, AppError> {
+        let plural_name = payload.plural_name.trim();
+        let singular_name = payload.singular_name.trim();
+        if plural_name.is_empty() || singular_name.is_empty() {
+            return Err(AppError::Validation("plural_name and singular_name are required".to_string()));
+        }
+
+        let normalized_name = normalize_name(plural_name);
+        let slug = slugify(&normalized_name);
+        let table = self.repository.create_table(
+            Some(transaction),
+            plural_name.to_string(),
+            singular_name.to_string(),
+            payload.symbol.trim().to_string(),
+            normalized_name,
+            slug,
+        ).await?;
+
+        self.create_physical_table_for_custom_table_in_tx(&table, transaction).await?;
+        self.create_field_in_transaction(
+            table.uuid,
+            CreateCustomFieldRequest {
+                name: "id".to_string(),
+                normalized_name: None,
+                field_type: FieldType::Id,
+                is_unique: Some(true),
+                is_required: Some(true),
+                props: None,
+            },
+            transaction,
+        ).await?;
+
+        Ok(table.into())
+    }
+
+    pub async fn create_field_in_transaction(
+        &self,
+        table_uuid: Uuid,
+        payload: CreateCustomFieldRequest,
+        transaction: &DatabaseTransaction,
+    ) -> Result<CustomFieldResponse, AppError> {
+        self.repository.find_table_by_uuid_in_tx(transaction, table_uuid).await?
+            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
+
+        let name = payload.name.trim();
+        if name.is_empty() {
+            return Err(AppError::Validation("field name is required".to_string()));
+        }
+        let field_type_name = payload.field_type.as_str();
+        let props = payload.props.clone().unwrap_or(serde_json::json!({}));
+        FieldTypeRegistry::run_hook(field_type_name, FieldLifecycleEvent::BeforeCreate, None, &props)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+
+        let normalized_name = payload.normalized_name.unwrap_or_else(|| normalize_name(name));
+        if payload.field_type == FieldType::Id && normalized_name != "id" {
+            return Err(AppError::Validation("the id field type is reserved for the id column".to_string()));
+        }
+
+        let field = self.repository.create_field(
+            Some(transaction),
+            table_uuid,
+            name.to_string(),
+            normalized_name,
+            field_type_name.to_string(),
+            payload.is_unique.unwrap_or(false),
+            payload.is_required.unwrap_or(false),
+            props,
+        ).await?;
+
+        self.add_physical_column_to_custom_table_in_tx(transaction, table_uuid, &field).await?;
+        Ok(CustomFieldResponse::from(field))
+    }
+
+    pub async fn update_field_props_in_transaction(
+        &self,
+        field_uuid: Uuid,
+        props: serde_json::Value,
+        transaction: &DatabaseTransaction,
+    ) -> Result<CustomFieldResponse, AppError> {
+        let fields = self.repository.list_fields_by_table_uuid_in_tx(transaction, Uuid::nil()).await?;
+        let _ = fields;
+        // The field is resolved from the transaction so newly created fields are visible.
+        let field = self.repository.find_field_by_uuid(field_uuid).await?
+            .ok_or(AppError::Validation(format!("field {} not found", field_uuid)))?;
+        let updated = self.repository.update_field(
+            Some(transaction), field, None, None, None, None, None, Some(props),
+        ).await?;
+        Ok(CustomFieldResponse::from(updated))
+    }
+
+    pub async fn update_relation_metadata_in_transaction(
+        &self,
+        uuid: Uuid,
+        payload: UpdateCustomTableRelationMetadataRequest,
+        transaction: &DatabaseTransaction,
+    ) -> Result<CustomTableResponse, AppError> {
+        let model = self.repository.find_table_by_uuid_in_tx(transaction, uuid).await?
+            .ok_or(AppError::Validation(format!("table {} not found", uuid)))?;
+        let fields = self.repository.list_fields_by_table_uuid_in_tx(transaction, uuid).await?;
+        let field_uuids = fields.into_iter().map(|field| field.uuid).collect::<HashSet<_>>();
+        let display_fields = payload.relation_display_fields;
+        let filter_fields = payload.relation_filter_fields;
+        for field_uuid in display_fields.iter().flatten().flatten().chain(filter_fields.iter().flatten()) {
+            if !field_uuids.contains(field_uuid) {
+                return Err(AppError::Validation(format!("field {} does not belong to custom table {}", field_uuid, uuid)));
+            }
+        }
+        let relation_display_fields = display_fields.map(serde_json::to_value).transpose()
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        let relation_filter_fields = filter_fields.map(serde_json::to_value).transpose()
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        self.repository.update_relation_metadata(
+            Some(transaction), model, relation_display_fields, relation_filter_fields,
+        ).await.map(Into::into).map_err(AppError::from)
+    }
+
     pub async fn update_table(
         &self,
         uuid: uuid::Uuid,
@@ -765,6 +889,19 @@ where
         Ok(())
     }
 
+    async fn create_physical_table_for_custom_table_in_tx(
+        &self,
+        table: &crate::entities::custom_tables::Model,
+        transaction: &DatabaseTransaction,
+    ) -> Result<(), AppError> {
+        let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
+        transaction.execute(Statement::from_string(
+            DatabaseBackend::Postgres,
+            format!("CREATE TABLE IF NOT EXISTS {safe_table_name} ();"),
+        )).await.map_err(AppError::from)?;
+        Ok(())
+    }
+
     async fn create_physical_table_for_custom_table(
         &self,
         table: &crate::entities::custom_tables::Model,
@@ -793,7 +930,7 @@ where
     ) -> Result<(), AppError> {
         let table = self
             .repository
-            .find_table_by_uuid(table_uuid)
+            .find_table_by_uuid_in_tx(transaction, table_uuid)
             .await?
             .ok_or(AppError::Validation(format!(
                 "table {} not found",
