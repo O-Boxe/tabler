@@ -58,6 +58,25 @@ where
         &self,
         payload: DuplicateCustomTableRequest,
     ) -> Result<DuplicateCustomTableResponse, AppError> {
+        let transaction = self.table_service.begin_transaction().await?;
+        let result = self.duplicate_in_transaction(payload, &transaction).await;
+        match result {
+            Ok(response) => {
+                transaction.commit().await.map_err(AppError::from)?;
+                Ok(response)
+            }
+            Err(error) => {
+                transaction.rollback().await.map_err(AppError::from)?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn duplicate_in_transaction(
+        &self,
+        payload: DuplicateCustomTableRequest,
+        transaction: &sea_orm::DatabaseTransaction,
+    ) -> Result<DuplicateCustomTableResponse, AppError> {
         if payload.plural_name.trim().is_empty()
             || payload.singular_name.trim().is_empty()
         {
@@ -73,11 +92,11 @@ where
 
         let target = self
             .table_service
-            .create_table(CreateCustomTableRequest {
+            .create_table_in_transaction(CreateCustomTableRequest {
                 plural_name: payload.plural_name,
                 singular_name: payload.singular_name,
                 symbol: payload.symbol,
-            })
+            }, transaction)
             .await?;
 
         let source_fields = source.custom_fields.clone().unwrap_or_default();
@@ -99,7 +118,7 @@ where
 
             let created = self
                 .table_service
-                .create_field(
+                .create_field_in_transaction(
                     target.uuid,
                     CreateCustomFieldRequest {
                         name: field.name.clone(),
@@ -110,6 +129,7 @@ where
                         is_required: Some(field.is_required),
                         props: Some(props),
                     },
+                    transaction,
                 )
                 .await?;
 
@@ -127,13 +147,10 @@ where
             rewrite_references(&mut props, source.uuid, target.uuid, &field_uuid_map);
 
             self.table_service
-                .update_field(
+                .update_field_props_in_transaction(
                     *new_uuid,
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(props),
+                    props,
+                    transaction,
                 )
                 .await?;
         }
@@ -156,7 +173,7 @@ where
             .map_err(|error| AppError::Validation(error.to_string()))?;
 
         self.table_service
-            .update_relation_metadata(target.uuid, metadata_payload)
+            .update_relation_metadata_in_transaction(target.uuid, metadata_payload, transaction)
             .await?;
 
         let mut records_copied = 0_u64;
@@ -184,7 +201,7 @@ where
                     }
 
                     self.record_service
-                        .create_record(target.uuid, values)
+                        .create_record_in_transaction(target.uuid, values, transaction)
                         .await?;
                     records_copied += 1;
                 }
@@ -195,14 +212,12 @@ where
             }
         }
 
-        let table = self.table_service.get_table_with_fields(target.uuid).await?;
+        let table = self.table_service.get_table_with_fields_in_transaction(target.uuid, transaction).await?;
 
         Ok(DuplicateCustomTableResponse {
             table,
             records_copied,
-        })
-    }
-}
+        })}
 
 fn rewrite_references(
     value: &mut Value,
