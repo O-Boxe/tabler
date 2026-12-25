@@ -68,6 +68,12 @@ pub trait CustomTableRepository {
         uuid: Uuid,
     ) -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr>;
 
+    async fn find_field_by_uuid_in_tx(
+        &self,
+        transaction: &DatabaseTransaction,
+        uuid: Uuid,
+    ) -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr>;
+
     async fn create_field(
         &self,
         transaction: Option<&DatabaseTransaction>,
@@ -256,9 +262,15 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
         &self,
         uuid: Uuid,
     ) -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr> {
-        custom_table_fields::Entity::find_by_id(uuid)
-            .one(&self.db)
-            .await
+        custom_table_fields::Entity::find_by_id(uuid).one(&self.db).await
+    }
+
+    async fn find_field_by_uuid_in_tx(
+        &self,
+        transaction: &DatabaseTransaction,
+        uuid: Uuid,
+    ) -> Result<Option<custom_table_fields::Model>, sea_orm::DbErr> {
+        custom_table_fields::Entity::find_by_id(uuid).one(transaction).await
     }
 
     async fn create_field(
