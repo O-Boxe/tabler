@@ -29,6 +29,13 @@ use crate::portal_auth::handler::{create_password, invite_record};
 use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
 use crate::modules::handler::{execute_module_import, get_module_import, get_module_imports, preview_module_import, test_module_import};
+use crate::navigation::handler::{
+    create_navigation_group, delete_navigation_group, hide_custom_table,
+    list_hidden_custom_tables, list_navigation_group_sheets, list_navigation_group_tables,
+    list_navigation_groups, move_custom_table_to_group, move_dashboard_sheet_to_group,
+    show_custom_table, unlink_custom_table_from_group, unlink_dashboard_sheet_from_group,
+    update_navigation_group,
+};
 use crate::users::handler::{create_user, delete_user, get_user, get_users, update_user};
 
 pub fn create_routes(state: AppState) -> Router<AppState> {
@@ -41,6 +48,17 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/users", post(create_user));
 
     let private_routes = Router::new()
+        .route("/navigation/groups", get(list_navigation_groups).post(create_navigation_group))
+        .route("/navigation/groups/{group_uuid}", put(update_navigation_group).delete(delete_navigation_group))
+        .route("/navigation/hidden-tables", get(list_hidden_custom_tables))
+        .route("/navigation/tables/{table_uuid}/hide", post(hide_custom_table))
+        .route("/navigation/tables/{table_uuid}/show", delete(show_custom_table))
+        .route("/navigation/groups/{group_uuid}/tables", get(list_navigation_group_tables))
+        .route("/navigation/tables/{table_uuid}/move", put(move_custom_table_to_group))
+        .route("/navigation/groups/{group_uuid}/tables/{table_uuid}", delete(unlink_custom_table_from_group))
+        .route("/navigation/groups/{group_uuid}/sheets", get(list_navigation_group_sheets))
+        .route("/navigation/sheets/{sheet_uuid}/move", put(move_dashboard_sheet_to_group))
+        .route("/navigation/groups/{group_uuid}/sheets/{sheet_uuid}", delete(unlink_dashboard_sheet_from_group))
         .route("/modules/imports", get(get_module_imports))
         .route("/modules/imports/{uuid}", get(get_module_import))
         .route("/modules/imports/preview", post(preview_module_import))
