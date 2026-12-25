@@ -1,6 +1,7 @@
 use sea_orm::DatabaseConnection;
 
 use crate::modules::{import::ModuleImportService, import_repository::SeaOrmModuleImportRepository};
+use crate::navigation::{repository::NavigationRepository, service::NavigationService};
 
 use crate::{
     auth::{repository::SeaOrmAuthRepository, service::AuthService},
@@ -23,6 +24,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct AppState {
+    pub navigation_service: NavigationService,
     pub module_import_service: ModuleImportService<SeaOrmModuleImportRepository, SeaOrmCustomTableRepository>,
     pub db: DatabaseConnection,
     pub constant_service: ConstantService,
