@@ -24,7 +24,7 @@ use state::AppState;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
-    modules::import::ModuleImportService,
+    modules::{import::ModuleImportService, import_repository::SeaOrmModuleImportRepository},
     auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
     dashboard::{repository::DashboardRepository, services::{calculation::DashboardCalculationService, row::DashboardRowService, search::DashboardSearchService, sheet::DashboardSheetService, widget::DashboardWidgetService}},
     custom_tables::{
@@ -56,6 +56,12 @@ async fn main() {
     let user_service = UserService::new(user_repository);
 
     let custom_table_repository = SeaOrmCustomTableRepository::new(db.clone());
+    let module_import_repository = SeaOrmModuleImportRepository::new(db.clone());
+    let module_import_service = ModuleImportService::new(
+        module_import_repository,
+        CustomTableService::new(custom_table_repository.clone()),
+        CustomTableRecordService::new(custom_table_repository.clone()),
+    );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
         CustomTableRecordService::new(custom_table_repository.clone());
@@ -90,7 +96,7 @@ async fn main() {
     );
 
     let state = AppState {
-        module_import_service: ModuleImportService::new(),
+        module_import_service,
         constant_service: constants::service::ConstantService::new(constants::repository::ConstantRepository::new(db.clone())),
         db,
         auth,
