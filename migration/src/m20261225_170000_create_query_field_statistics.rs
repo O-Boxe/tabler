@@ -11,9 +11,11 @@ impl MigrationTrait for Migration {
             CREATE TABLE query_field_statistics (
                 table_uuid UUID NOT NULL,
                 field_uuid UUID NOT NULL,
+                field_type TEXT NOT NULL,
                 filter_type TEXT NOT NULL,
                 execution_count BIGINT NOT NULL DEFAULT 0,
                 total_duration_us BIGINT NOT NULL DEFAULT 0,
+                average_duration_us DOUBLE PRECISION NOT NULL DEFAULT 0,
                 max_duration_us BIGINT NOT NULL DEFAULT 0,
                 total_rows BIGINT NOT NULL DEFAULT 0,
                 last_executed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -23,6 +25,7 @@ impl MigrationTrait for Migration {
                     CHECK (
                         execution_count >= 0
                         AND total_duration_us >= 0
+                        AND average_duration_us >= 0
                         AND max_duration_us >= 0
                         AND total_rows >= 0
                     )
@@ -37,9 +40,7 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.get_connection().execute_unprepared(
-            r#"
-            DROP TABLE IF EXISTS query_field_statistics;
-            "#,
+            "DROP TABLE IF EXISTS query_field_statistics;",
         ).await?;
         Ok(())
     }
