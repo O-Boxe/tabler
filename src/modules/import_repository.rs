@@ -24,10 +24,22 @@ pub trait ModuleImportRepository: Send + Sync {
     async fn save_import_mappings(
         &self,
         transaction: &DatabaseTransaction,
+        import_uuid: Uuid,
         module_uuid: Uuid,
+        result: serde_json::Value,
         table_mappings: &[(Uuid, Uuid)],
         field_mappings: &[(Uuid, Uuid)],
-    ) -> Result<Uuid, sea_orm::DbErr>;
+    ) -> Result<(), sea_orm::DbErr>;
+
+    async fn find_imports(
+        &self,
+        module_uuid: Option<Uuid>,
+    ) -> Result<Vec<module_imports::Model>, sea_orm::DbErr>;
+
+    async fn find_import(
+        &self,
+        import_uuid: Uuid,
+    ) -> Result<Option<module_imports::Model>, sea_orm::DbErr>;
 }
 
 #[derive(Clone)]
@@ -81,15 +93,17 @@ impl ModuleImportRepository for SeaOrmModuleImportRepository {
     async fn save_import_mappings(
         &self,
         transaction: &DatabaseTransaction,
+        import_uuid: Uuid,
         module_uuid: Uuid,
+        result: serde_json::Value,
         table_mappings: &[(Uuid, Uuid)],
         field_mappings: &[(Uuid, Uuid)],
-    ) -> Result<Uuid, sea_orm::DbErr> {
-        let import_uuid = Uuid::new_v4();
+    ) -> Result<(), sea_orm::DbErr> {
         module_imports::ActiveModel {
             uuid: Set(import_uuid),
             module_uuid: Set(module_uuid),
             created_at: Set(Utc::now().fixed_offset()),
+            result: Set(sea_orm::prelude::Json(result)),
         }
         .insert(transaction)
         .await?;
@@ -116,7 +130,29 @@ impl ModuleImportRepository for SeaOrmModuleImportRepository {
             .await?;
         }
 
-        Ok(import_uuid)
+        Ok(())
+    }
+
+    async fn find_imports(
+        &self,
+        module_uuid: Option<Uuid>,
+    ) -> Result<Vec<module_imports::Model>, sea_orm::DbErr> {
+        let mut query = module_imports::Entity::find();
+        if let Some(module_uuid) = module_uuid {
+            query = query.filter(module_imports::Column::ModuleUuid.eq(module_uuid));
+        }
+        query
+            .order_by_desc(module_imports::Column::CreatedAt)
+            .order_by_desc(module_imports::Column::Uuid)
+            .all(&self.db)
+            .await
+    }
+
+    async fn find_import(
+        &self,
+        import_uuid: Uuid,
+    ) -> Result<Option<module_imports::Model>, sea_orm::DbErr> {
+        module_imports::Entity::find_by_id(import_uuid).one(&self.db).await
     }
 
 }
