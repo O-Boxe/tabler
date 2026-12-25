@@ -669,6 +669,21 @@ where
         .await
     }
 
+    /// Looks up a record by its id without treating a missing record as an error.
+    pub async fn find_record(
+        &self,
+        table_uuid: Uuid,
+        record_id: &str,
+    ) -> Result<Option<CustomTableRecordResponse>, AppError> {
+        let result = self.list_records_by_table(
+            table_uuid,
+            Some(serde_json::json!({ "id": record_id })),
+            Some(0),
+            Some(1),
+        ).await?;
+        Ok(result.records.into_iter().next())
+    }
+
     pub async fn get_record(
         &self,
         table_uuid: Uuid,
