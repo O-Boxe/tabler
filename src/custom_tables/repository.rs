@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set};
 use uuid::Uuid;
 
 use crate::entities::{custom_table_fields, custom_tables};
@@ -11,10 +11,19 @@ pub trait CustomTableRepository {
 
     async fn list_tables(&self) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr>;
 
-    async fn list_tables_in_tx(
+    async fn table_exists_by_slug_or_normalized_name(
         &self,
-        transaction: &DatabaseTransaction,
-    ) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr>;
+        transaction: Option<&DatabaseTransaction>,
+        slug: &str,
+        normalized_name: &str,
+    ) -> Result<bool, sea_orm::DbErr>;
+
+    async fn field_exists_by_normalized_name(
+        &self,
+        transaction: Option<&DatabaseTransaction>,
+        table_uuid: Uuid,
+        normalized_name: &str,
+    ) -> Result<bool, sea_orm::DbErr>;
 
     async fn find_table_by_uuid(
         &self,
@@ -132,11 +141,42 @@ impl CustomTableRepository for SeaOrmCustomTableRepository {
         custom_tables::Entity::find().all(&self.db).await
     }
 
-    async fn list_tables_in_tx(
+    async fn table_exists_by_slug_or_normalized_name(
         &self,
-        transaction: &DatabaseTransaction,
-    ) -> Result<Vec<custom_tables::Model>, sea_orm::DbErr> {
-        custom_tables::Entity::find().all(transaction).await
+        transaction: Option<&DatabaseTransaction>,
+        slug: &str,
+        normalized_name: &str,
+    ) -> Result<bool, sea_orm::DbErr> {
+        let query = custom_tables::Entity::find().filter(
+            Condition::any()
+                .add(custom_tables::Column::Slug.eq(slug))
+                .add(custom_tables::Column::NormalizedName.eq(normalized_name)),
+        );
+
+        let existing = match transaction {
+            Some(tx) => query.one(tx).await?,
+            None => query.one(&self.db).await?,
+        };
+
+        Ok(existing.is_some())
+    }
+
+    async fn field_exists_by_normalized_name(
+        &self,
+        transaction: Option<&DatabaseTransaction>,
+        table_uuid: Uuid,
+        normalized_name: &str,
+    ) -> Result<bool, sea_orm::DbErr> {
+        let query = custom_table_fields::Entity::find()
+            .filter(custom_table_fields::Column::TableUuid.eq(table_uuid))
+            .filter(custom_table_fields::Column::NormalizedName.eq(normalized_name));
+
+        let existing = match transaction {
+            Some(tx) => query.one(tx).await?,
+            None => query.one(&self.db).await?,
+        };
+
+        Ok(existing.is_some())
     }
 
     async fn find_table_by_uuid(
