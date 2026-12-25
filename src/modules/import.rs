@@ -271,7 +271,6 @@ where
         let transaction = self.table_service.begin_transaction().await?;
         let mut results = Vec::with_capacity(definition.operations.len());
         let mut resolved_tables: HashMap<Uuid, Uuid> = HashMap::new();
-        let mut resolved_fields: HashMap<Uuid, Uuid> = HashMap::new();
 
         for (index, operation) in definition.operations.iter().enumerate() {
             let savepoint = format!("module_import_test_{index}");
@@ -280,6 +279,7 @@ where
                 format!("SAVEPOINT {savepoint}"),
             )).await.map_err(AppError::from)?;
 
+            let mut attempted_action = preview_action_for_operation(&preview, operation);
             let operation_result: Result<PreviewAction, AppError> = async {
                 match operation {
                     ModuleImportOperationDto::CreateCustomTable(data) => {
@@ -287,6 +287,7 @@ where
                             .find(|table| table.original_table_uuid == data.uuid)
                             .ok_or_else(|| procedure_error(index, "table is missing from preview"))?;
 
+                        attempted_action = table_preview.action;
                         match table_preview.action {
                             PreviewAction::Ignored => Ok(PreviewAction::Ignored),
                             PreviewAction::Create => {
@@ -334,13 +335,13 @@ where
                             .or(table_preview.target_table_uuid)
                             .ok_or_else(|| procedure_error(index, "target table was not created or resolved"))?;
 
+                        attempted_action = field_preview.action;
                         match field_preview.action {
                             PreviewAction::Ignored => Ok(PreviewAction::Ignored),
                             PreviewAction::Create => {
                                 let field = self.table_service.create_field_in_transaction(
                                     target_table_uuid, data.field.clone(), &transaction,
                                 ).await?;
-                                resolved_fields.insert(data.uuid, field.uuid);
                                 Ok(PreviewAction::Create)
                             }
                             PreviewAction::Update => {
@@ -355,13 +356,11 @@ where
                                     data.field.props.clone(),
                                     Some(&transaction),
                                 ).await?;
-                                resolved_fields.insert(data.uuid, target_field_uuid);
                                 Ok(PreviewAction::Update)
                             }
                             PreviewAction::Unchanged => {
                                 let target_field_uuid = field_preview.target_field_uuid
                                     .ok_or_else(|| procedure_error(index, "preview has no target field UUID"))?;
-                                resolved_fields.insert(data.uuid, target_field_uuid);
                                 Ok(PreviewAction::Unchanged)
                             }
                         }
@@ -390,6 +389,7 @@ where
 
                         match existing {
                             None => {
+                                attempted_action = PreviewAction::Create;
                                 self.record_service.create_record_in_transaction(
                                     target_table_uuid,
                                     Value::Object(data.values.clone()),
@@ -398,9 +398,11 @@ where
                                 Ok(PreviewAction::Create)
                             }
                             Some(existing) => {
+                                attempted_action = PreviewAction::Update;
                                 let incoming = without_id(&Value::Object(data.values.clone()));
                                 let current = without_id(&existing.values);
                                 if incoming == current {
+                                    attempted_action = PreviewAction::Unchanged;
                                     Ok(PreviewAction::Unchanged)
                                 } else {
                                     let id = record_id.expect("existing record requires an id");
@@ -444,7 +446,7 @@ where
                     results.push(ImportOperationTestResult {
                         operation_index: index + 1,
                         operation: operation_name(operation),
-                        action: preview_action_for_operation(&preview, operation),
+                        action: attempted_action,
                         success: false,
                         error: Some(error.to_string()),
                     });
