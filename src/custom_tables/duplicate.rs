@@ -96,7 +96,8 @@ impl<R: CustomTableRepository> CustomTableDuplicateService<R> {
 
         // Les références à des champs déclarés plus tard sont réécrites après
         // que toute la correspondance UUID source -> destination est connue.
-        for (created, field_type, mut props) in &created_fields {
+        for (created, field_type, stored_props) in &created_fields {
+            let mut props = stored_props.clone();
             rewrite_references(&mut props, source.uuid, target.uuid, &field_uuid_map);
             let column = sanitize_identifier(&created.normalized_name);
             let sql_type = field_type.postgres_sql_type(&props)
