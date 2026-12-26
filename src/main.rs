@@ -20,7 +20,7 @@ mod roles;
 
 use std::net::SocketAddr;
 
-use axum::http::{header, HeaderValue, Method};
+use axum::http::{header, HeaderName, HeaderValue, Method};
 use sea_orm::Database;
 use state::AppState;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -141,7 +141,12 @@ async fn main() {
             Method::DELETE,
             Method::OPTIONS,
         ])
-        .allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::AUTHORIZATION]);
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            header::AUTHORIZATION,
+            HeaderName::from_static("x-portal-context"),
+        ]);
 
     let app = routes::create_routes(state.clone())
         .with_state(state)
