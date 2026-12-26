@@ -66,11 +66,11 @@ async fn main() {
     let module_import_service = ModuleImportService::new(
         module_import_repository,
         CustomTableService::new(custom_table_repository.clone()),
-        CustomTableRecordService::new(custom_table_repository.clone()),
+        CustomTableRecordService::new(custom_table_repository.clone(), query_statistics_service.clone()),
     );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
-        CustomTableRecordService::new(custom_table_repository.clone());
+        CustomTableRecordService::new(custom_table_repository.clone(), query_statistics_service.clone());
     let import_service = ImportService::new(custom_table_repository.clone(), custom_table_record_service.clone());
     let custom_table_duplicate_service = CustomTableDuplicateService::new(custom_table_service.clone(), custom_table_record_service.clone());
     let export_service = ExportService::new(custom_table_repository.clone(), custom_table_record_service.clone());
