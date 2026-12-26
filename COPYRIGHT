@@ -1,7 +1,10 @@
 Tabler ERP - Copyright and attribution
 ==================================
 
-Copyright (C) 2026 Tabler ERP
+Copyright (C) 2026 Hamza Toutouh
+
+Original Tabler ERP software developed by Hamza Toutouh
+Independent developer operating under the trade name BlackHole Web.
 
 Unless a file states otherwise, the original Tabler ERP source code is made
 available under the GNU Affero General Public License, version 3.0 only
@@ -16,7 +19,7 @@ copyright and license notices must be preserved. See THIRD-PARTY-NOTICES.md
 (if present) and the relevant dependency metadata.
 
 Official project information:
-- Repository - Frontend: [https://github.com/O-Boxe/tabler.git](https://github.com/O-Boxe/tabler.git)
+- Repository - Frontend: [https://github.com/O-Boxe/tabler-app.git](https://github.com/O-Boxe/tabler-app.git)
 - Repository - Backend: [https://github.com/O-Boxe/tabler.git](https://github.com/O-Boxe/tabler.git)
 - Website: [blackhole-web.com](https://blackhole-web.com/)
 - Contact: hamza.toutouh@blackhole-web.com

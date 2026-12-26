@@ -10,10 +10,6 @@ The original Tabler ERP application is intended to be licensed under
 The complete license text is published by the Free Software Foundation:
 https://www.gnu.org/licenses/agpl-3.0.html
 
-The repository's `LICENSE` file is currently a pointer to the canonical
-license text. Before publishing a release, replace it with the complete,
-unmodified AGPL-3.0 text.
-
 ## What AGPL means
 
 AGPL is an OSI-approved Open Source license. It permits commercial use,

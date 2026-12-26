@@ -9,7 +9,7 @@ claims of affiliation. It is separate from the software copyright license.
 
 The original Tabler ERP project is maintained by:
 
-- Official Repository - Frontend: [https://github.com/O-Boxe/tabler.git](https://github.com/O-Boxe/tabler.git)
+- Official Repository - Frontend: [https://github.com/O-Boxe/tabler-app.git](https://github.com/O-Boxe/tabler-app.git)
 - Official Repository - Backend: [https://github.com/O-Boxe/tabler.git](https://github.com/O-Boxe/tabler.git)
 - Official Website: [blackhole-web.com](https://blackhole-web.com/)
 - Official Contact: hamza.toutouh@blackhole-web.com
