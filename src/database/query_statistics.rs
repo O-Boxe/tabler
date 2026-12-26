@@ -92,7 +92,6 @@ impl QueryStatisticsService {
             FROM query_field_statistics AS statistics
             LEFT JOIN custom_table_fields AS fields
                 ON fields.uuid = statistics.field_uuid
-                AND fields.table_uuid = statistics.table_uuid
             WHERE statistics.table_uuid = $1
             ORDER BY statistics.execution_count DESC, statistics.average_duration_us DESC
             "#,
