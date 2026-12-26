@@ -738,6 +738,7 @@ where
         role_filter: Option<Value>,
         offset: Option<u64>,
         limit: Option<u64>,
+        statistics: &crate::database::query_statistics::QueryStatisticsService,
     ) -> Result<CustomTableRecordsResponse, AppError> {
         let filters = match (request_filter, role_filter) {
             (Some(request), Some(role)) => Some(serde_json::json!({
@@ -748,8 +749,26 @@ where
             (None, None) => None,
         };
 
-        self.list_records_by_table(table_uuid, filters, offset, limit)
+        let mut measurement = statistics.start();
+
+        // Enregistre les champs filtrés avec leur type d'opérateur.
+        if let Some(filter) = filters.as_ref() {
+            let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+            collect_query_filter_statistics(
+                table_uuid,
+                &fields,
+                filter,
+                &mut measurement,
+            )?;
+        }
+
+        let result = self.list_records_by_table(table_uuid, filters, offset, limit).await?;
+        statistics
+            .end(measurement, result.records.len() as u64)
             .await
+            .map_err(AppError::from)?;
+
+        Ok(result)
     }
 
     async fn ensure_record_matches_filter<C: ConnectionTrait + Sync>(
@@ -1651,6 +1670,936 @@ const MAX_RELATION_FILTER_DEPTH: usize = 7;
 struct RelatedTableFilterContext {
     table_name: String,
     fields: Vec<custom_table_fields::Model>,
+}
+
+fn collect_query_filter_statistics(
+    table_uuid: Uuid,
+    fields: &[custom_table_fields::Model],
+    filter: &Value,
+    measurement: &mut crate::database::query_statistics::QueryMeasurement,
+) -> Result<(), AppError> {
+    let filter = normalize_filter_expression(filter);
+    let object = filter
+        .as_object()
+        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
+
+    for logical_operator in ["$and", "$or"] {
+        if let Some(children) = object.get(logical_operator) {
+            let children = children.as_array().ok_or_else(|| {
+                AppError::Validation(format!("{logical_operator} must be an array"))
+            })?;
+            for child in children {
+                collect_query_filter_statistics(table_uuid, fields, child, measurement)?;
+            }
+            return Ok(());
+        }
+    }
+
+    if let Some(child) = object.get("$not") {
+        return collect_query_filter_statistics(table_uuid, fields, child, measurement);
+    }
+
+    for (key, condition) in object {
+        if key.starts_with('
+    if let Some(inner) = filter.get("$filters") {
+        return inner;
+    }
+    filter
+}
+
+fn build_sql_filter_expression(
+    fields: &[custom_table_fields::Model],
+    filter: &Value,
+    relation_contexts: &HashMap<Uuid, RelatedTableFilterContext>,
+    table_name: &str,
+    depth: usize,
+) -> Result<String, AppError> {
+    let filter = normalize_filter_expression(filter);
+    let object = filter
+        .as_object()
+        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
+
+    if let Some(and_filters) = object.get("$and") {
+        let filters = and_filters
+            .as_array()
+            .ok_or_else(|| AppError::Validation("$and must be an array".to_string()))?;
+
+        let clauses = filters
+            .iter()
+            .map(|child| {
+                build_sql_filter_expression(fields, child, relation_contexts, table_name, depth)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        return Ok(format!("({})", clauses.join(" AND ")));
+    }
+
+    if let Some(or_filters) = object.get("$or") {
+        let filters = or_filters
+            .as_array()
+            .ok_or_else(|| AppError::Validation("$or must be an array".to_string()))?;
+
+        let clauses = filters
+            .iter()
+            .map(|child| {
+                build_sql_filter_expression(fields, child, relation_contexts, table_name, depth)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        return Ok(format!("({})", clauses.join(" OR ")));
+    }
+
+    if let Some(not_filter) = object.get("$not") {
+        let clause =
+            build_sql_filter_expression(fields, not_filter, relation_contexts, table_name, depth)?;
+
+        return Ok(format!("NOT ({clause})"));
+    }
+
+    let mut clauses = Vec::new();
+
+    for (field_key, raw_condition) in object {
+        if field_key.starts_with('$') {
+            continue;
+        }
+
+        let field = find_field_by_key(fields, field_key)?;
+
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+
+        // Relation imbriquée : on descend dans la table liée.
+        if matches!(
+            field_type,
+            FieldType::Relation | FieldType::RelationMultiple
+        ) && raw_condition.is_object()
+            && !is_relation_operator_object(raw_condition)
+        {
+            let context = relation_contexts.get(&field.uuid).ok_or_else(|| {
+                AppError::Validation(format!(
+                    "related-field filters are not available for relation '{}'",
+                    field.name
+                ))
+            })?;
+
+            let related_alias = format!("related_record_{depth}");
+            let link_alias = format!("relation_link_{depth}");
+
+            let related_filter = build_sql_filter_expression(
+                &context.fields,
+                raw_condition,
+                relation_contexts,
+                &related_alias,
+                depth + 1,
+            )?;
+
+            let relation_sql = if field_type == FieldType::Relation {
+                let source_column = sanitize_sql_identifier(&field.normalized_name);
+
+                format!(
+                    "EXISTS (
+                        SELECT 1
+                        FROM {} AS {related_alias}
+                        WHERE {related_alias}.id::BIGINT =
+                            {table_name}.{source_column}
+                        AND {related_filter}
+                    )",
+                    context.table_name
+                )
+            } else {
+                format!(
+                    "EXISTS (
+                        SELECT 1
+                        FROM relation_multiple_values AS {link_alias}
+                        JOIN {} AS {related_alias}
+                            ON {related_alias}.id::BIGINT =
+                               {link_alias}.related_record_id
+                        WHERE {link_alias}.field_uuid = '{}'
+                          AND {link_alias}.source_record_id =
+                              {table_name}.id::BIGINT
+                          AND {related_filter}
+                    )",
+                    context.table_name, field.uuid
+                )
+            };
+
+            clauses.push(relation_sql);
+            continue;
+        }
+
+        let column_name = sanitize_sql_identifier(&field.normalized_name);
+
+        let definition = resolve_field_definition(field_type.as_str())
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+
+        let clause = if let Some(operators) = raw_condition.as_object() {
+            let sub_clauses = operators
+                .iter()
+                .map(|(operator_name, expected_value)| {
+                    let normalized_operator =
+                        operator_name.strip_prefix('$').unwrap_or(operator_name);
+
+                    let operator = FieldFilterOperator::from_str(normalized_operator)
+                        .map_err(|err| AppError::Validation(err.to_string()))?;
+
+                    if field_type == FieldType::RelationMultiple {
+                        return build_relation_multiple_sql_filter(
+                            field,
+                            table_name,
+                            operator,
+                            expected_value,
+                            depth,
+                        );
+                    }
+
+                    let sql = definition
+                        .build_sql_filter(&column_name, operator, expected_value)
+                        .map_err(|err| AppError::Validation(err.to_string()))?;
+
+                    Ok(qualify_sql_column(&sql, &column_name, table_name))
+                })
+                .collect::<Result<Vec<_>, AppError>>()?;
+
+            format!("({})", sub_clauses.join(" AND "))
+        } else {
+            if field_type == FieldType::RelationMultiple {
+                return Err(AppError::Validation(
+                    "relation_multiple filters require contains or in".to_string(),
+                ));
+            }
+
+            let sql = definition
+                .build_sql_filter(&column_name, FieldFilterOperator::Eq, raw_condition)
+                .map_err(|err| AppError::Validation(err.to_string()))?;
+
+            qualify_sql_column(&sql, &column_name, table_name)
+        };
+
+        clauses.push(clause);
+    }
+
+    Ok(if clauses.is_empty() {
+        "TRUE".to_string()
+    } else {
+        format!("({})", clauses.join(" AND "))
+    })
+}
+
+fn find_field_by_key<'a>(
+    fields: &'a [custom_table_fields::Model],
+    field_key: &str,
+) -> Result<&'a custom_table_fields::Model, AppError> {
+    let field_key = field_key.strip_prefix("bind:").unwrap_or(field_key);
+
+    let field_key =
+        validate_field_name(field_key).map_err(|error| AppError::Validation(error.to_string()))?;
+
+    fields
+        .iter()
+        .find(|field| {
+            field.uuid.to_string() == field_key
+                || field.name == field_key
+                || field.normalized_name == field_key
+        })
+        .ok_or_else(|| AppError::Validation(format!("field '{}' not found in table", field_key)))
+}
+
+fn is_relation_operator_object(condition: &Value) -> bool {
+    condition.as_object().is_some_and(|operators| {
+        !operators.is_empty()
+            && operators.keys().all(|key| {
+                FieldFilterOperator::from_str(key.strip_prefix('$').unwrap_or(key)).is_ok()
+            })
+    })
+}
+
+fn collect_nested_relation_filter_ids(
+    fields: &[custom_table_fields::Model],
+    filter: &Value,
+) -> Result<HashSet<Uuid>, AppError> {
+    let filter = normalize_filter_expression(filter);
+    let object = filter
+        .as_object()
+        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
+    let mut relation_ids = HashSet::new();
+
+    for logical_operator in ["$and", "$or"] {
+        if let Some(filters) = object.get(logical_operator) {
+            let filters = filters.as_array().ok_or_else(|| {
+                AppError::Validation(format!("{logical_operator} must be an array"))
+            })?;
+            for child in filters {
+                relation_ids.extend(collect_nested_relation_filter_ids(fields, child)?);
+            }
+            return Ok(relation_ids);
+        }
+    }
+
+    if let Some(not_filter) = object.get("$not") {
+        return collect_nested_relation_filter_ids(fields, not_filter);
+    }
+
+    for (field_key, condition) in object {
+        if field_key.starts_with('$') {
+            continue;
+        }
+        let field = find_field_by_key(fields, field_key)?;
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        if matches!(
+            field_type,
+            FieldType::Relation | FieldType::RelationMultiple
+        ) && condition.is_object()
+            && !is_relation_operator_object(condition)
+        {
+            relation_ids.insert(field.uuid);
+        }
+    }
+
+    Ok(relation_ids)
+}
+
+fn build_relation_multiple_sql_filter(
+    field: &custom_table_fields::Model,
+    table_name: &str,
+    operator: FieldFilterOperator,
+    expected: &Value,
+    depth: usize,
+) -> Result<String, AppError> {
+    let field_uuid = field.uuid;
+    let link_alias = format!("relation_link_filter_{depth}");
+
+    let condition = match operator {
+        FieldFilterOperator::Contains => {
+            let id = expected.as_i64().filter(|id| *id > 0).ok_or_else(|| {
+                AppError::Validation("contains requires a positive record ID".to_string())
+            })?;
+
+            format!("{link_alias}.related_record_id = {id}")
+        }
+        FieldFilterOperator::In => {
+            let ids = expected
+                .as_array()
+                .ok_or_else(|| AppError::Validation("in filter requires an array".to_string()))?
+                .iter()
+                .map(|value| {
+                    value.as_i64().filter(|id| *id > 0).ok_or_else(|| {
+                        AppError::Validation(
+                            "in filter values must be positive integers".to_string(),
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+
+            if ids.is_empty() {
+                return Ok("FALSE".to_string());
+            }
+
+            format!(
+                "{link_alias}.related_record_id IN ({})",
+                ids.iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+        _ => {
+            return Err(AppError::Validation(format!(
+                "operator {} is not supported for relation_multiple filters",
+                operator.as_str()
+            )))
+        }
+    };
+
+    Ok(format!(
+        "EXISTS (
+            SELECT 1
+            FROM relation_multiple_values AS {link_alias}
+            WHERE {link_alias}.field_uuid = '{field_uuid}'
+              AND {link_alias}.source_record_id = {table_name}.id::BIGINT
+              AND {condition}
+        )"
+    ))
+}
+
+fn validate_allowed_field_key(value: &str) -> Result<String, AppError> {
+    validate_field_name(value).map_err(|err| AppError::Validation(err.to_string()))
+}
+
+async fn replace_relation_multiple_links<C: ConnectionTrait + Sync>(
+    connection: &C,
+    field_uuid: Uuid,
+    source_record_id: i64,
+    value: &Value,
+) -> Result<(), AppError> {
+    let delete_sql = format!(
+        "DELETE FROM relation_multiple_values \
+         WHERE field_uuid = '{field_uuid}' AND source_record_id = {source_record_id}"
+    );
+    connection
+        .execute(Statement::from_string(
+            DatabaseBackend::Postgres,
+            delete_sql,
+        ))
+        .await
+        .map_err(AppError::from)?;
+
+    let Some(related_ids) = value.as_array() else {
+        if value.is_null() {
+            return Ok(());
+        }
+        return Err(AppError::Validation(
+            "relation_multiple value must be an array or null".to_string(),
+        ));
+    };
+    if related_ids.is_empty() {
+        return Ok(());
+    }
+
+    let values = related_ids
+        .iter()
+        .enumerate()
+        .map(|(position, value)| {
+            let related_id = value.as_i64().filter(|id| *id > 0).ok_or_else(|| {
+                AppError::Validation(
+                    "relation_multiple values must be positive integers".to_string(),
+                )
+            })?;
+            let position = i32::try_from(position).map_err(|_| {
+                AppError::Validation("too many relation_multiple values".to_string())
+            })?;
+            Ok(format!(
+                "('{field_uuid}', {source_record_id}, {related_id}, {position})"
+            ))
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let insert_sql = format!(
+        "INSERT INTO relation_multiple_values \
+         (field_uuid, source_record_id, related_record_id, position) VALUES {}",
+        values.join(", ")
+    );
+    connection
+        .execute(Statement::from_string(
+            DatabaseBackend::Postgres,
+            insert_sql,
+        ))
+        .await
+        .map_err(AppError::from)?;
+
+    Ok(())
+}
+
+async fn delete_relation_multiple_links_for_fields<C: ConnectionTrait + Sync>(
+    connection: &C,
+    fields: &[custom_table_fields::Model],
+    source_record_id: Option<i64>,
+) -> Result<(), AppError> {
+    let mut relation_field_ids = Vec::new();
+    for field in fields {
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        if field_type == FieldType::RelationMultiple {
+            relation_field_ids.push(format!("'{}'", field.uuid));
+        }
+    }
+    if relation_field_ids.is_empty() {
+        return Ok(());
+    }
+
+    let source_clause = source_record_id
+        .map(|id| format!(" AND source_record_id = {id}"))
+        .unwrap_or_default();
+    let sql = format!(
+        "DELETE FROM relation_multiple_values \
+         WHERE field_uuid IN ({}){source_clause}",
+        relation_field_ids.join(", ")
+    );
+    connection
+        .execute(Statement::from_string(DatabaseBackend::Postgres, sql))
+        .await
+        .map_err(AppError::from)?;
+
+    Ok(())
+}
+
+fn parse_record_id(record_id: &str) -> Result<i64, AppError> {
+    record_id
+        .parse::<i64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| AppError::Validation("record id must be a positive integer".to_string()))
+}
+
+fn calculate_record_fields(
+    fields: &[custom_table_fields::Model],
+    values: &mut serde_json::Map<String, Value>,
+) -> Result<(), AppError> {
+    let mut resolved = HashSet::new();
+    let mut resolving = HashSet::new();
+
+    for field in fields {
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        if field_type == FieldType::Calculation {
+            resolve_calculation_field(
+                &field.normalized_name,
+                fields,
+                values,
+                &mut resolved,
+                &mut resolving,
+            )?;
+        }
+    }
+
+    Ok(())
+}
+
+fn resolve_calculation_field(
+    field_name: &str,
+    fields: &[custom_table_fields::Model],
+    values: &mut serde_json::Map<String, Value>,
+    resolved: &mut HashSet<String>,
+    resolving: &mut HashSet<String>,
+) -> Result<(), AppError> {
+    if resolved.contains(field_name) {
+        return Ok(());
+    }
+    if !resolving.insert(field_name.to_string()) {
+        return Err(AppError::Validation(format!(
+            "circular calculation dependency involving field '{}'",
+            field_name
+        )));
+    }
+
+    let field = fields
+        .iter()
+        .find(|field| field.normalized_name == field_name)
+        .ok_or_else(|| {
+            AppError::Validation(format!("calculation field '{}' was not found", field_name))
+        })?;
+    let field_type = FieldType::from_str(&field.r#type)
+        .map_err(|error| AppError::Validation(error.to_string()))?;
+    field_type
+        .validate_props(&field.props)
+        .map_err(|error| AppError::Validation(error.to_string()))?;
+
+    let left_name = crate::custom_tables::field_types::calculation::required_field_name(
+        &field.props,
+        "left_field",
+    )
+    .map_err(|error| AppError::Validation(error.to_string()))?;
+    let right_name = crate::custom_tables::field_types::calculation::required_field_name(
+        &field.props,
+        "right_field",
+    )
+    .map_err(|error| AppError::Validation(error.to_string()))?;
+
+    for operand_name in [left_name, right_name] {
+        let operand = fields
+            .iter()
+            .find(|candidate| candidate.normalized_name == operand_name)
+            .ok_or_else(|| {
+                AppError::Validation(format!(
+                    "calculation field '{}' references unknown field '{}'",
+                    field_name, operand_name
+                ))
+            })?;
+        let operand_type = FieldType::from_str(&operand.r#type)
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+        match operand_type {
+            FieldType::Number | FieldType::Decimal | FieldType::Id => {}
+            FieldType::Calculation => {
+                resolve_calculation_field(operand_name, fields, values, resolved, resolving)?
+            }
+            _ => {
+                return Err(AppError::Validation(format!(
+                    "calculation operand '{}' must be a number, decimal, id, or calculation field",
+                    operand_name
+                )))
+            }
+        }
+    }
+
+    let right_max = fields
+        .iter()
+        .find(|candidate| candidate.normalized_name == right_name)
+        .and_then(|operand| operand.props.get("max"))
+        .and_then(Value::as_f64);
+    let result = crate::custom_tables::field_types::calculation::calculate_value(
+        &field.props,
+        values.get(left_name),
+        values.get(right_name),
+        right_max,
+    )
+    .map_err(|error| AppError::Validation(error.to_string()))?;
+    values.insert(field.normalized_name.clone(), result);
+    resolving.remove(field_name);
+    resolved.insert(field_name.to_string());
+
+    Ok(())
+}
+
+fn parse_sql_value_for_field(
+    field: &custom_table_fields::Model,
+    raw: &str,
+) -> Result<Value, AppError> {
+    let field_type = FieldType::from_str(&field.r#type).unwrap_or(FieldType::Text);
+
+    Ok(match field_type {
+        FieldType::Boolean => raw
+            .parse::<bool>()
+            .map(serde_json::Value::Bool)
+            .unwrap_or(serde_json::Value::Null),
+        FieldType::Number | FieldType::Decimal | FieldType::Calculation => raw
+            .parse::<f64>()
+            .map(|value| {
+                let number =
+                    if value.fract() == 0.0 && value >= i64::MIN as f64 && value <= i64::MAX as f64
+                    {
+                        serde_json::Number::from(value as i64)
+                    } else {
+                        serde_json::Number::from_f64(value).unwrap_or(serde_json::Number::from(0))
+                    };
+                serde_json::Value::Number(number)
+            })
+            .unwrap_or(serde_json::Value::Null),
+        FieldType::Id => raw
+            .parse::<i64>()
+            .map(serde_json::Number::from)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
+        FieldType::CreatedAt | FieldType::UpdatedAt => {
+            let timestamp = chrono::DateTime::parse_from_rfc3339(raw)
+                .or_else(|_| chrono::DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f%#z"));
+            timestamp
+                .map(|value| {
+                    Value::String(value.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+                })
+                .map_err(|error| {
+                    AppError::Validation(format!(
+                        "database returned an invalid timestamp value: {error}"
+                    ))
+                })?
+        }
+        FieldType::Date
+        | FieldType::DateTime
+        | FieldType::Text
+        | FieldType::Select
+        | FieldType::Uuid
+        | FieldType::Role => Value::String(raw.to_string()),
+        FieldType::Relation => raw
+            .parse::<i64>()
+            .map(serde_json::Number::from)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
+        FieldType::MultiSelect | FieldType::Json | FieldType::RelationMultiple => {
+            serde_json::from_str(raw).unwrap_or(Value::Null)
+        }
+    })
+}
+
+fn escape_sql_string(value: &str) -> String {
+    value.replace("'", "''")
+}
+
+fn sanitize_sql_identifier(value: &str) -> String {
+    let cleaned = value
+        .trim()
+        .chars()
+        .map(|ch| match ch {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' => ch,
+            _ => '_',
+        })
+        .collect::<String>();
+
+    let trimmed = cleaned.trim_matches('_');
+    if trimmed.is_empty() {
+        "value".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn sql_literal_for_value(value: &Value) -> Result<String, AppError> {
+    match value {
+        Value::Null => Ok("NULL".to_string()),
+        Value::Bool(v) => Ok(v.to_string()),
+        Value::Number(v) => Ok(v.to_string()),
+        Value::String(v) => Ok(format!("'{}'", escape_sql_string(v))),
+        Value::Array(values) => {
+            let items = values
+                .iter()
+                .map(sql_literal_for_value)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(format!("({})", items.join(", ")))
+        }
+        Value::Object(_) => Err(AppError::Validation(
+            "JSON objects are not supported in filter literals".to_string(),
+        )),
+    }
+}
+
+fn sql_literal_for_field_value(field_type: FieldType, value: &Value) -> Result<String, AppError> {
+    if value.is_null() {
+        return Ok("NULL".to_string());
+    }
+
+    if matches!(
+        field_type,
+        FieldType::Json | FieldType::MultiSelect | FieldType::RelationMultiple
+    ) {
+        let json = serde_json::to_string(value).map_err(|err| {
+            AppError::Validation(format!("could not serialize JSON field: {err}"))
+        })?;
+        return Ok(format!("'{}'::JSONB", escape_sql_string(&json)));
+    }
+
+    sql_literal_for_value(value)
+}
+
+fn validate_record_against_fields(
+    payload: &serde_json::Value,
+    fields: &[custom_table_fields::Model],
+    require_all_fields: bool,
+) -> Result<(), AppError> {
+    let obj = payload
+        .as_object()
+        .ok_or_else(|| AppError::Validation("record payload must be a JSON object".to_string()))?;
+
+    for field in fields {
+        let name = field.normalized_name.clone();
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        if field.normalized_name == "id" || field_type == FieldType::Id {
+            continue;
+        }
+
+        let value = obj.get(&name).or_else(|| obj.get(&field.name));
+
+        if let Some(value) = value {
+            if field.is_required && value.is_null() {
+                return Err(AppError::Validation(format!(
+                    "field '{}' cannot be null",
+                    field.name
+                )));
+            }
+            let props = field.props.clone();
+            field_type
+                .validate_value(value, &props)
+                .map_err(|err| AppError::Validation(err.to_string()))?;
+        } else if field.is_required
+            && require_all_fields
+            && !matches!(field_type, FieldType::CreatedAt | FieldType::UpdatedAt)
+        {
+            return Err(AppError::Validation(format!(
+                "missing required field '{}' for table record",
+                field.name
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn record_from_row(
+    fields: &[custom_table_fields::Model],
+    table_uuid: Uuid,
+    row: &sea_orm::QueryResult,
+) -> Result<CustomTableRecordResponse, AppError> {
+    let mut object = serde_json::Map::new();
+
+    for field in fields {
+        let column_name = sanitize_sql_identifier(&field.normalized_name);
+        let raw: Option<String> = row.try_get("", &column_name).map_err(AppError::from)?;
+        let value = raw
+            .map(|raw| parse_sql_value_for_field(&field, &raw))
+            .transpose()?
+            .unwrap_or(serde_json::Value::Null);
+
+        object.insert(field.normalized_name.clone(), value);
+    }
+
+    let id = object.get("id").cloned().ok_or_else(|| {
+        AppError::Database(sea_orm::DbErr::Custom(
+            "record query returned no id column".to_string(),
+        ))
+    })?;
+
+    Ok(CustomTableRecordResponse {
+        id,
+        table_uuid,
+        values: serde_json::Value::Object(object),
+    })
+}
+
+fn qualify_sql_column(sql: &str, column_name: &str, table_name: &str) -> String {
+    let mut result = String::with_capacity(sql.len() + table_name.len());
+    let mut chars = sql.chars().peekable();
+    let mut inside_string = false;
+
+    while let Some(ch) = chars.next() {
+        if ch == '\'' {
+            result.push(ch);
+
+            // Gérer les apostrophes échappées SQL ('')
+            if inside_string && chars.peek() == Some(&'\'') {
+                result.push(chars.next().unwrap());
+                continue;
+            }
+
+            inside_string = !inside_string;
+            continue;
+        }
+
+        if !inside_string
+            && (ch.is_ascii_lowercase()
+                || ch.is_ascii_uppercase()
+                || ch.is_ascii_digit()
+                || ch == '_')
+        {
+            let mut identifier = String::from(ch);
+
+            while let Some(next) = chars.peek() {
+                if next.is_ascii_lowercase()
+                    || next.is_ascii_uppercase()
+                    || next.is_ascii_digit()
+                    || *next == '_'
+                {
+                    identifier.push(chars.next().unwrap());
+                } else {
+                    break;
+                }
+            }
+
+            if identifier == column_name {
+                result.push_str(table_name);
+                result.push('.');
+            }
+
+            result.push_str(&identifier);
+        } else {
+            result.push(ch);
+        }
+    }
+
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use serde_json::json;
+
+    fn field(name: &str, field_type: &str, props: Value) -> custom_table_fields::Model {
+        custom_table_fields::Model {
+            uuid: Uuid::new_v4(),
+            table_uuid: Uuid::new_v4(),
+            name: name.to_string(),
+            normalized_name: name.to_string(),
+            r#type: field_type.to_string(),
+            is_unique: false,
+            is_required: false,
+            props,
+            created_at: Utc::now().fixed_offset(),
+            updated_at: Utc::now().fixed_offset(),
+        }
+    }
+
+    #[test]
+    fn calculation_fields_resolve_dependencies_before_their_consumers() {
+        let fields = vec![
+            field(
+                "total",
+                "calculation",
+                json!({
+                    "left_field": "subtotal",
+                    "right_field": "shipping",
+                    "operation": "add"
+                }),
+            ),
+            field(
+                "subtotal",
+                "calculation",
+                json!({
+                    "left_field": "price",
+                    "right_field": "quantity",
+                    "operation": "multiply"
+                }),
+            ),
+            field("price", "number", json!({})),
+            field("quantity", "number", json!({})),
+            field("shipping", "number", json!({})),
+        ];
+        let mut values = json!({
+            "price": 10,
+            "shipping": 3
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        calculate_record_fields(&fields, &mut values).unwrap();
+
+        assert_eq!(values.get("subtotal"), Some(&json!(0.0)));
+        assert_eq!(values.get("total"), Some(&json!(3.0)));
+    }
+
+    #[test]
+    fn calculation_fields_reject_circular_dependencies() {
+        let fields = vec![
+            field(
+                "first",
+                "calculation",
+                json!({
+                    "left_field": "second",
+                    "right_field": "amount",
+                    "operation": "add"
+                }),
+            ),
+            field(
+                "second",
+                "calculation",
+                json!({
+                    "left_field": "first",
+                    "right_field": "amount",
+                    "operation": "add"
+                }),
+            ),
+            field("amount", "number", json!({})),
+        ];
+        let mut values = json!({"amount": 1}).as_object().cloned().unwrap();
+
+        assert!(calculate_record_fields(&fields, &mut values).is_err());
+    }
+}
+) {
+            continue;
+        }
+
+        let field_key = key.strip_prefix("bind:").unwrap_or(key);
+        let field = find_field_by_key(fields, field_key)?;
+        let operators = condition.as_object();
+        if let Some(operators) = operators {
+            for operator in operators.keys() {
+                measurement.add_field(
+                    table_uuid,
+                    field.uuid,
+                    field.r#type.clone(),
+                    operator.clone(),
+                );
+            }
+        } else {
+            measurement.add_field(
+                table_uuid,
+                field.uuid,
+                field.r#type.clone(),
+                "equals",
+            );
+        }
+    }
+
+    Ok(())
 }
 
 fn normalize_filter_expression(filter: &Value) -> &Value {
