@@ -11,22 +11,30 @@ use uuid::Uuid;
 
 use crate::{
     custom_tables::{
-        field_type::{FieldFilterOperator, FieldType, validate_field_name}, field_types::resolve_field_definition, repository::CustomTableRepository,
-    }, database::query_statistics::QueryStatisticsService, entities::{constants, custom_table_fields}, error::AppError,
+        field_type::{validate_field_name, FieldFilterOperator, FieldType},
+        field_types::resolve_field_definition,
+        repository::CustomTableRepository,
+    },
+    database::query_statistics::QueryStatisticsService,
+    entities::{constants, custom_table_fields},
+    error::AppError,
 };
 
 #[derive(Clone, Debug, Default)]
 pub struct CustomTableRecordService<R> {
     repository: R,
-    query_statistics: QueryStatisticsService,
+    query_statistics_service: QueryStatisticsService,
 }
 
 impl<R> CustomTableRecordService<R>
 where
     R: CustomTableRepository,
 {
-    pub fn new(repository: R, query_statistics: QueryStatisticsService) -> Self {
-        Self { repository, query_statistics }
+    pub fn new(repository: R, query_statistics_service: QueryStatisticsService) -> Self {
+        Self {
+            repository,
+            query_statistics_service,
+        }
     }
 
     pub async fn list_records_by_table(
@@ -36,6 +44,8 @@ where
         offset: Option<u64>,
         limit: Option<u64>,
     ) -> Result<CustomTableRecordsResponse, AppError> {
+        let mut measurement = self.query_statistics_service.start();
+
         let table = self
             .repository
             .find_table_by_uuid(table_uuid)
@@ -65,6 +75,14 @@ where
             let resolved_filter = self
                 .resolve_filter_bindings(&fields, filter_expr, &relation_contexts)
                 .await?;
+
+            collect_query_filter_statistics(
+                table_uuid,
+                &fields,
+                &resolved_filter,
+                &relation_contexts,
+                &mut measurement,
+            )?;
 
             Some(build_sql_filter_expression(
                 &fields,
@@ -145,6 +163,10 @@ where
             });
         }
 
+        self.query_statistics_service
+            .end(measurement, records.len() as u64)
+            .await?;
+
         Ok(CustomTableRecordsResponse { records, total })
     }
 
@@ -163,25 +185,51 @@ where
     where
         F: FnMut(Option<String>, HashMap<Uuid, Value>) -> Result<(), AppError>,
     {
-        let table = self.repository.find_table_by_uuid(table_uuid).await?
+        let table = self
+            .repository
+            .find_table_by_uuid(table_uuid)
+            .await?
             .ok_or_else(|| AppError::Validation(format!("table {table_uuid} not found")))?;
-        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
-        let date_field = fields.iter().find(|field| field.uuid == date_field_uuid)
-            .ok_or_else(|| AppError::Validation(format!("date field {date_field_uuid} not found")))?;
-        if !matches!(date_field.r#type.as_str(), "date" | "date_time" | "created_at" | "updated_at") {
-            return Err(AppError::Validation("dashboard date field must be a date or datetime field".into()));
+        let fields = self
+            .repository
+            .list_fields_by_table_uuid(table_uuid)
+            .await?;
+        let date_field = fields
+            .iter()
+            .find(|field| field.uuid == date_field_uuid)
+            .ok_or_else(|| {
+                AppError::Validation(format!("date field {date_field_uuid} not found"))
+            })?;
+        if !matches!(
+            date_field.r#type.as_str(),
+            "date" | "date_time" | "created_at" | "updated_at"
+        ) {
+            return Err(AppError::Validation(
+                "dashboard date field must be a date or datetime field".into(),
+            ));
         }
 
         let mut selected_fields = Vec::new();
         for field_uuid in value_field_uuids {
-            if selected_fields.iter().any(|field: &custom_table_fields::Model| field.uuid == *field_uuid) {
+            if selected_fields
+                .iter()
+                .any(|field: &custom_table_fields::Model| field.uuid == *field_uuid)
+            {
                 continue;
             }
-            let field = fields.iter().find(|field| field.uuid == *field_uuid)
-                .ok_or_else(|| AppError::Validation(format!("calculation field {field_uuid} not found")))?;
-            if !matches!(field.r#type.as_str(), "number" | "decimal" | "calculation" | "id") {
+            let field = fields
+                .iter()
+                .find(|field| field.uuid == *field_uuid)
+                .ok_or_else(|| {
+                    AppError::Validation(format!("calculation field {field_uuid} not found"))
+                })?;
+            if !matches!(
+                field.r#type.as_str(),
+                "number" | "decimal" | "calculation" | "id"
+            ) {
                 return Err(AppError::Validation(format!(
-                    "dashboard calculation field '{}' must be numeric", field.name
+                    "dashboard calculation field '{}' must be numeric",
+                    field.name
                 )));
             }
             selected_fields.push(field.clone());
@@ -194,9 +242,15 @@ where
             HashMap::new()
         };
         let where_clause = if let Some(filter) = &filters {
-            let resolved = self.resolve_filter_bindings(&fields, filter, &relation_contexts).await?;
+            let resolved = self
+                .resolve_filter_bindings(&fields, filter, &relation_contexts)
+                .await?;
             Some(build_sql_filter_expression(
-                &fields, &resolved, &relation_contexts, &safe_table_name, 0,
+                &fields,
+                &resolved,
+                &relation_contexts,
+                &safe_table_name,
+                0,
             )?)
         } else {
             None
@@ -210,7 +264,11 @@ where
                 "day" => "day",
                 "month" => "month",
                 "year" => "year",
-                other => return Err(AppError::Validation(format!("unsupported dashboard frequency '{other}'"))),
+                other => {
+                    return Err(AppError::Validation(format!(
+                        "unsupported dashboard frequency '{other}'"
+                    )))
+                }
             };
             let format = match frequency {
                 "day" => "YYYY-MM-DD",
@@ -237,17 +295,24 @@ where
         let transaction = self.repository.db().begin().await?;
         let cursor_name = format!("dashboard_cursor_{}", Uuid::new_v4().simple());
         let result: Result<i64, AppError> = async {
-            transaction.execute(Statement::from_string(
-                DatabaseBackend::Postgres,
-                format!("DECLARE {cursor_name} NO SCROLL CURSOR FOR {sql}"),
-            )).await.map_err(AppError::from)?;
+            transaction
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    format!("DECLARE {cursor_name} NO SCROLL CURSOR FOR {sql}"),
+                ))
+                .await
+                .map_err(AppError::from)?;
 
             let mut processed = 0_i64;
             loop {
-                let Some(row) = transaction.query_one(Statement::from_string(
-                    DatabaseBackend::Postgres,
-                    format!("FETCH FORWARD 1 FROM {cursor_name}"),
-                )).await.map_err(AppError::from)? else {
+                let Some(row) = transaction
+                    .query_one(Statement::from_string(
+                        DatabaseBackend::Postgres,
+                        format!("FETCH FORWARD 1 FROM {cursor_name}"),
+                    ))
+                    .await
+                    .map_err(AppError::from)?
+                else {
                     break;
                 };
 
@@ -267,13 +332,17 @@ where
                 processed += 1;
             }
 
-            transaction.execute(Statement::from_string(
-                DatabaseBackend::Postgres,
-                format!("CLOSE {cursor_name}"),
-            )).await.map_err(AppError::from)?;
+            transaction
+                .execute(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    format!("CLOSE {cursor_name}"),
+                ))
+                .await
+                .map_err(AppError::from)?;
 
             Ok(processed)
-        }.await;
+        }
+        .await;
 
         match result {
             Ok(processed) => {
@@ -672,12 +741,14 @@ where
         table_uuid: Uuid,
         record_id: &str,
     ) -> Result<Option<CustomTableRecordResponse>, AppError> {
-        let result = self.list_records_by_table(
-            table_uuid,
-            Some(serde_json::json!({ "id": record_id })),
-            Some(0),
-            Some(1),
-        ).await?;
+        let result = self
+            .list_records_by_table(
+                table_uuid,
+                Some(serde_json::json!({ "id": record_id })),
+                Some(0),
+                Some(1),
+            )
+            .await?;
         Ok(result.records.into_iter().next())
     }
 
@@ -687,19 +758,38 @@ where
         record_id: &str,
         transaction: &DatabaseTransaction,
     ) -> Result<Option<CustomTableRecordResponse>, AppError> {
-        let table = self.repository.find_table_by_uuid_in_tx(transaction, table_uuid).await?
-            .ok_or(AppError::Validation(format!("table {} not found", table_uuid)))?;
-        let fields = self.repository.list_fields_by_table_uuid_in_tx(transaction, table_uuid).await?;
+        let table = self
+            .repository
+            .find_table_by_uuid_in_tx(transaction, table_uuid)
+            .await?
+            .ok_or(AppError::Validation(format!(
+                "table {} not found",
+                table_uuid
+            )))?;
+        let fields = self
+            .repository
+            .list_fields_by_table_uuid_in_tx(transaction, table_uuid)
+            .await?;
         let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
-        let columns = fields.iter().map(|field| {
-            let name = sanitize_sql_identifier(&field.normalized_name);
-            format!("{name}::text AS \"{name}\"")
-        }).collect::<Vec<_>>();
+        let columns = fields
+            .iter()
+            .map(|field| {
+                let name = sanitize_sql_identifier(&field.normalized_name);
+                format!("{name}::text AS \"{name}\"")
+            })
+            .collect::<Vec<_>>();
         let id = parse_record_id(record_id)?;
-        let sql = format!("SELECT {} FROM {table_name} WHERE id = {id} LIMIT 1", columns.join(", "));
-        let rows = transaction.query_all(Statement::from_string(DatabaseBackend::Postgres, sql))
-            .await.map_err(AppError::from)?;
-        rows.first().map(|row| record_from_row(&fields, table_uuid, row)).transpose()
+        let sql = format!(
+            "SELECT {} FROM {table_name} WHERE id = {id} LIMIT 1",
+            columns.join(", ")
+        );
+        let rows = transaction
+            .query_all(Statement::from_string(DatabaseBackend::Postgres, sql))
+            .await
+            .map_err(AppError::from)?;
+        rows.first()
+            .map(|row| record_from_row(&fields, table_uuid, row))
+            .transpose()
     }
 
     pub async fn get_record(
@@ -766,7 +856,10 @@ where
             .find_table_by_uuid(table_uuid)
             .await?
             .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
-        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let fields = self
+            .repository
+            .list_fields_by_table_uuid(table_uuid)
+            .await?;
         let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let id = parse_record_id(record_id)?;
         let filter = serde_json::json!({
@@ -776,9 +869,7 @@ where
             ]
         });
 
-        let relation_contexts = self
-            .load_relation_filter_contexts(&fields, &filter)
-            .await?;
+        let relation_contexts = self.load_relation_filter_contexts(&fields, &filter).await?;
         let resolved_filter = self
             .resolve_filter_bindings(&fields, &filter, &relation_contexts)
             .await?;
@@ -811,19 +902,35 @@ where
         table_uuid: Uuid,
         record_id: String,
     ) -> Result<CustomTableRecordResponse, AppError> {
-        let table = self.repository.find_table_by_uuid_in_tx(transaction, table_uuid).await?
+        let table = self
+            .repository
+            .find_table_by_uuid_in_tx(transaction, table_uuid)
+            .await?
             .ok_or_else(|| AppError::Validation(format!("table {} not found", table_uuid)))?;
-        let fields = self.repository.list_fields_by_table_uuid_in_tx(transaction, table_uuid).await?;
+        let fields = self
+            .repository
+            .list_fields_by_table_uuid_in_tx(transaction, table_uuid)
+            .await?;
         let table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
-        let columns = fields.iter().map(|field| {
-            let name = sanitize_sql_identifier(&field.normalized_name);
-            format!("{name}::text AS \"{name}\"")
-        }).collect::<Vec<_>>();
+        let columns = fields
+            .iter()
+            .map(|field| {
+                let name = sanitize_sql_identifier(&field.normalized_name);
+                format!("{name}::text AS \"{name}\"")
+            })
+            .collect::<Vec<_>>();
         let id = parse_record_id(&record_id)?;
-        let sql = format!("SELECT {} FROM {table_name} WHERE id = {id} LIMIT 1", columns.join(", "));
-        let rows = transaction.query_all(Statement::from_string(DatabaseBackend::Postgres, sql))
-            .await.map_err(AppError::from)?;
-        let row = rows.into_iter().next()
+        let sql = format!(
+            "SELECT {} FROM {table_name} WHERE id = {id} LIMIT 1",
+            columns.join(", ")
+        );
+        let rows = transaction
+            .query_all(Statement::from_string(DatabaseBackend::Postgres, sql))
+            .await
+            .map_err(AppError::from)?;
+        let row = rows
+            .into_iter()
+            .next()
             .ok_or_else(|| AppError::Validation(format!("record {} not found", record_id)))?;
         record_from_row(&fields, table_uuid, &row)
     }
@@ -876,7 +983,8 @@ where
         table_uuid: Uuid,
         payload: serde_json::Value,
     ) -> Result<CustomTableRecordResponse, AppError> {
-        self.create_record_with_filter(table_uuid, payload, None).await
+        self.create_record_with_filter(table_uuid, payload, None)
+            .await
     }
 
     pub async fn create_record_with_filter(
@@ -988,7 +1096,10 @@ where
 
             let Some(value) = value else {
                 if field.is_required
-                    && !matches!(field_type, FieldType::Id | FieldType::CreatedAt | FieldType::UpdatedAt)
+                    && !matches!(
+                        field_type,
+                        FieldType::Id | FieldType::CreatedAt | FieldType::UpdatedAt
+                    )
                 {
                     return Err(AppError::Validation(format!(
                         "missing required field '{}' for table record",
@@ -1035,7 +1146,10 @@ where
                 sequence_table_name.replace('\'', "''")
             );
             transaction
-                .query_one(Statement::from_string(DatabaseBackend::Postgres, sync_sequence_sql))
+                .query_one(Statement::from_string(
+                    DatabaseBackend::Postgres,
+                    sync_sequence_sql,
+                ))
                 .await
                 .map_err(AppError::from)?;
         }
@@ -1054,17 +1168,23 @@ where
                 }
             }
         }
-        let select_columns = fields.iter().map(|field| {
-            let column_name = sanitize_sql_identifier(&field.normalized_name);
-            format!("{column_name}::text AS \"{column_name}\"")
-        }).collect::<Vec<_>>();
-        let row = transaction.query_one(Statement::from_string(
-            DatabaseBackend::Postgres,
-            format!(
-                "SELECT {} FROM {table_name} WHERE id = {record_id} LIMIT 1",
-                select_columns.join(", ")
-            ),
-        )).await.map_err(AppError::from)?
+        let select_columns = fields
+            .iter()
+            .map(|field| {
+                let column_name = sanitize_sql_identifier(&field.normalized_name);
+                format!("{column_name}::text AS \"{column_name}\"")
+            })
+            .collect::<Vec<_>>();
+        let row = transaction
+            .query_one(Statement::from_string(
+                DatabaseBackend::Postgres,
+                format!(
+                    "SELECT {} FROM {table_name} WHERE id = {record_id} LIMIT 1",
+                    select_columns.join(", ")
+                ),
+            ))
+            .await
+            .map_err(AppError::from)?
             .ok_or_else(|| AppError::Validation(format!("record {} not found", record_id)))?;
         let record = record_from_row(&fields, table_uuid, &row)?;
         for field in &fields {
@@ -1229,12 +1349,7 @@ where
             .await?;
 
             let updated = self
-                .update_record_in_transaction(
-                    table_uuid,
-                    record_id.clone(),
-                    payload,
-                    &transaction,
-                )
+                .update_record_in_transaction(table_uuid, record_id.clone(), payload, &transaction)
                 .await?;
 
             // Évite qu'une mise à jour fasse sortir l'enregistrement du périmètre
@@ -1463,7 +1578,8 @@ where
     }
 
     pub async fn delete_record(&self, table_uuid: Uuid, record_id: String) -> Result<(), AppError> {
-        self.delete_record_with_filter(table_uuid, record_id, None).await
+        self.delete_record_with_filter(table_uuid, record_id, None)
+            .await
     }
 
     pub async fn delete_record_with_filter(
@@ -1655,6 +1771,108 @@ fn normalize_filter_expression(filter: &Value) -> &Value {
         return inner;
     }
     filter
+}
+
+fn collect_query_filter_statistics(
+    table_uuid: Uuid,
+    fields: &[custom_table_fields::Model],
+    filter: &Value,
+    relation_contexts: &HashMap<Uuid, RelatedTableFilterContext>,
+    measurement: &mut crate::database::query_statistics::QueryMeasurement,
+) -> Result<(), AppError> {
+    let filter = normalize_filter_expression(filter);
+
+    let object = filter
+        .as_object()
+        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
+
+    for (key, condition) in object {
+        // Opérateurs logiques : on parcourt tous leurs enfants.
+        if key == "$and" || key == "$or" {
+            let children = condition
+                .as_array()
+                .ok_or_else(|| AppError::Validation(format!("{key} must be an array")))?;
+
+            for child in children {
+                collect_query_filter_statistics(
+                    table_uuid,
+                    fields,
+                    child,
+                    relation_contexts,
+                    measurement,
+                )?;
+            }
+
+            continue;
+        }
+
+        if key == "$not" {
+            collect_query_filter_statistics(
+                table_uuid,
+                fields,
+                condition,
+                relation_contexts,
+                measurement,
+            )?;
+
+            continue;
+        }
+
+        // Ignorer les autres clés réservées.
+        if key.starts_with('$') {
+            continue;
+        }
+
+        let field = find_field_by_key(fields, key)?;
+
+        let field_type = FieldType::from_str(&field.r#type)
+            .map_err(|error| AppError::Validation(error.to_string()))?;
+
+        // Détecter les relations imbriquées et continuer le parcours.
+        if matches!(
+            field_type,
+            FieldType::Relation | FieldType::RelationMultiple
+        ) && condition.is_object()
+            && !is_relation_operator_object(condition)
+        {
+            let context = relation_contexts.get(&field.uuid).ok_or_else(|| {
+                AppError::Validation(format!(
+                    "related-field filters are not available for relation '{}'",
+                    field.name
+                ))
+            })?;
+
+            collect_query_filter_statistics(
+                table_uuid,
+                &context.fields,
+                condition,
+                relation_contexts,
+                measurement,
+            )?;
+
+            continue;
+        }
+
+        // Déterminer le type de filtre utilisé.
+        if let Some(operators) = condition.as_object() {
+            if operators.is_empty() {
+                measurement.add_field(table_uuid, field.uuid, field.r#type.clone(), "equals");
+            } else {
+                for operator in operators.keys() {
+                    measurement.add_field(
+                        table_uuid,
+                        field.uuid,
+                        field.r#type.clone(),
+                        operator.strip_prefix('$').unwrap_or(operator).to_string(),
+                    );
+                }
+            }
+        } else {
+            measurement.add_field(table_uuid, field.uuid, field.r#type.clone(), "equals");
+        }
+    }
+
+    Ok(())
 }
 
 fn build_sql_filter_expression(
