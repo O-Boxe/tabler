@@ -44,6 +44,19 @@ where
         offset: Option<u64>,
         limit: Option<u64>,
     ) -> Result<CustomTableRecordsResponse, AppError> {
+        self.list_records_by_table_with_portal_record(
+            table_uuid, filters, offset, limit, None
+        ).await
+    }
+
+    async fn list_records_by_table_with_portal_record(
+        &self,
+        table_uuid: Uuid,
+        filters: Option<Value>,
+        offset: Option<u64>,
+        limit: Option<u64>,
+        portal_record: Option<&CustomTableRecordResponse>,
+    ) -> Result<CustomTableRecordsResponse, AppError> {
         let mut measurement = self.query_statistics_service.start();
 
         let table = self
@@ -73,7 +86,7 @@ where
 
             // Remplace les références constant:UUID par leurs vraies valeurs.
             let resolved_filter = self
-                .resolve_filter_bindings(&fields, filter_expr, &relation_contexts)
+                .resolve_filter_bindings(&fields, filter_expr, &relation_contexts, portal_record)
                 .await?;
 
             collect_query_filter_statistics(
@@ -361,6 +374,7 @@ where
         fields: &[custom_table_fields::Model],
         filter: &Value,
         relation_contexts: &HashMap<Uuid, RelatedTableFilterContext>,
+        portal_record: Option<&CustomTableRecordResponse>,
     ) -> Result<Value, AppError> {
         let filter = normalize_filter_expression(filter);
 
@@ -381,7 +395,7 @@ where
 
                 for child in children {
                     resolved_children.push(
-                        Box::pin(self.resolve_filter_bindings(fields, child, relation_contexts))
+                        Box::pin(self.resolve_filter_bindings(fields, child, relation_contexts, portal_record))
                             .await?,
                     );
                 }
@@ -393,7 +407,7 @@ where
             if key == "$not" {
                 resolved.insert(
                     key.clone(),
-                    Box::pin(self.resolve_filter_bindings(fields, condition, relation_contexts))
+                    Box::pin(self.resolve_filter_bindings(fields, condition, relation_contexts, portal_record))
                         .await?,
                 );
                 continue;
@@ -416,14 +430,14 @@ where
                     let mut resolved_operators = serde_json::Map::new();
 
                     for (operator, expected_value) in operators {
-                        let value = self.resolve_bindable_value(field, expected_value).await?;
+                        let value = self.resolve_bindable_value(field, expected_value, portal_record).await?;
 
                         resolved_operators.insert(operator.clone(), value);
                     }
 
                     Value::Object(resolved_operators)
                 } else {
-                    self.resolve_bindable_value(field, condition).await?
+                    self.resolve_bindable_value(field, condition, portal_record).await?
                 };
 
                 resolved.insert(field.normalized_name.clone(), resolved_condition);
@@ -438,6 +452,7 @@ where
                         &context.fields,
                         condition,
                         relation_contexts,
+                        portal_record,
                     ))
                     .await?;
 
@@ -456,6 +471,7 @@ where
         &self,
         field: &custom_table_fields::Model,
         value: &Value,
+        portal_record: Option<&CustomTableRecordResponse>,
     ) -> Result<Value, AppError> {
         let binding = value.as_str().ok_or_else(|| {
             AppError::Validation(format!(
@@ -469,6 +485,31 @@ where
             .ok_or_else(|| AppError::Validation(format!("invalid binding: {binding}")))?;
 
         match bind_type {
+            "portal_user_field" => {
+                let record = portal_record.ok_or_else(|| {
+                    AppError::AccessRestricted
+                })?;
+
+                let mut current = &record.values;
+                for segment in uuid_string.split('.') {
+                    current = current.get(segment).ok_or_else(|| {
+                        AppError::Validation(format!(
+                            "portal user field '{}' was not found",
+                            uuid_string
+                        ))
+                    })?;
+                }
+
+                if current.is_null() {
+                    return Err(AppError::Validation(format!(
+                        "portal user field '{}' is null",
+                        uuid_string
+                    )));
+                }
+
+                Ok(current.clone())
+            }
+
             "constant" => {
                 let uuid = Uuid::parse_str(uuid_string).map_err(|_| {
                     AppError::Validation(format!("invalid constant UUID: {uuid_string}"))
@@ -826,6 +867,20 @@ where
         offset: Option<u64>,
         limit: Option<u64>,
     ) -> Result<CustomTableRecordsResponse, AppError> {
+        self.list_records_by_table_with_filter_and_portal_record(
+            table_uuid, request_filter, role_filter, offset, limit, None
+        ).await
+    }
+
+    pub async fn list_records_by_table_with_filter_and_portal_record(
+        &self,
+        table_uuid: Uuid,
+        request_filter: Option<Value>,
+        role_filter: Option<Value>,
+        offset: Option<u64>,
+        limit: Option<u64>,
+        portal_record: Option<&CustomTableRecordResponse>,
+    ) -> Result<CustomTableRecordsResponse, AppError> {
         let filters = match (request_filter, role_filter) {
             (Some(request), Some(role)) => Some(serde_json::json!({
                 "$and": [request, role]
@@ -835,8 +890,14 @@ where
             (None, None) => None,
         };
 
-        self.list_records_by_table(table_uuid, filters, offset, limit)
-            .await
+        self.list_records_by_table_with_portal_record(
+            table_uuid,
+            filters,
+            offset,
+            limit,
+            portal_record,
+        )
+        .await
     }
 
     async fn ensure_record_matches_filter<C: ConnectionTrait + Sync>(
