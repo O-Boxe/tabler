@@ -30,6 +30,7 @@ mod m20261225_150000_add_result_to_module_imports;
 mod m20261225_160000_create_navigation;
 mod m20261225_170000_create_query_field_statistics;
 mod m20261226_000000_fix_query_field_statistics_table_scope;
+mod m20261226_010000_add_depth_and_cascades_to_query_field_statistics;
 
 pub struct Migrator;
 
@@ -67,6 +68,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_160000_create_navigation::Migration),
             Box::new(m20261225_170000_create_query_field_statistics::Migration),
             Box::new(m20261226_000000_fix_query_field_statistics_table_scope::Migration),
+            Box::new(m20261226_010000_add_depth_and_cascades_to_query_field_statistics::Migration),
         ]
     }
 }
