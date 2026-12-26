@@ -490,12 +490,26 @@ where
                     AppError::AccessRestricted
                 })?;
 
+                // Le chemin peut utiliser le normalized_name ou l'UUID du champ.
+                // On charge les métadonnées du portail une seule fois pour résoudre
+                // chaque segment du chemin vers la clé réellement stockée dans values.
+                let portal_fields = self
+                    .repository
+                    .list_fields_by_table_uuid(record.table_uuid)
+                    .await?;
+
                 let mut current = &record.values;
                 for segment in uuid_string.split('.') {
-                    current = current.get(segment).ok_or_else(|| {
+                    let field_key = Uuid::parse_str(segment)
+                        .ok()
+                        .and_then(|uuid| portal_fields.iter().find(|field| field.uuid == uuid))
+                        .map(|field| field.normalized_name.as_str())
+                        .unwrap_or(segment);
+
+                    current = current.get(field_key).ok_or_else(|| {
                         AppError::Validation(format!(
                             "portal user field '{}' was not found",
-                            uuid_string
+                            segment
                         ))
                     })?;
                 }
