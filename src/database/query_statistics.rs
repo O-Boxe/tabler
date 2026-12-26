@@ -43,7 +43,7 @@ impl QueryMeasurement {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Default)]
 pub struct QueryStatisticsService {
     db: DatabaseConnection,
 }
