@@ -738,7 +738,6 @@ where
         role_filter: Option<Value>,
         offset: Option<u64>,
         limit: Option<u64>,
-        statistics: &crate::database::query_statistics::QueryStatisticsService,
     ) -> Result<CustomTableRecordsResponse, AppError> {
         let filters = match (request_filter, role_filter) {
             (Some(request), Some(role)) => Some(serde_json::json!({
@@ -749,30 +748,8 @@ where
             (None, None) => None,
         };
 
-        let mut measurement = statistics.start();
-
-        // Enregistre les champs filtrés avec leur type d'opérateur.
-        if let Some(filter) = filters.as_ref() {
-            let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
-            let relation_contexts = self
-                .load_relation_filter_contexts(&fields, filter)
-                .await?;
-            collect_query_filter_statistics(
-                table_uuid,
-                &fields,
-                filter,
-                &relation_contexts,
-                &mut measurement,
-            )?;
-        }
-
-        let result = self.list_records_by_table(table_uuid, filters, offset, limit).await?;
-        statistics
-            .end(measurement, result.records.len() as u64)
+        self.list_records_by_table(table_uuid, filters, offset, limit)
             .await
-            .map_err(AppError::from)?;
-
-        Ok(result)
     }
 
     async fn ensure_record_matches_filter<C: ConnectionTrait + Sync>(
@@ -1677,85 +1654,10 @@ struct RelatedTableFilterContext {
 }
 
 fn normalize_filter_expression(filter: &Value) -> &Value {
-    filter.get("$filters").unwrap_or(filter)
-}
-
-fn collect_query_filter_statistics(
-    table_uuid: Uuid,
-    fields: &[custom_table_fields::Model],
-    filter: &Value,
-    relation_contexts: &HashMap<Uuid, RelatedTableFilterContext>,
-    measurement: &mut crate::database::query_statistics::QueryMeasurement,
-) -> Result<(), AppError> {
-    let filter = normalize_filter_expression(filter);
-    let object = filter
-        .as_object()
-        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
-
-    for logical_operator in ["$and", "$or"] {
-        if let Some(children) = object.get(logical_operator) {
-            let children = children.as_array().ok_or_else(|| {
-                AppError::Validation(format!("{logical_operator} must be an array"))
-            })?;
-            for child in children {
-                collect_query_filter_statistics(
-                    table_uuid, fields, child, relation_contexts, measurement,
-                )?;
-            }
-            return Ok(());
-        }
+    if let Some(inner) = filter.get("$filters") {
+        return inner;
     }
-
-    if let Some(child) = object.get("$not") {
-        return collect_query_filter_statistics(
-            table_uuid, fields, child, relation_contexts, measurement,
-        );
-    }
-
-    for (key, condition) in object {
-        if key.starts_with('$') {
-            continue;
-        }
-
-        let field = find_field_by_key(fields, key)?;
-        let field_type = FieldType::from_str(&field.r#type)
-            .map_err(|error| AppError::Validation(error.to_string()))?;
-
-        if matches!(field_type, FieldType::Relation | FieldType::RelationMultiple)
-            && condition.is_object()
-            && !is_relation_operator_object(condition)
-        {
-            if let Some(context) = relation_contexts.get(&field.uuid) {
-                if let Some(related_table_uuid) =
-                    context.fields.first().map(|related_field| related_field.table_uuid)
-                {
-                    collect_query_filter_statistics(
-                        related_table_uuid,
-                        &context.fields,
-                        condition,
-                        relation_contexts,
-                        measurement,
-                    )?;
-                }
-            }
-            continue;
-        }
-
-        if let Some(operators) = condition.as_object() {
-            for operator in operators.keys() {
-                measurement.add_field(
-                    table_uuid,
-                    field.uuid,
-                    field.r#type.clone(),
-                    operator.trim_start_matches('$').to_string(),
-                );
-            }
-        } else {
-            measurement.add_field(table_uuid, field.uuid, field.r#type.clone(), "equals");
-        }
-    }
-
-    Ok(())
+    filter
 }
 
 fn build_sql_filter_expression(
