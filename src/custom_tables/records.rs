@@ -2228,35 +2228,122 @@ fn resolve_insert_value(
     field: &custom_table_fields::Model,
     value: &Value,
 ) -> Result<Value, AppError> {
-    let requested_type = value.as_str().ok_or_else(|| {
-        AppError::Validation(format!(
-            "insert value for field '{}' must be 'date' or 'date-time'",
-            field.name
-        ))
+    let requested = value.as_str().ok_or_else(|| {
+        AppError::Validation(format!("insert value for field '{}' must be a string", field.name))
     })?;
 
     let field_type = FieldType::from_str(&field.r#type)
         .map_err(|error| AppError::Validation(error.to_string()))?;
+    let is_date = field_type == FieldType::Date;
+    let is_datetime = field_type == FieldType::DateTime;
 
-    match requested_type {
-        "date" if field_type == FieldType::Date => {
-            Ok(Value::String(chrono::Utc::now().format("%Y-%m-%d").to_string()))
-        }
-        "date-time" | "date_time" | "datetime" if field_type == FieldType::DateTime => {
-            Ok(Value::String(
-                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
-            ))
-        }
-        "date" | "date-time" | "date_time" | "datetime" => Err(AppError::Validation(
-            format!(
+    if !is_date && !is_datetime {
+        return Err(AppError::Validation(format!(
+            "date insertions are incompatible with field '{}' of type '{}'",
+            field.name, field.r#type
+        )));
+    }
+
+    if requested == "date-time" || requested == "date_time" || requested == "datetime" {
+        if !is_datetime {
+            return Err(AppError::Validation(format!(
                 "insert value '{}' is incompatible with field '{}' of type '{}'",
-                requested_type, field.name, field.r#type
-            ),
-        )),
-        other => Err(AppError::Validation(format!(
-            "unsupported insert value '{}'; expected 'date' or 'date-time'",
-            other
-        ))),
+                requested, field.name, field.r#type
+            )));
+        }
+        return Ok(Value::String(
+            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+        ));
+    }
+
+    let today = chrono::Utc::now().date_naive();
+    let resolved_date = resolve_date_insert(requested, today).ok_or_else(|| {
+        AppError::Validation(format!("unsupported date insertion '{}'", requested))
+    })?;
+
+    if is_date {
+        return Ok(Value::String(resolved_date.format("%Y-%m-%d").to_string()));
+    }
+
+    let is_end = requested.starts_with("end_of_");
+    let time = if is_end {
+        chrono::NaiveTime::from_hms_micro_opt(23, 59, 59, 999_999).expect("valid end-of-day time")
+    } else {
+        chrono::NaiveTime::from_hms_opt(0, 0, 0).expect("valid start-of-day time")
+    };
+    let datetime = resolved_date.and_time(time);
+    Ok(Value::String(
+        chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(datetime, chrono::Utc)
+            .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+    ))
+}
+
+fn resolve_date_insert(
+    requested: &str,
+    today: chrono::NaiveDate,
+) -> Option<chrono::NaiveDate> {
+    use chrono::{Datelike, Duration, NaiveDate};
+
+    let first_of_month = |date: NaiveDate| NaiveDate::from_ymd_opt(date.year(), date.month(), 1);
+    let shift_month = |date: NaiveDate, amount: i32| {
+        let month_index = date.year() * 12 + date.month0() as i32 + amount;
+        let year = month_index.div_euclid(12);
+        let month = month_index.rem_euclid(12) as u32 + 1;
+        NaiveDate::from_ymd_opt(year, month, 1)
+    };
+    let month_end = |first: NaiveDate| shift_month(first, 1).map(|next| next - Duration::days(1));
+    let start_of_week = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+    let start_of_quarter = NaiveDate::from_ymd_opt(
+        today.year(),
+        ((today.month0() / 3) * 3) + 1,
+        1,
+    )?;
+    let start_of_semester = NaiveDate::from_ymd_opt(
+        today.year(),
+        if today.month() <= 6 { 1 } else { 7 },
+        1,
+    )?;
+    let start_of_year = NaiveDate::from_ymd_opt(today.year(), 1, 1)?;
+
+    match requested {
+        "today" => Some(today),
+        "tomorrow" => Some(today + Duration::days(1)),
+        "yesterday" => Some(today - Duration::days(1)),
+        "day_after_tomorrow" => Some(today + Duration::days(2)),
+        "in_7_days" => Some(today + Duration::days(7)),
+        "in_30_days" => Some(today + Duration::days(30)),
+        "7_days_ago" => Some(today - Duration::days(7)),
+        "30_days_ago" => Some(today - Duration::days(30)),
+
+        "start_of_week" => Some(start_of_week),
+        "end_of_week" => Some(start_of_week + Duration::days(6)),
+        "start_of_next_week" => Some(start_of_week + Duration::days(7)),
+        "end_of_next_week" => Some(start_of_week + Duration::days(13)),
+
+        "start_of_month" => first_of_month(today),
+        "end_of_month" => month_end(first_of_month(today)?),
+        "start_of_next_month" => shift_month(first_of_month(today)?, 1),
+        "end_of_next_month" => month_end(shift_month(first_of_month(today)?, 1)?),
+        "start_of_previous_month" => shift_month(first_of_month(today)?, -1),
+        "end_of_previous_month" => month_end(shift_month(first_of_month(today)?, -1)?),
+
+        "start_of_quarter" => Some(start_of_quarter),
+        "end_of_quarter" => month_end(shift_month(start_of_quarter, 2)?),
+        "start_of_next_quarter" => shift_month(start_of_quarter, 3),
+        "end_of_next_quarter" => month_end(shift_month(start_of_quarter, 5)?),
+
+        "start_of_semester" => Some(start_of_semester),
+        "end_of_semester" => month_end(shift_month(start_of_semester, 5)?),
+        "start_of_next_semester" => shift_month(start_of_semester, 6),
+        "end_of_next_semester" => month_end(shift_month(start_of_semester, 11)?),
+
+        "start_of_year" => Some(start_of_year),
+        "end_of_year" => NaiveDate::from_ymd_opt(today.year(), 12, 31),
+        "start_of_next_year" => NaiveDate::from_ymd_opt(today.year() + 1, 1, 1),
+        "end_of_next_year" => NaiveDate::from_ymd_opt(today.year() + 1, 12, 31),
+        "start_of_previous_year" => NaiveDate::from_ymd_opt(today.year() - 1, 1, 1),
+        "end_of_previous_year" => NaiveDate::from_ymd_opt(today.year() - 1, 12, 31),
+        _ => None,
     }
 }
 
