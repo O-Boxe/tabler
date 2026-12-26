@@ -1681,32 +1681,57 @@ fn collect_query_filter_statistics(
     measurement: &mut QueryMeasurement,
 ) -> Result<(), AppError> {
     let filter = normalize_filter_expression(filter);
-    let object = filter
-        .as_object()
-        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
+    let object = filter.as_object().ok_or_else(|| {
+        AppError::Validation("filter must be a JSON object".to_string())
+    })?;
 
-    for logical_operator in ["$and", "$or"] {
-        if let Some(children) = object.get(logical_operator) {
-            let children = children.as_array().ok_or_else(|| {
-                AppError::Validation(format!("{logical_operator} must be an array"))
-            })?;
-            for child in children {
-                collect_query_filter_statistics(
-                    table_uuid, fields, child, relation_contexts, measurement,
-                )?;
-            }
-            return Ok(());
+    if let Some(children) = object.get("$and").or_else(|| object.get("$or")) {
+        let children = children.as_array().ok_or_else(|| {
+            AppError::Validation("logical filter must be an array".to_string())
+        })?;
+        for child in children {
+            collect_query_filter_statistics(table_uuid, fields, child, relation_contexts, measurement)?;
         }
+        return Ok(());
     }
 
     if let Some(child) = object.get("$not") {
-        return collect_query_filter_statistics(
-            table_uuid, fields, child, relation_contexts, measurement,
-        );
+        return collect_query_filter_statistics(table_uuid, fields, child, relation_contexts, measurement);
     }
 
     for (key, condition) in object {
-        if key.starts_with('(filter: &Value) -> &Value {
+        if key.starts_with('$') { continue; }
+        let field_key = key.strip_prefix("bind:").unwrap_or(key);
+        let field = find_field_by_key(fields, field_key)?;
+        if let Some(context) = relation_contexts.get(&field.uuid) {
+            if condition.is_object() && !is_relation_operator_object(condition) {
+                let related_table_uuid = field.props.get("table_uuid")
+                    .and_then(Value::as_str)
+                    .and_then(|value| Uuid::parse_str(value).ok())
+                    .ok_or_else(|| AppError::Validation(format!(
+                        "relation field '{}' has an invalid table_uuid", field.name
+                    )))?;
+                collect_query_filter_statistics(
+                    related_table_uuid, &context.fields, condition, relation_contexts, measurement,
+                )?;
+                continue;
+            }
+        }
+        if let Some(operators) = condition.as_object() {
+            for operator in operators.keys() {
+                measurement.add_field(
+                    table_uuid, field.uuid, field.r#type.clone(),
+                    operator.trim_start_matches('$').to_string(),
+                );
+            }
+        } else {
+            measurement.add_field(table_uuid, field.uuid, field.r#type.clone(), "equals");
+        }
+    }
+    Ok(())
+}
+
+fn normalize_filter_expression(filter: &Value) -> &Value {
     if let Some(inner) = filter.get("$filters") {
         return inner;
     }
