@@ -9,6 +9,7 @@ use crate::constants::handler::{
 };
 use crate::custom_tables::handler::{
     clear_custom_field_values, clear_custom_table_records, create_custom_field, duplicate_custom_table,
+    get_custom_table_filter_statistics,
     create_custom_table, create_custom_table_record, create_custom_table_view, delete_custom_field,
     delete_custom_table, delete_custom_table_record, delete_custom_table_view,
     execute_custom_table_import, export_custom_table_csv, get_custom_table,
@@ -135,6 +136,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
             get(get_custom_tables).post(create_custom_table),
         )
         .route("/custom-tables/duplicate", post(duplicate_custom_table))
+        .route("/custom-tables/{table_uuid}/filter-statistics", get(get_custom_table_filter_statistics))
         .route(
             "/custom-tables/{uuid}",
             get(get_custom_table)
