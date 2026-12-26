@@ -4,7 +4,7 @@ use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr, State
 use serde::Serialize;
 use uuid::Uuid;
 
-/// One query measurement. Fields are deduplicated by table, field and filter type.
+/// One query measurement. Fields are deduplicated by table, field, filter type and relation depth.
 pub struct QueryMeasurement {
     started_at: Instant,
     fields: HashSet<QueryFieldUsage>,
@@ -17,6 +17,7 @@ struct QueryFieldUsage {
     field_uuid: Uuid,
     field_type: String,
     filter_type: String,
+    depth: i32,
 }
 
 impl QueryMeasurement {
@@ -35,6 +36,7 @@ impl QueryMeasurement {
         field_uuid: Uuid,
         field_type: impl Into<String>,
         filter_type: impl Into<String>,
+        depth: usize,
     ) {
         self.fields.insert(QueryFieldUsage {
             table_uuid,
@@ -42,6 +44,7 @@ impl QueryMeasurement {
             field_uuid,
             field_type: field_type.into(),
             filter_type: filter_type.into(),
+            depth: i32::try_from(depth).unwrap_or(i32::MAX),
         });
     }
 }
@@ -53,6 +56,7 @@ pub struct QueryFieldStatisticsResponse {
     pub field_name: Option<String>,
     pub field_type: String,
     pub filter_type: String,
+    pub depth: i32,
     pub execution_count: i64,
     pub total_duration_us: i64,
     pub average_duration_us: f64,
@@ -85,6 +89,7 @@ impl QueryStatisticsService {
                 fields.name AS field_name,
                 statistics.field_type,
                 statistics.filter_type,
+                statistics.depth,
                 statistics.execution_count,
                 statistics.total_duration_us,
                 statistics.average_duration_us,
@@ -114,6 +119,7 @@ impl QueryStatisticsService {
                     field_name: row.try_get("", "field_name")?,
                     field_type: row.try_get("", "field_type")?,
                     filter_type: row.try_get("", "filter_type")?,
+                    depth: row.try_get("", "depth")?,
                     execution_count: row.try_get("", "execution_count")?,
                     total_duration_us: row.try_get("", "total_duration_us")?,
                     average_duration_us: row.try_get("", "average_duration_us")?,
@@ -155,6 +161,7 @@ impl QueryStatisticsService {
                 field_uuid,
                 field_type,
                 filter_type,
+                depth,
                 execution_count,
                 total_duration_us,
                 average_duration_us,
@@ -168,6 +175,7 @@ impl QueryStatisticsService {
                 usage.field_uuid,
                 usage.field_type,
                 usage.filter_type,
+                usage.depth,
                 1,
                 $2,
                 $2,
@@ -179,9 +187,10 @@ impl QueryStatisticsService {
                 query_table_uuid UUID,
                 field_uuid UUID,
                 field_type TEXT,
-                filter_type TEXT
+                filter_type TEXT,
+                depth INTEGER
             )
-            ON CONFLICT (query_table_uuid, field_uuid, filter_type)
+            ON CONFLICT (query_table_uuid, field_uuid, filter_type, depth)
             DO UPDATE SET
                 execution_count = query_field_statistics.execution_count + 1,
                 average_duration_us = (
