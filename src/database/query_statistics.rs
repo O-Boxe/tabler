@@ -48,6 +48,7 @@ impl QueryMeasurement {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct QueryFieldStatisticsResponse {
+    pub table_uuid: Uuid,
     pub field_uuid: Uuid,
     pub field_name: Option<String>,
     pub field_type: String,
@@ -79,6 +80,7 @@ impl QueryStatisticsService {
             DatabaseBackend::Postgres,
             r#"
             SELECT
+                statistics.table_uuid,
                 statistics.field_uuid,
                 fields.name AS field_name,
                 statistics.field_type,
@@ -107,6 +109,7 @@ impl QueryStatisticsService {
             .into_iter()
             .map(|row| {
                 Ok(QueryFieldStatisticsResponse {
+                    table_uuid: row.try_get("", "table_uuid")?,
                     field_uuid: row.try_get("", "field_uuid")?,
                     field_name: row.try_get("", "field_name")?,
                     field_type: row.try_get("", "field_type")?,
