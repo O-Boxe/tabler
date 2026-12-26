@@ -12,6 +12,9 @@ use crate::{
     error::AppError,
 };
 use uuid::Uuid;
+use std::collections::HashMap;
+use serde_json::Value;
+use crate::{context::RequestContext, custom_tables::records::CustomTableRecordResponse};
 use super::widgets::{config::scope_for_widget_type, DashboardWidgets};
 
 #[derive(Clone)]
@@ -131,7 +134,7 @@ impl DashboardWidgetService {
     }
 
     /// Compte les enregistrements correspondant à une recherche sans charger les lignes.
-    pub async fn count_search(&self, search_id: Uuid) -> Result<crate::dashboard::SearchCountResult, AppError> {
+    pub async fn count_search(&self, search_id: Uuid, context: RequestContext) -> Result<crate::dashboard::SearchCountResult, AppError> {
         let search = self.search_service.get(search_id).await?;
         let widget = self.get_model(search.widget_uuid).await?;
         let matching_records = self.record_service.for_each_dashboard_record(
@@ -141,6 +144,8 @@ impl DashboardWidgetService {
             &[],
             &widget.frequency,
             false,
+            role_filters_for_dashboard(&context)?,
+            context.portal_record.as_ref(),
             |_, _| Ok(()),
         ).await?;
 
@@ -154,9 +159,9 @@ impl DashboardWidgetService {
     /// Exécute toutes les recherches et calculs du widget sans modifier sa configuration.
     /// Les lignes des tables personnalisées sont lues une par une via un curseur SQL.
     /// Délègue l'exécution au widget concret (global ou périodique).
-    pub async fn test(&self, id: Uuid) -> Result<WidgetTestResult, AppError> {
+    pub async fn test(&self, id: Uuid, context: RequestContext) -> Result<WidgetTestResult, AppError> {
         let widget = self.get_model(id).await?;
-        self.widgets.get_data(id, &widget.widget_type).await
+        self.widgets.get_data(id, &widget.widget_type, role_filters_for_dashboard(&context)?, context.portal_record.as_ref(), context.portal_table_uuid.is_some()).await
     }
 
     pub async fn create_full(&self, row_id: Uuid, mut payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
@@ -307,3 +312,28 @@ impl DashboardWidgetService {
     }
 }
 
+
+fn role_filters_for_dashboard(context: &RequestContext) -> Result<HashMap<Uuid, Value>, AppError> {
+    let mut filters = HashMap::new();
+    let Some(role) = context.user_role.as_ref() else {
+        if context.portal_table_uuid.is_some() {
+            return Err(AppError::RecordRestricted);
+        }
+        return Ok(filters);
+    };
+    if context.portal_table_uuid.is_none() {
+        return Ok(filters);
+    }
+    for table_role in role.table_roles.as_ref().into_iter().flatten() {
+        if table_role.record_permissions.read {
+            if let Some(filter) = table_role.record_filters.clone() {
+                filters.insert(table_role.table_uuid, filter);
+            } else {
+                // Keep a matchable empty filter marker for tables with read access
+                // but no row-level restriction.
+                filters.insert(table_role.table_uuid, serde_json::json!({}));
+            }
+        }
+    }
+    Ok(filters)
+}
