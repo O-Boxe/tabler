@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use crate::{auth::dto::UserSessionResponse, roles::dto::RoleResponse};
+use crate::{auth::dto::UserSessionResponse, custom_tables::records::CustomTableRecordResponse, roles::dto::RoleResponse};
 
 #[derive(Clone, Debug)]
 pub struct RequestContext {
@@ -13,6 +13,7 @@ pub struct RequestContext {
     pub portal_context: Option<String>,
     pub portal_access_uuid: Option<Uuid>,
     pub portal_table_uuid: Option<Uuid>,
+    pub portal_record: Option<CustomTableRecordResponse>,
 
     pub user_session: Option<UserSessionResponse>,
     pub user_role: Option<RoleResponse>
@@ -40,6 +41,7 @@ impl RequestContext {
             portal_context,
             portal_access_uuid,
             portal_table_uuid,
+            portal_record:None,
             user_session: None,
             user_role: None,
         }
