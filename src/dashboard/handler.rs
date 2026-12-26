@@ -1,4 +1,5 @@
 use axum::{
+    extract::Extension,
     extract::{Path, State},
     Json,
 };
@@ -13,6 +14,7 @@ use crate::{
         dashboard_calculations, dashboard_rows, dashboard_searches, dashboard_sheets,
         dashboard_widgets,
     },
+    context::RequestContext,
     error::AppError,
     state::AppState,
 };
@@ -93,15 +95,17 @@ pub async fn get_widget(
 pub async fn count_dashboard_search(
     State(s): State<AppState>,
     Path(search_id): Path<Uuid>,
+    Extension(context): Extension<RequestContext>,
 ) -> Result<Json<SearchCountResult>, AppError> {
-    Ok(Json(s.dashboard_widget_service.count_search(search_id).await?))
+    Ok(Json(s.dashboard_widget_service.count_search(search_id, context).await?))
 }
 
 pub async fn test_widget(
     State(s): State<AppState>,
     Path(id): Path<Uuid>,
+    Extension(context): Extension<RequestContext>,
 ) -> Result<Json<WidgetTestResult>, AppError> {
-    Ok(Json(s.dashboard_widget_service.test(id).await?))
+    Ok(Json(s.dashboard_widget_service.test(id, context).await?))
 }
 
 pub async fn update_widget(
