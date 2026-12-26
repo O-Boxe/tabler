@@ -26,11 +26,6 @@ pub async fn get_custom_table_filter_statistics(
     Extension(context): Extension<RequestContext>,
     Path(table_uuid): Path<Uuid>,
 ) -> Result<Json<Vec<crate::database::query_statistics::QueryFieldStatisticsResponse>>, AppError> {
-    // Les statistiques d'utilisation sont réservées aux utilisateurs hors portail.
-    if context.portal_table_uuid.is_some() {
-        return Err(AppError::RecordRestricted);
-    }
-
     // Vérifie que la table existe avant de retourner ses statistiques.
     state.custom_table_service.get_table(table_uuid).await?;
 
