@@ -2,6 +2,7 @@ use std::{collections::HashSet, time::Instant};
 
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr, Statement};
 use serde::Serialize;
+use serde::Serialize;
 use uuid::Uuid;
 
 /// One query measurement. Fields are deduplicated by table, field and filter type.
@@ -43,6 +44,20 @@ impl QueryMeasurement {
     }
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct QueryFieldStatisticsResponse {
+    pub field_uuid: Uuid,
+    pub field_name: Option<String>,
+    pub field_type: String,
+    pub filter_type: String,
+    pub execution_count: i64,
+    pub total_duration_us: i64,
+    pub average_duration_us: f64,
+    pub max_duration_us: i64,
+    pub total_rows: i64,
+    pub last_executed_at: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct QueryStatisticsService {
     db: DatabaseConnection,
@@ -51,6 +66,59 @@ pub struct QueryStatisticsService {
 impl QueryStatisticsService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
+    }
+
+    /// Return aggregated filter statistics for one custom table.
+    pub async fn list_by_table(
+        &self,
+        table_uuid: Uuid,
+    ) -> Result<Vec<QueryFieldStatisticsResponse>, DbErr> {
+        let statement = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            r#"
+            SELECT
+                statistics.field_uuid,
+                fields.name AS field_name,
+                statistics.field_type,
+                statistics.filter_type,
+                statistics.execution_count,
+                statistics.total_duration_us,
+                statistics.average_duration_us,
+                statistics.max_duration_us,
+                statistics.total_rows,
+                TO_CHAR(
+                    statistics.last_executed_at AT TIME ZONE 'UTC',
+                    'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'
+                ) AS last_executed_at
+            FROM query_field_statistics AS statistics
+            LEFT JOIN custom_table_fields AS fields
+                ON fields.uuid = statistics.field_uuid
+                AND fields.table_uuid = statistics.table_uuid
+            WHERE statistics.table_uuid = $1
+            ORDER BY statistics.execution_count DESC, statistics.average_duration_us DESC
+            "#,
+            [table_uuid.into()],
+        );
+
+        self.db
+            .query_all(statement)
+            .await?
+            .into_iter()
+            .map(|row| {
+                Ok(QueryFieldStatisticsResponse {
+                    field_uuid: row.try_get("", "field_uuid")?,
+                    field_name: row.try_get("", "field_name")?,
+                    field_type: row.try_get("", "field_type")?,
+                    filter_type: row.try_get("", "filter_type")?,
+                    execution_count: row.try_get("", "execution_count")?,
+                    total_duration_us: row.try_get("", "total_duration_us")?,
+                    average_duration_us: row.try_get("", "average_duration_us")?,
+                    max_duration_us: row.try_get("", "max_duration_us")?,
+                    total_rows: row.try_get("", "total_rows")?,
+                    last_executed_at: row.try_get("", "last_executed_at")?,
+                })
+            })
+            .collect()
     }
 
     /// Start measuring a query. Call add_field for every field used, then end.
