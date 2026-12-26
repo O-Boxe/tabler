@@ -2830,6 +2830,37 @@ mod tests {
     use chrono::Utc;
     use serde_json::json;
 
+    #[test]
+    fn role_filter_is_wrapped_around_user_or_expression() {
+        let request = json!({
+            "$or": [
+                { "status": { "eq": "paid" } },
+                { "status": { "eq": "pending" } }
+            ]
+        });
+        let role = json!({ "client_uuid": { "eq": "client-a" } });
+
+        assert_eq!(
+            RecordFilterParser::<crate::custom_tables::repository::SeaOrmCustomTableRepository>::merge_filters(
+                Some(request.clone()),
+                Some(role.clone()),
+            ),
+            Some(json!({ "$and": [request, role] }))
+        );
+    }
+
+    #[test]
+    fn absent_role_filter_keeps_user_filter_unchanged() {
+        let request = json!({ "status": { "eq": "paid" } });
+        assert_eq!(
+            RecordFilterParser::<crate::custom_tables::repository::SeaOrmCustomTableRepository>::merge_filters(
+                Some(request.clone()),
+                None,
+            ),
+            Some(request)
+        );
+    }
+
     fn field(name: &str, field_type: &str, props: Value) -> custom_table_fields::Model {
         custom_table_fields::Model {
             uuid: Uuid::new_v4(),
