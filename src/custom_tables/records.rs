@@ -45,14 +45,15 @@ where
         limit: Option<u64>,
     ) -> Result<CustomTableRecordsResponse, AppError> {
         self.list_records_by_table_with_portal_record(
-            table_uuid, filters, offset, limit, None
+            table_uuid, filters, None, offset, limit, None
         ).await
     }
 
     async fn list_records_by_table_with_portal_record(
         &self,
         table_uuid: Uuid,
-        filters: Option<Value>,
+        request_filter: Option<Value>,
+        role_filter: Option<Value>,
         offset: Option<u64>,
         limit: Option<u64>,
         portal_record: Option<&CustomTableRecordResponse>,
@@ -79,40 +80,23 @@ where
             })
             .collect::<Vec<_>>();
 
-        let where_clause = if let Some(filter_expr) = &filters {
-            let relation_contexts = self
-                .load_relation_filter_contexts(&fields, filter_expr)
-                .await?;
+        let mut filter_parser = RecordFilterParser::new(self);
+        filter_parser.set_role_filter(role_filter);
+        let parsed_filter = filter_parser
+            .parse(&fields, &safe_table_name, request_filter, portal_record)
+            .await?;
 
-            // Remplace les références constant:UUID par leurs vraies valeurs.
-            let resolved_filter = self
-                .resolve_filter_bindings(&fields, filter_expr, &relation_contexts, portal_record)
-                .await?;
-
-            println!(
-                "[FILTER_BIND] table_uuid={} portal_record_id={:?} original_filter={} resolved_filter={}",
-                table_uuid,
-                portal_record.map(|record| &record.id),
-                filter_expr,
-                resolved_filter
-            );
-
+        let where_clause = if let Some(parsed_filter) = parsed_filter {
             collect_query_filter_statistics(
                 table_uuid,
                 &fields,
-                &resolved_filter,
-                &relation_contexts,
+                &parsed_filter.resolved_filter,
+                &parsed_filter.relation_contexts,
                 &mut measurement,
                 0,
             )?;
 
-            Some(build_sql_filter_expression(
-                &fields,
-                &resolved_filter,
-                &relation_contexts,
-                &safe_table_name,
-                0,
-            )?)
+            Some(parsed_filter.where_clause)
         } else {
             None
         };
@@ -202,6 +186,8 @@ where
         value_field_uuids: &[Uuid],
         frequency: &str,
         group_by_period: bool,
+        role_filter: Option<Value>,
+        portal_record: Option<&CustomTableRecordResponse>,
         mut visit: F,
     ) -> Result<i64, AppError>
     where
@@ -258,25 +244,12 @@ where
         }
 
         let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
-        let relation_contexts = if let Some(filter) = &filters {
-            self.load_relation_filter_contexts(&fields, filter).await?
-        } else {
-            HashMap::new()
-        };
-        let where_clause = if let Some(filter) = &filters {
-            let resolved = self
-                .resolve_filter_bindings(&fields, filter, &relation_contexts, None)
-                .await?;
-            Some(build_sql_filter_expression(
-                &fields,
-                &resolved,
-                &relation_contexts,
-                &safe_table_name,
-                0,
-            )?)
-        } else {
-            None
-        };
+        let mut filter_parser = RecordFilterParser::new(self);
+        filter_parser.set_role_filter(role_filter);
+        let parsed_filter = filter_parser
+            .parse(&fields, &safe_table_name, filters, portal_record)
+            .await?;
+        let where_clause = parsed_filter.map(|parsed| parsed.where_clause);
 
         let date_column = sanitize_sql_identifier(&date_field.normalized_name);
         let period_expression = if !group_by_period {
@@ -931,18 +904,10 @@ where
         limit: Option<u64>,
         portal_record: Option<&CustomTableRecordResponse>,
     ) -> Result<CustomTableRecordsResponse, AppError> {
-        let filters = match (request_filter, role_filter) {
-            (Some(request), Some(role)) => Some(serde_json::json!({
-                "$and": [request, role]
-            })),
-            (Some(request), None) => Some(request),
-            (None, Some(role)) => Some(role),
-            (None, None) => None,
-        };
-
         self.list_records_by_table_with_portal_record(
             table_uuid,
-            filters,
+            request_filter,
+            role_filter,
             offset,
             limit,
             portal_record,
@@ -973,24 +938,18 @@ where
             .await?;
         let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let id = parse_record_id(record_id)?;
-        let filter = serde_json::json!({
-            "$and": [
-                { "id": { "eq": id } },
-                role_filter
-            ]
-        });
-
-        let relation_contexts = self.load_relation_filter_contexts(&fields, &filter).await?;
-        let resolved_filter = self
-            .resolve_filter_bindings(&fields, &filter, &relation_contexts, None)
-            .await?;
-        let where_clause = build_sql_filter_expression(
-            &fields,
-            &resolved_filter,
-            &relation_contexts,
-            &safe_table_name,
-            0,
-        )?;
+        let mut filter_parser = RecordFilterParser::new(self);
+        filter_parser.set_role_filter(Some(role_filter.clone()));
+        let parsed_filter = filter_parser
+            .parse(
+                &fields,
+                &safe_table_name,
+                Some(serde_json::json!({ "id": { "eq": id } })),
+                None,
+            )
+            .await?
+            .ok_or_else(|| AppError::RecordRestricted)?;
+        let where_clause = parsed_filter.where_clause;
 
         let row = connection
             .query_one(Statement::from_string(
@@ -1868,6 +1827,100 @@ pub struct CustomTableRecordResponse {
 pub struct CustomTableRecordsResponse {
     pub records: Vec<CustomTableRecordResponse>,
     pub total: i64,
+}
+
+
+struct ParsedRecordFilter {
+    resolved_filter: Value,
+    relation_contexts: HashMap<Uuid, RelatedTableFilterContext>,
+    where_clause: String,
+}
+
+/// Builds a single SQL filter expression for a request.
+///
+/// The role filter is kept separate from the user filter until this parser
+/// combines them, so callers cannot accidentally omit or weaken the ACL scope.
+struct RecordFilterParser<'a, R> {
+    record_service: &'a CustomTableRecordService<R>,
+    role_filter: Option<Value>,
+}
+
+impl<'a, R> RecordFilterParser<'a, R>
+where
+    R: CustomTableRepository,
+{
+    fn new(record_service: &'a CustomTableRecordService<R>) -> Self {
+        Self {
+            record_service,
+            role_filter: None,
+        }
+    }
+
+    fn set_role_filter(&mut self, role_filter: Option<Value>) {
+        self.role_filter = role_filter;
+    }
+
+    fn merge_filters(
+        request_filter: Option<Value>,
+        role_filter: Option<Value>,
+    ) -> Option<Value> {
+        let request_filter = request_filter.map(normalize_filter_value);
+        let role_filter = role_filter.map(normalize_filter_value);
+
+        match (request_filter, role_filter) {
+            (Some(request), Some(role)) => {
+                Some(serde_json::json!({ "$and": [request, role] }))
+            }
+            (Some(request), None) => Some(request),
+            (None, Some(role)) => Some(role),
+            (None, None) => None,
+        }
+    }
+
+    async fn parse(
+        &self,
+        fields: &[custom_table_fields::Model],
+        table_name: &str,
+        request_filter: Option<Value>,
+        portal_record: Option<&CustomTableRecordResponse>,
+    ) -> Result<Option<ParsedRecordFilter>, AppError> {
+        let Some(filter) = Self::merge_filters(request_filter, self.role_filter.clone()) else {
+            return Ok(None);
+        };
+
+        let relation_contexts = self
+            .record_service
+            .load_relation_filter_contexts(fields, &filter)
+            .await?;
+
+        // Resolve bindable values only after the request and ACL filters have
+        // been combined, so both branches use the same portal context.
+        let resolved_filter = self
+            .record_service
+            .resolve_filter_bindings(fields, &filter, &relation_contexts, portal_record)
+            .await?;
+
+        let where_clause = build_sql_filter_expression(
+            fields,
+            &resolved_filter,
+            &relation_contexts,
+            table_name,
+            0,
+        )?;
+
+        Ok(Some(ParsedRecordFilter {
+            resolved_filter,
+            relation_contexts,
+            where_clause,
+        }))
+    }
+}
+
+fn normalize_filter_value(filter: Value) -> Value {
+    filter
+        .get("$filters")
+        .cloned()
+        .unwrap_or(filter)
 }
 
 const MAX_RELATION_FILTER_DEPTH: usize = 7;
