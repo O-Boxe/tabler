@@ -87,7 +87,7 @@ impl QueryStatisticsService {
                 statistics.total_rows,
                 TO_CHAR(
                     statistics.last_executed_at AT TIME ZONE 'UTC',
-                    'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'
+                    'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
                 ) AS last_executed_at
             FROM query_field_statistics AS statistics
             LEFT JOIN custom_table_fields AS fields
