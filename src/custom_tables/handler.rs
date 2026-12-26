@@ -347,12 +347,13 @@ pub async fn get_custom_table_records(
     let filters = parse_record_filters(query.filters)?;
     let records = state
         .custom_table_record_service
-        .list_records_by_table_with_filter(
+        .list_records_by_table_with_filter_and_portal_record(
             uuid,
             filters,
             role_filter,
             query.offset,
             query.limit,
+            context.portal_record.as_ref(),
         )
         .await?;
     Ok(Json(records))
