@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet};
+use serde_json::Value;
+use crate::custom_tables::records::CustomTableRecordResponse;
 use chrono::Datelike;
 use uuid::Uuid;
 
@@ -21,6 +23,9 @@ pub async fn execute_widget_data(
     calculation_service: &DashboardCalculationService,
     record_service: &CustomTableRecordService<SeaOrmCustomTableRepository>,
     calculation_scope: &str,
+    role_filters: HashMap<Uuid, Value>,
+    portal_record: Option<&CustomTableRecordResponse>,
+    is_portal: bool,
 ) -> Result<WidgetTestResult, AppError> {
         let widget = repository.find_widget(id).await?
             .ok_or_else(|| AppError::Validation(format!("dashboard widget {id} not found")))?;
@@ -71,6 +76,15 @@ pub async fn execute_widget_data(
             let mut bucket_counts: HashMap<String, i64> = HashMap::new();
             let mut bucket_accumulators: HashMap<Uuid, HashMap<String, (f64, i64)>> = HashMap::new();
 
+            if is_portal && !role_filters.contains_key(&search.table_uuid) {
+                return Err(AppError::RecordRestricted);
+            }
+            let role_filter = if is_portal {
+                let filter = role_filters.get(&search.table_uuid).cloned().unwrap_or_default();
+                if filter.as_object().is_some_and(|object| object.is_empty()) { None } else { Some(filter) }
+            } else {
+                None
+            };
             let processed_records = record_service.for_each_dashboard_record(
                 search.table_uuid,
                 Some(search.filter.clone()),
@@ -78,6 +92,8 @@ pub async fn execute_widget_data(
                 &field_ids,
                 &details.widget.frequency,
                 calculation_scope == "period",
+                role_filter,
+                portal_record,
                 |period, values| {
                     let period = period.unwrap_or_else(|| "global".to_string());
                     *bucket_counts.entry(period.clone()).or_insert(0) += 1;
