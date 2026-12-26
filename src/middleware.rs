@@ -56,7 +56,13 @@ async fn resolve_portal_user_role(
     state: &AppState,
     portal_table_uuid: Uuid,
     user_record_id: i64,
-) -> Result<crate::roles::dto::RoleResponse, AppError> {
+) -> Result<
+    (
+        crate::roles::dto::RoleResponse,
+        crate::custom_tables::records::CustomTableRecordResponse,
+    ),
+    AppError,
+> {
     use uuid::Uuid;
 
     // Récupération de la configuration du portail.
@@ -98,10 +104,12 @@ async fn resolve_portal_user_role(
         .ok_or(AppError::AccessRestricted)?;
 
     // Chargement et vérification du rôle.
-    state
+    let role = state
         .role_service
         .get_portal_role(role_uuid, portal_table_uuid)
-        .await
+        .await?;
+
+    Ok((role, record))
 }
 
 pub async fn session(
@@ -161,11 +169,12 @@ pub async fn session(
 
             // Un portal_user doit obligatoirement avoir un rôle valide.
             if let Some(portal_table_uuid) = portal_table_uuid {
-                let role =
+                let (role, record) =
                     resolve_portal_user_role(&state, portal_table_uuid, authenticated.user.id)
                         .await?;
 
                 context.user_role = Some(role);
+                context.portal_record = Some(record);
             }
 
             context.authenticate(authenticated);
