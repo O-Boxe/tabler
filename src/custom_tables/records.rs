@@ -2900,6 +2900,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn insert_date_resolves_to_current_utc_date() {
+        let date_field = field("due_date", "date", json!({}));
+        let resolved = resolve_insert_value(&date_field, &json!("date")).unwrap();
+
+        assert_eq!(
+            resolved,
+            json!(Utc::now().format("%Y-%m-%d").to_string())
+        );
+    }
+
+    #[test]
+    fn insert_date_time_resolves_to_rfc3339_utc_timestamp() {
+        let datetime_field = field("created_on", "date_time", json!({}));
+        let resolved = resolve_insert_value(&datetime_field, &json!("date-time")).unwrap();
+
+        let timestamp = resolved.as_str().expect("datetime must be a string");
+        assert!(chrono::DateTime::parse_from_rfc3339(timestamp).is_ok());
+        assert!(timestamp.ends_with('Z'));
+    }
+
+    #[test]
+    fn insert_rejects_incompatible_temporal_field_type() {
+        let date_field = field("due_date", "date", json!({}));
+
+        assert!(resolve_insert_value(&date_field, &json!("date-time")).is_err());
+    }
+
+    #[test]
+    fn insert_rejects_unknown_temporal_value() {
+        let date_field = field("due_date", "date", json!({}));
+
+        assert!(resolve_insert_value(&date_field, &json!("tomorrow")).is_err());
+    }
+
     fn field(name: &str, field_type: &str, props: Value) -> custom_table_fields::Model {
         custom_table_fields::Model {
             uuid: Uuid::new_v4(),
