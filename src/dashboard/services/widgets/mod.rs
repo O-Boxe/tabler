@@ -15,6 +15,9 @@ use crate::{
     error::AppError,
 };
 use uuid::Uuid;
+use std::collections::HashMap;
+use serde_json::Value;
+use crate::custom_tables::records::CustomTableRecordResponse;
 
 use base::DashboardWidgetBase;
 use contract::DashboardWidget;
@@ -42,8 +45,15 @@ impl DashboardWidgets {
         self.widget_for_type(widget_type)?.delete(widget_id).await
     }
 
-    pub async fn get_data(&self, widget_id: Uuid, widget_type: &str) -> Result<WidgetTestResult, AppError> {
-        self.widget_for_type(widget_type)?.get_data(widget_id).await
+    pub async fn get_data(
+        &self,
+        widget_id: Uuid,
+        widget_type: &str,
+        role_filters: HashMap<Uuid, Value>,
+        portal_record: Option<&CustomTableRecordResponse>,
+        is_portal: bool,
+    ) -> Result<WidgetTestResult, AppError> {
+        self.widget_for_type(widget_type)?.get_data(widget_id, role_filters, portal_record, is_portal).await
     }
 
     fn widget_for_type(&self, widget_type: &str) -> Result<Box<dyn DashboardWidget>, AppError> {
