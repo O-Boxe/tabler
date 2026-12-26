@@ -332,6 +332,7 @@ pub async fn get_custom_table_records(
             role_filter,
             query.offset,
             query.limit,
+            &state.query_statistics_service,
         )
         .await?;
     Ok(Json(records))
