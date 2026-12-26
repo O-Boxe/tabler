@@ -401,10 +401,34 @@ where
             }
 
             let is_binding = key.starts_with("bind:");
+            let is_insert = key.starts_with("insert:");
 
-            let field_key = key.strip_prefix("bind:").unwrap_or(key);
+            let field_key = key
+                .strip_prefix("bind:")
+                .or_else(|| key.strip_prefix("insert:"))
+                .unwrap_or(key);
 
             let field = find_field_by_key(fields, field_key)?;
+
+            // insert: injecte une valeur temporelle calculée au moment du parsing.
+            // Valeurs acceptées : "date" et "date-time" (alias "date_time").
+            if is_insert {
+                let resolved_condition = if let Some(operators) = condition.as_object() {
+                    let mut resolved_operators = serde_json::Map::new();
+
+                    for (operator, expected_value) in operators {
+                        let value = resolve_insert_value(field, expected_value)?;
+                        resolved_operators.insert(operator.clone(), value);
+                    }
+
+                    Value::Object(resolved_operators)
+                } else {
+                    resolve_insert_value(field, condition)?
+                };
+
+                resolved.insert(field.normalized_name.clone(), resolved_condition);
+                continue;
+            }
 
             // Binding : on résout chaque valeur de comparaison.
             if is_binding {
@@ -2198,11 +2222,52 @@ fn build_sql_filter_expression(
     })
 }
 
+
+/// Resolves a dynamic temporal value used by an `insert:` filter key.
+fn resolve_insert_value(
+    field: &custom_table_fields::Model,
+    value: &Value,
+) -> Result<Value, AppError> {
+    let requested_type = value.as_str().ok_or_else(|| {
+        AppError::Validation(format!(
+            "insert value for field '{}' must be 'date' or 'date-time'",
+            field.name
+        ))
+    })?;
+
+    let field_type = FieldType::from_str(&field.r#type)
+        .map_err(|error| AppError::Validation(error.to_string()))?;
+
+    match requested_type {
+        "date" if field_type == FieldType::Date => {
+            Ok(Value::String(chrono::Utc::now().format("%Y-%m-%d").to_string()))
+        }
+        "date-time" | "date_time" | "datetime" if field_type == FieldType::DateTime => {
+            Ok(Value::String(
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+            ))
+        }
+        "date" | "date-time" | "date_time" | "datetime" => Err(AppError::Validation(
+            format!(
+                "insert value '{}' is incompatible with field '{}' of type '{}'",
+                requested_type, field.name, field.r#type
+            ),
+        )),
+        other => Err(AppError::Validation(format!(
+            "unsupported insert value '{}'; expected 'date' or 'date-time'",
+            other
+        ))),
+    }
+}
+
 fn find_field_by_key<'a>(
     fields: &'a [custom_table_fields::Model],
     field_key: &str,
 ) -> Result<&'a custom_table_fields::Model, AppError> {
-    let field_key = field_key.strip_prefix("bind:").unwrap_or(field_key);
+    let field_key = field_key
+        .strip_prefix("bind:")
+        .or_else(|| field_key.strip_prefix("insert:"))
+        .unwrap_or(field_key);
 
     let field_key =
         validate_field_name(field_key).map_err(|error| AppError::Validation(error.to_string()))?;
