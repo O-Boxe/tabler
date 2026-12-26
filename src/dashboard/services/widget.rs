@@ -15,6 +15,9 @@ use uuid::Uuid;
 use std::collections::HashMap;
 use serde_json::Value;
 use crate::{context::RequestContext, custom_tables::records::CustomTableRecordResponse};
+use std::collections::HashMap;
+use serde_json::Value;
+use crate::{context::RequestContext, custom_tables::records::CustomTableRecordResponse};
 use super::widgets::{config::scope_for_widget_type, DashboardWidgets};
 
 #[derive(Clone)]
@@ -333,6 +336,18 @@ fn role_filters_for_dashboard(context: &RequestContext) -> Result<HashMap<Uuid, 
                 // but no row-level restriction.
                 filters.insert(table_role.table_uuid, serde_json::json!({}));
             }
+        }
+    }
+    Ok(filters)
+}
+
+fn dashboard_role_filters(context: &RequestContext) -> Result<HashMap<Uuid, Value>, AppError> {
+    let mut filters = HashMap::new();
+    if context.portal_table_uuid.is_none() { return Ok(filters); }
+    let role = context.user_role.as_ref().ok_or(AppError::RecordRestricted)?;
+    for table_role in role.table_roles.as_ref().into_iter().flatten() {
+        if table_role.record_permissions.read {
+            filters.insert(table_role.table_uuid, table_role.record_filters.clone().unwrap_or_else(|| serde_json::json!({})));
         }
     }
     Ok(filters)
