@@ -20,7 +20,7 @@ use crate::{
     database::query_statistics::{QueryMeasurement, QueryStatisticsService},
 };
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone)]
 pub struct CustomTableRecordService<R> {
     repository: R,
     query_statistics: QueryStatisticsService,
