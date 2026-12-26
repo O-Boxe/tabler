@@ -2306,7 +2306,7 @@ fn resolve_date_insert(
     let start_of_year = NaiveDate::from_ymd_opt(today.year(), 1, 1)?;
 
     match requested {
-        "today" => Some(today),
+        "today" | "date" => Some(today),
         "tomorrow" => Some(today + Duration::days(1)),
         "yesterday" => Some(today - Duration::days(1)),
         "day_after_tomorrow" => Some(today + Duration::days(2)),
