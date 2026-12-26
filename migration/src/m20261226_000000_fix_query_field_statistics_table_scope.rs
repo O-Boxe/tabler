@@ -35,6 +35,9 @@ impl MigrationTrait for Migration {
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.get_connection().execute_unprepared(
             r#"
+            UPDATE query_field_statistics
+            SET table_uuid = query_table_uuid;
+
             ALTER TABLE query_field_statistics
                 DROP CONSTRAINT pk_query_field_statistics,
                 DROP COLUMN query_table_uuid;
