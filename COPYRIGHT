@@ -1,0 +1,22 @@
+Tabler ERP - Copyright and attribution
+==================================
+
+Copyright (C) 2026 Tabler ERP
+
+Unless a file states otherwise, the original Tabler ERP source code is made
+available under the GNU Affero General Public License, version 3.0 only
+(AGPL-3.0-only). See LICENSE.
+
+Copyright in contributions remains with their respective authors unless a
+separate written agreement says otherwise. Contributions accepted into the
+project are licensed under the terms stated in CONTRIBUTING.md.
+
+Third-party components may be distributed under their own licenses. Their
+copyright and license notices must be preserved. See THIRD-PARTY-NOTICES.md
+(if present) and the relevant dependency metadata.
+
+Official project information:
+- Repository - Frontend: [https://github.com/O-Boxe/tabler.git](https://github.com/O-Boxe/tabler.git)
+- Repository - Backend: [https://github.com/O-Boxe/tabler.git](https://github.com/O-Boxe/tabler.git)
+- Website: [blackhole-web.com](https://blackhole-web.com/)
+- Contact: hamza.toutouh@blackhole-web.com
