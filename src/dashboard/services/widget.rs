@@ -344,15 +344,3 @@ fn role_filters_for_dashboard(context: &RequestContext) -> Result<HashMap<Uuid, 
     }
     Ok(filters)
 }
-
-fn dashboard_role_filters(context: &RequestContext) -> Result<HashMap<Uuid, Value>, AppError> {
-    let mut filters = HashMap::new();
-    if context.portal_table_uuid.is_none() { return Ok(filters); }
-    let role = context.user_role.as_ref().ok_or(AppError::RecordRestricted)?;
-    for table_role in role.table_roles.as_ref().into_iter().flatten() {
-        if table_role.record_permissions.read {
-            filters.insert(table_role.table_uuid, table_role.record_filters.clone().unwrap_or_else(|| serde_json::json!({})));
-        }
-    }
-    Ok(filters)
-}
