@@ -2573,29 +2573,52 @@ mod tests {
         assert!(calculate_record_fields(&fields, &mut values).is_err());
     }
 }
-) {
+fn collect_query_filter_statistics(
+    table_uuid: Uuid,
+    fields: &[custom_table_fields::Model],
+    filter: &Value,
+    measurement: &mut crate::database::query_statistics::QueryMeasurement,
+) -> Result<(), AppError> {
+    let filter = normalize_filter_expression(filter);
+    let object = filter
+        .as_object()
+        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
+
+    for logical_operator in ["$and", "$or"] {
+        if let Some(children) = object.get(logical_operator) {
+            let children = children.as_array().ok_or_else(|| {
+                AppError::Validation(format!("{logical_operator} must be an array"))
+            })?;
+            for child in children {
+                collect_query_filter_statistics(table_uuid, fields, child, measurement)?;
+            }
+            return Ok(());
+        }
+    }
+
+    if let Some(child) = object.get("$not") {
+        return collect_query_filter_statistics(table_uuid, fields, child, measurement);
+    }
+
+    for (key, condition) in object {
+        if key.starts_with('$') {
             continue;
         }
 
         let field_key = key.strip_prefix("bind:").unwrap_or(key);
         let field = find_field_by_key(fields, field_key)?;
-        let operators = condition.as_object();
-        if let Some(operators) = operators {
+
+        if let Some(operators) = condition.as_object() {
             for operator in operators.keys() {
                 measurement.add_field(
                     table_uuid,
                     field.uuid,
                     field.r#type.clone(),
-                    operator.clone(),
+                    operator.trim_start_matches('$').to_string(),
                 );
             }
         } else {
-            measurement.add_field(
-                table_uuid,
-                field.uuid,
-                field.r#type.clone(),
-                "equals",
-            );
+            measurement.add_field(table_uuid, field.uuid, field.r#type.clone(), "equals");
         }
     }
 
