@@ -8,6 +8,9 @@ use crate::{
     error::AppError,
 };
 use uuid::Uuid;
+use std::collections::HashMap;
+use serde_json::Value;
+use crate::custom_tables::records::CustomTableRecordResponse;
 
 use super::{config::{scope_for_widget_type, validate_widget}, execution::execute_widget_data};
 
@@ -41,7 +44,7 @@ impl DashboardWidgetBase {
         Ok(())
     }
 
-    pub async fn get_data(&self, widget_id: Uuid, widget_type: &str) -> Result<WidgetTestResult, AppError> {
+    pub async fn get_data(&self, widget_id: Uuid, widget_type: &str, role_filters: HashMap<Uuid, Value>, portal_record: Option<&CustomTableRecordResponse>, is_portal: bool) -> Result<WidgetTestResult, AppError> {
         let scope = scope_for_widget_type(widget_type)?;
         execute_widget_data(
             widget_id,
@@ -50,6 +53,9 @@ impl DashboardWidgetBase {
             &self.calculation_service,
             &self.record_service,
             scope,
+            role_filters,
+            portal_record,
+            is_portal,
         ).await
     }
 }
