@@ -1895,8 +1895,7 @@ fn collect_query_filter_statistics(
     let filter = normalize_filter_expression(filter);
     let object = filter
         .as_object()
-        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()),
-                0)?;
+        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
 
     for (key, condition) in object {
         if key == "$and" || key == "$or" {
