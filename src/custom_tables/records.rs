@@ -89,6 +89,14 @@ where
                 .resolve_filter_bindings(&fields, filter_expr, &relation_contexts, portal_record)
                 .await?;
 
+            println!(
+                "[FILTER_BIND] table_uuid={} portal_record_id={:?} original_filter={} resolved_filter={}",
+                table_uuid,
+                portal_record.map(|record| &record.id),
+                filter_expr,
+                resolved_filter
+            );
+
             collect_query_filter_statistics(
                 table_uuid,
                 &fields,
@@ -500,19 +508,46 @@ where
 
                 let mut current = &record.values;
                 for segment in uuid_string.split('.') {
-                    let field_key = Uuid::parse_str(segment)
+                    let matched_field = Uuid::parse_str(segment)
                         .ok()
-                        .and_then(|uuid| portal_fields.iter().find(|field| field.uuid == uuid))
+                        .and_then(|uuid| portal_fields.iter().find(|field| field.uuid == uuid));
+                    let field_key = matched_field
                         .map(|field| field.normalized_name.as_str())
                         .unwrap_or(segment);
 
+                    println!(
+                        "[FILTER_BIND] portal table_uuid={} record_id={} segment='{}' resolved_key='{}' field_uuid={:?} field_type={:?}",
+                        record.table_uuid,
+                        record.id,
+                        segment,
+                        field_key,
+                        matched_field.map(|field| field.uuid),
+                        matched_field.map(|field| field.r#type.as_str())
+                    );
+
                     current = current.get(field_key).ok_or_else(|| {
                         AppError::Validation(format!(
-                            "portal user field '{}' was not found",
-                            segment
+                            "portal user field '{}' was not found (resolved key: '{}')",
+                            segment, field_key
                         ))
                     })?;
                 }
+
+                println!(
+                    "[FILTER_BIND] target_field='{}' target_type='{}' source_path='{}' source_value={} source_json_type={}",
+                    field.normalized_name,
+                    field.r#type,
+                    uuid_string,
+                    current,
+                    match current {
+                        Value::Null => "null",
+                        Value::Bool(_) => "bool",
+                        Value::Number(_) => "number",
+                        Value::String(_) => "string",
+                        Value::Array(_) => "array",
+                        Value::Object(_) => "object",
+                    }
+                );
 
                 if current.is_null() {
                     return Err(AppError::Validation(format!(
