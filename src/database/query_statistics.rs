@@ -13,6 +13,7 @@ pub struct QueryMeasurement {
 #[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize)]
 struct QueryFieldUsage {
     table_uuid: Uuid,
+    query_table_uuid: Uuid,
     field_uuid: Uuid,
     field_type: String,
     filter_type: String,
@@ -30,12 +31,14 @@ impl QueryMeasurement {
     pub fn add_field(
         &mut self,
         table_uuid: Uuid,
+        query_table_uuid: Uuid,
         field_uuid: Uuid,
         field_type: impl Into<String>,
         filter_type: impl Into<String>,
     ) {
         self.fields.insert(QueryFieldUsage {
             table_uuid,
+            query_table_uuid,
             field_uuid,
             field_type: field_type.into(),
             filter_type: filter_type.into(),
@@ -92,7 +95,7 @@ impl QueryStatisticsService {
             FROM query_field_statistics AS statistics
             LEFT JOIN custom_table_fields AS fields
                 ON fields.uuid = statistics.field_uuid
-            WHERE statistics.table_uuid = $1
+            WHERE statistics.query_table_uuid = $1
             ORDER BY statistics.execution_count DESC, statistics.average_duration_us DESC
             "#,
             [table_uuid.into()],
@@ -145,6 +148,7 @@ impl QueryStatisticsService {
             r#"
             INSERT INTO query_field_statistics (
                 table_uuid,
+                query_table_uuid,
                 field_uuid,
                 field_type,
                 filter_type,
@@ -157,6 +161,7 @@ impl QueryStatisticsService {
             )
             SELECT
                 usage.table_uuid,
+                usage.query_table_uuid,
                 usage.field_uuid,
                 usage.field_type,
                 usage.filter_type,
@@ -168,11 +173,12 @@ impl QueryStatisticsService {
                 CURRENT_TIMESTAMP
             FROM jsonb_to_recordset($1::jsonb) AS usage(
                 table_uuid UUID,
+                query_table_uuid UUID,
                 field_uuid UUID,
                 field_type TEXT,
                 filter_type TEXT
             )
-            ON CONFLICT (table_uuid, field_uuid, filter_type)
+            ON CONFLICT (query_table_uuid, field_uuid, filter_type)
             DO UPDATE SET
                 execution_count = query_field_statistics.execution_count + 1,
                 average_duration_us = (
