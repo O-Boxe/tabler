@@ -18,6 +18,10 @@ impl MigrationTrait for Migration {
             FROM custom_table_fields AS fields
             WHERE fields.uuid = statistics.field_uuid;
 
+            UPDATE query_field_statistics
+            SET query_table_uuid = table_uuid
+            WHERE query_table_uuid IS NULL;
+
             ALTER TABLE query_field_statistics
                 ALTER COLUMN query_table_uuid SET NOT NULL,
                 DROP CONSTRAINT pk_query_field_statistics,
