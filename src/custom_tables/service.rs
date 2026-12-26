@@ -1516,9 +1516,13 @@ fn sanitize_sql_identifier(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::custom_tables::{
-        dto::CreateCustomTableRequest, records::CustomTableRecordService,
-        repository::SeaOrmCustomTableRepository,
+    use crate::{
+        custom_tables::{
+            dto::CreateCustomTableRequest,
+            records::CustomTableRecordService,
+            repository::SeaOrmCustomTableRepository,
+        },
+        database::query_statistics::QueryStatisticsService,
     };
     use sea_orm::{ConnectionTrait, Database, DatabaseBackend, Statement};
     use serde_json::json;
@@ -1587,7 +1591,7 @@ mod tests {
         let db = test_db().await;
         let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository.clone(), QueryStatisticsService::new(db.clone()));
 
         let table_name = format!("clients_{}", uuid::Uuid::new_v4());
         let table = service
@@ -1725,7 +1729,7 @@ mod tests {
         let db = test_db().await;
         let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository);
+        let records = CustomTableRecordService::new(repository, QueryStatisticsService::new(db.clone()));
 
         let table = service
             .create_table(CreateCustomTableRequest {
@@ -1782,7 +1786,7 @@ mod tests {
         let db = test_db().await;
         let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository);
+        let records = CustomTableRecordService::new(repository, QueryStatisticsService::new(db.clone()));
 
         let table = service
             .create_table(CreateCustomTableRequest {
@@ -1850,7 +1854,7 @@ mod tests {
         let db = test_db().await;
         let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository);
+        let records = CustomTableRecordService::new(repository, QueryStatisticsService::new(db.clone()));
 
         let table = service
             .create_table(CreateCustomTableRequest {
@@ -1912,9 +1916,9 @@ mod tests {
     #[tokio::test]
     async fn relation_fields_store_and_return_numeric_record_ids() {
         let db = test_db().await;
-        let repository = SeaOrmCustomTableRepository::new(db);
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository);
+        let records = CustomTableRecordService::new(repository, QueryStatisticsService::new(db.clone()));
 
         let target_table = service
             .create_table(CreateCustomTableRequest {
@@ -1987,9 +1991,9 @@ mod tests {
     #[tokio::test]
     async fn uuid_contains_filter_searches_uuid_as_text() {
         let db = test_db().await;
-        let repository = SeaOrmCustomTableRepository::new(db);
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository);
+        let records = CustomTableRecordService::new(repository, QueryStatisticsService::new(db.clone()));
 
         let table = service
             .create_table(CreateCustomTableRequest {
@@ -2044,7 +2048,7 @@ mod tests {
         let db = test_db().await;
         let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository.clone(), QueryStatisticsService::new(db.clone()));
 
         let table_name = format!("clients_partial_update_{}", uuid::Uuid::new_v4());
         let table = service
@@ -2153,7 +2157,7 @@ mod tests {
         let db = test_db().await;
         let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository.clone());
+        let records = CustomTableRecordService::new(repository.clone(), QueryStatisticsService::new(db.clone()));
 
         let table_name = format!("clients_filter_{}", uuid::Uuid::new_v4());
         let table = service
@@ -2273,9 +2277,9 @@ mod tests {
     #[tokio::test]
     async fn optional_field_values_and_all_table_records_can_be_cleared() {
         let db = test_db().await;
-        let repository = SeaOrmCustomTableRepository::new(db);
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository);
+        let records = CustomTableRecordService::new(repository, QueryStatisticsService::new(db.clone()));
 
         let table = service
             .create_table(CreateCustomTableRequest {
@@ -2362,9 +2366,9 @@ mod tests {
     #[tokio::test]
     async fn relation_filters_match_related_fields_and_preserve_id_equality() {
         let db = test_db().await;
-        let repository = SeaOrmCustomTableRepository::new(db);
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository);
+        let records = CustomTableRecordService::new(repository, QueryStatisticsService::new(db.clone()));
 
         let people_table = service
             .create_table(CreateCustomTableRequest {
@@ -2503,9 +2507,9 @@ mod tests {
     #[tokio::test]
     async fn enabled_line_management_deletes_removed_related_records_on_update() {
         let db = test_db().await;
-        let repository = SeaOrmCustomTableRepository::new(db);
+        let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository);
+        let records = CustomTableRecordService::new(repository, QueryStatisticsService::new(db.clone()));
 
         let details_table = service
             .create_table(CreateCustomTableRequest {
@@ -2682,7 +2686,7 @@ mod tests {
         let db = test_db().await;
         let repository = SeaOrmCustomTableRepository::new(db.clone());
         let service = CustomTableService::new(repository.clone());
-        let records = CustomTableRecordService::new(repository);
+        let records = CustomTableRecordService::new(repository, QueryStatisticsService::new(db.clone()));
 
         let people_table = service
             .create_table(CreateCustomTableRequest {
