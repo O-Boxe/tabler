@@ -3016,10 +3016,45 @@ mod tests {
     }
 
     #[test]
+    fn insert_resolves_relative_dates() {
+        let date_field = field("due_date", "date", json!({}));
+        let today = Utc::now().date_naive();
+        let tomorrow = resolve_insert_value(&date_field, &json!("tomorrow")).unwrap();
+
+        assert_eq!(
+            tomorrow,
+            json!((today + chrono::Duration::days(1)).format("%Y-%m-%d").to_string())
+        );
+    }
+
+    #[test]
+    fn date_insertions_resolve_calendar_period_boundaries() {
+        use chrono::NaiveDate;
+
+        let today = NaiveDate::from_ymd_opt(2026, 12, 26).unwrap();
+        assert_eq!(resolve_date_insert("start_of_week", today), NaiveDate::from_ymd_opt(2026, 12, 21));
+        assert_eq!(resolve_date_insert("end_of_week", today), NaiveDate::from_ymd_opt(2026, 12, 27));
+        assert_eq!(resolve_date_insert("start_of_month", today), NaiveDate::from_ymd_opt(2026, 12, 1));
+        assert_eq!(resolve_date_insert("end_of_month", today), NaiveDate::from_ymd_opt(2026, 12, 31));
+        assert_eq!(resolve_date_insert("start_of_quarter", today), NaiveDate::from_ymd_opt(2026, 10, 1));
+        assert_eq!(resolve_date_insert("end_of_year", today), NaiveDate::from_ymd_opt(2026, 12, 31));
+    }
+
+    #[test]
+    fn date_time_period_insertions_use_start_or_end_of_day() {
+        let datetime_field = field("due_at", "date_time", json!({}));
+        let start = resolve_insert_value(&datetime_field, &json!("today")).unwrap();
+        let end = resolve_insert_value(&datetime_field, &json!("end_of_month")).unwrap();
+
+        assert!(start.as_str().unwrap().ends_with("00:00:00.000000Z"));
+        assert!(end.as_str().unwrap().ends_with("23:59:59.999999Z"));
+    }
+
+    #[test]
     fn insert_rejects_unknown_temporal_value() {
         let date_field = field("due_date", "date", json!({}));
 
-        assert!(resolve_insert_value(&date_field, &json!("tomorrow")).is_err());
+        assert!(resolve_insert_value(&date_field, &json!("not-a-date-insertion")).is_err());
     }
 
     fn field(name: &str, field_type: &str, props: Value) -> custom_table_fields::Model {
