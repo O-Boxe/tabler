@@ -1856,10 +1856,11 @@ fn collect_query_filter_statistics(
         // Déterminer le type de filtre utilisé.
         if let Some(operators) = condition.as_object() {
             if operators.is_empty() {
-                measurement.add_field(table_uuid, field.uuid, field.r#type.clone(), "equals");
+                measurement.add_field(field.table_uuid, table_uuid, field.uuid, field.r#type.clone(), "equals");
             } else {
                 for operator in operators.keys() {
                     measurement.add_field(
+                        field.table_uuid,
                         table_uuid,
                         field.uuid,
                         field.r#type.clone(),
@@ -1868,7 +1869,7 @@ fn collect_query_filter_statistics(
                 }
             }
         } else {
-            measurement.add_field(table_uuid, field.uuid, field.r#type.clone(), "equals");
+            measurement.add_field(field.table_uuid, table_uuid, field.uuid, field.r#type.clone(), "equals");
         }
     }
 
