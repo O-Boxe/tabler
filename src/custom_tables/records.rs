@@ -256,7 +256,7 @@ where
         };
         let where_clause = if let Some(filter) = &filters {
             let resolved = self
-                .resolve_filter_bindings(&fields, filter, &relation_contexts)
+                .resolve_filter_bindings(&fields, filter, &relation_contexts, None)
                 .await?;
             Some(build_sql_filter_expression(
                 &fields,
@@ -932,7 +932,7 @@ where
 
         let relation_contexts = self.load_relation_filter_contexts(&fields, &filter).await?;
         let resolved_filter = self
-            .resolve_filter_bindings(&fields, &filter, &relation_contexts)
+            .resolve_filter_bindings(&fields, &filter, &relation_contexts, None)
             .await?;
         let where_clause = build_sql_filter_expression(
             &fields,
