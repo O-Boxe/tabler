@@ -11,7 +11,7 @@ use axum_extra::extract::cookie::CookieJar;
 use uuid::Uuid;
 
 use crate::{
-    auth::cookies::{portal_context, read_portal_users},
+    auth::cookies::read_portal_users,
     client::ClientInfo,
     context::RequestContext,
     error::AppError,
@@ -32,8 +32,15 @@ pub async fn request_context(mut request: Request<Body>, next: Next) -> Response
         .unwrap_or_else(|| "unknown".to_string());
 
     let client = ClientInfo::from_user_agent(user_agent.as_deref());
-    let jar = CookieJar::from_headers(request.headers());
-    let portal_slug = portal_context(&jar);
+
+    // Le contexte du portail est transmis explicitement par le frontend.
+    let portal_slug = request
+        .headers()
+        .get("x-portal-context")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("null"))
+        .map(str::to_owned);
 
     let context = RequestContext::new(
         ip,
@@ -65,14 +72,12 @@ async fn resolve_portal_user_role(
 > {
     use uuid::Uuid;
 
-    // Récupération de la configuration du portail.
     let portal_access = state
         .portal_access_service
         .get_portal_access(portal_table_uuid)
         .await?
         .ok_or(AppError::AccessRestricted)?;
 
-    // Récupération des champs de la table.
     let table = state
         .custom_table_service
         .get_table_with_fields(portal_table_uuid)
@@ -89,13 +94,11 @@ async fn resolve_portal_user_role(
         return Err(AppError::AccessRestricted);
     }
 
-    // Récupération de l'enregistrement du portal_user.
     let record = state
         .custom_table_record_service
         .get_record(portal_table_uuid, user_record_id.to_string())
         .await?;
 
-    // Le champ role contient l'UUID du rôle.
     let role_uuid = record
         .values
         .get(&role_field.normalized_name)
@@ -103,7 +106,6 @@ async fn resolve_portal_user_role(
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or(AppError::AccessRestricted)?;
 
-    // Chargement et vérification du rôle.
     let role = state
         .role_service
         .get_portal_role(role_uuid, portal_table_uuid)
@@ -118,7 +120,14 @@ pub async fn session(
     next: Next,
 ) -> Result<Response, AppError> {
     let jar = CookieJar::from_headers(request.headers());
-    let portal_slug = portal_context(&jar);
+    let portal_slug = request
+        .headers()
+        .get("x-portal-context")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("null"))
+        .map(str::to_owned);
+
     let portal_access = match portal_slug.as_deref() {
         Some(slug) => {
             state
@@ -167,7 +176,6 @@ pub async fn session(
                 .get_mut::<RequestContext>()
                 .ok_or(AppError::InvalidToken)?;
 
-            // Un portal_user doit obligatoirement avoir un rôle valide.
             if let Some(portal_table_uuid) = portal_table_uuid {
                 let (role, record) =
                     resolve_portal_user_role(&state, portal_table_uuid, authenticated.user.id)
@@ -179,13 +187,7 @@ pub async fn session(
 
             context.authenticate(authenticated);
         }
-        // Le cookie est envoyé automatiquement par le navigateur, même s'il est expiré
-        // ou révoqué. On ne bloque donc pas ici : la requête reste non authentifiée.
-        // Les routes publiques (login, refresh) passent, et `require_auth` refuse le reste.
-        Err(AppError::InvalidToken) => {
-            // tracing::debug!("access token invalide ou expiré, requête non authentifiée");
-        }
-        // Les autres erreurs (base de données, etc.) remontent normalement.
+        Err(AppError::InvalidToken) => {}
         Err(err) => return Err(err),
     }
 
