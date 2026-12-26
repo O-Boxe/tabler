@@ -1893,18 +1893,16 @@ fn collect_query_filter_statistics(
     relation_depth: usize,
 ) -> Result<(), AppError> {
     let filter = normalize_filter_expression(filter);
-
     let object = filter
         .as_object()
-        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()))?;
+        .ok_or_else(|| AppError::Validation("filter must be a JSON object".to_string()),
+                0)?;
 
     for (key, condition) in object {
-        // Opérateurs logiques : on parcourt tous leurs enfants.
         if key == "$and" || key == "$or" {
             let children = condition
                 .as_array()
                 .ok_or_else(|| AppError::Validation(format!("{key} must be an array")))?;
-
             for child in children {
                 collect_query_filter_statistics(
                     table_uuid,
@@ -1915,7 +1913,6 @@ fn collect_query_filter_statistics(
                     relation_depth,
                 )?;
             }
-
             continue;
         }
 
@@ -1928,25 +1925,19 @@ fn collect_query_filter_statistics(
                 measurement,
                 relation_depth,
             )?;
-
             continue;
         }
 
-        // Ignorer les autres clés réservées.
         if key.starts_with('$') {
             continue;
         }
 
         let field = find_field_by_key(fields, key)?;
-
         let field_type = FieldType::from_str(&field.r#type)
             .map_err(|error| AppError::Validation(error.to_string()))?;
 
-        // Détecter les relations imbriquées et continuer le parcours.
-        if matches!(
-            field_type,
-            FieldType::Relation | FieldType::RelationMultiple
-        ) && condition.is_object()
+        if matches!(field_type, FieldType::Relation | FieldType::RelationMultiple)
+            && condition.is_object()
             && !is_relation_operator_object(condition)
         {
             let context = relation_contexts.get(&field.uuid).ok_or_else(|| {
@@ -1955,7 +1946,6 @@ fn collect_query_filter_statistics(
                     field.name
                 ))
             })?;
-
             collect_query_filter_statistics(
                 table_uuid,
                 &context.fields,
@@ -1964,14 +1954,19 @@ fn collect_query_filter_statistics(
                 measurement,
                 relation_depth + 1,
             )?;
-
             continue;
         }
 
-        // Déterminer le type de filtre utilisé.
         if let Some(operators) = condition.as_object() {
             if operators.is_empty() {
-                measurement.add_field(field.table_uuid, table_uuid, field.uuid, field.r#type.clone(), "equals", relation_depth);
+                measurement.add_field(
+                    field.table_uuid,
+                    table_uuid,
+                    field.uuid,
+                    field.r#type.clone(),
+                    "equals",
+                    relation_depth,
+                );
             } else {
                 for operator in operators.keys() {
                     measurement.add_field(
@@ -1979,11 +1974,20 @@ fn collect_query_filter_statistics(
                         table_uuid,
                         field.uuid,
                         field.r#type.clone(),
-                        operator.strip_prefix('
+                        operator.strip_prefix('$').unwrap_or(operator).to_string(),
+                        relation_depth,
+                    );
                 }
             }
         } else {
-            measurement.add_field(field.table_uuid, table_uuid, field.uuid, field.r#type.clone(), "equals");
+            measurement.add_field(
+                field.table_uuid,
+                table_uuid,
+                field.uuid,
+                field.r#type.clone(),
+                "equals",
+                relation_depth,
+            );
         }
     }
 
