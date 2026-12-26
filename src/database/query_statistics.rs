@@ -2,7 +2,6 @@ use std::{collections::HashSet, time::Instant};
 
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr, Statement};
 use serde::Serialize;
-use serde::Serialize;
 use uuid::Uuid;
 
 /// One query measurement. Fields are deduplicated by table, field and filter type.
