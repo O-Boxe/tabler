@@ -15,9 +15,6 @@ use uuid::Uuid;
 use std::collections::HashMap;
 use serde_json::Value;
 use crate::{context::RequestContext, custom_tables::records::CustomTableRecordResponse};
-use std::collections::HashMap;
-use serde_json::Value;
-use crate::{context::RequestContext, custom_tables::records::CustomTableRecordResponse};
 use super::widgets::{config::scope_for_widget_type, DashboardWidgets};
 
 #[derive(Clone)]
@@ -140,6 +137,13 @@ impl DashboardWidgetService {
     pub async fn count_search(&self, search_id: Uuid, context: RequestContext) -> Result<crate::dashboard::SearchCountResult, AppError> {
         let search = self.search_service.get(search_id).await?;
         let widget = self.get_model(search.widget_uuid).await?;
+        let role_filters = role_filters_for_dashboard(&context)?;
+        if context.portal_table_uuid.is_some() && !role_filters.contains_key(&search.table_uuid) {
+            return Err(AppError::RecordRestricted);
+        }
+        let role_filter = role_filters.get(&search.table_uuid).cloned().filter(|filter| {
+            filter.as_object().is_some_and(|object| !object.is_empty())
+        });
         let matching_records = self.record_service.for_each_dashboard_record(
             search.table_uuid,
             Some(search.filter.clone()),
@@ -147,7 +151,7 @@ impl DashboardWidgetService {
             &[],
             &widget.frequency,
             false,
-            role_filters_for_dashboard(&context)?,
+            role_filter,
             context.portal_record.as_ref(),
             |_, _| Ok(()),
         ).await?;
