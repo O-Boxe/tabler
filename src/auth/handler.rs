@@ -8,10 +8,7 @@ use time::Duration;
 
 use crate::{
     auth::{
-        cookies::{
-            portal_context, read_portal_users, remove_portal_user, upsert_portal_user,
-            write_portal_users, PortalUserCookie,
-        },
+        cookies::{read_portal_users, remove_portal_user, upsert_portal_user, write_portal_users, PortalUserCookie},
         dto::{LoginRequest, UserSessionResponse},
     },
     context::RequestContext,
@@ -19,7 +16,6 @@ use crate::{
     state::AppState,
 };
 
-// À garder alignée avec la durée de vie du refresh token.
 const REFRESH_MAX_AGE: Duration = Duration::days(30);
 
 fn cookie_secure() -> bool {
@@ -62,15 +58,15 @@ fn set_portal_users_cookie(jar: CookieJar, users: &[PortalUserCookie]) -> Cookie
 
 async fn resolve_portal_access(
     state: &AppState,
-    jar: &CookieJar,
+    portal_slug: Option<&str>,
 ) -> Result<Option<uuid::Uuid>, AppError> {
-    let Some(slug) = portal_context(jar) else {
+    let Some(slug) = portal_slug else {
         return Ok(None);
     };
 
     state
         .portal_access_service
-        .get_portal_access_by_slug(&slug)
+        .get_portal_access_by_slug(slug)
         .await?
         .map(|portal_access| Some(portal_access.uuid))
         .ok_or_else(|| AppError::Validation(format!("portal context '{}' is not configured", slug)))
@@ -82,9 +78,9 @@ pub async fn login(
     jar: CookieJar,
     Json(payload): Json<LoginRequest>,
 ) -> Result<(CookieJar, StatusCode), AppError> {
-    let portal_access = resolve_portal_access(&state, &jar).await?;
+    let portal_access = resolve_portal_access(&state, context.portal_context.as_deref()).await?;
     let tokens = match portal_access {
-        Some(_portal_access_uuid) => state.portal_auth_service.login(payload, context).await?,
+        Some(_) => state.portal_auth_service.login(payload, context).await?,
         None => state.auth.login(payload, context).await?,
     };
 
@@ -95,22 +91,17 @@ pub async fn login(
         refresh_token: tokens.refresh_token.clone(),
     });
 
-    Ok((
-        set_portal_users_cookie(jar, &users),
-        StatusCode::NO_CONTENT,
-    ))
+    Ok((set_portal_users_cookie(jar, &users), StatusCode::NO_CONTENT))
 }
-
 
 pub async fn refresh(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     jar: CookieJar,
 ) -> Result<(CookieJar, StatusCode), AppError> {
-    let portal_access = resolve_portal_access(&state, &jar).await?;
+    let portal_access = resolve_portal_access(&state, context.portal_context.as_deref()).await?;
     let mut users = read_portal_users(&jar);
-    let selected = users
-        .iter()
-        .position(|entry| entry.portal_access == portal_access);
+    let selected = users.iter().position(|entry| entry.portal_access == portal_access);
     let refresh_token = selected
         .and_then(|index| users.get(index).map(|entry| entry.refresh_token.clone()))
         .ok_or(AppError::InvalidToken)?;
@@ -125,17 +116,15 @@ pub async fn refresh(
         refresh_token: tokens.refresh_token.clone(),
     });
 
-    Ok((
-        set_portal_users_cookie(jar, &users),
-        StatusCode::NO_CONTENT,
-    ))
+    Ok((set_portal_users_cookie(jar, &users), StatusCode::NO_CONTENT))
 }
 
 pub async fn logout(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     jar: CookieJar,
 ) -> Result<(CookieJar, StatusCode), AppError> {
-    let portal_access = resolve_portal_access(&state, &jar).await?;
+    let portal_access = resolve_portal_access(&state, context.portal_context.as_deref()).await?;
     let mut users = read_portal_users(&jar);
     let refresh_token = users
         .iter()
@@ -143,7 +132,6 @@ pub async fn logout(
         .map(|entry| entry.refresh_token.clone());
 
     if let Some(refresh_token) = refresh_token {
-        // On ignore l'erreur : même si la révocation échoue, on supprime les cookies.
         let _ = match portal_access {
             Some(portal_access_uuid) => state.portal_auth_service.logout(&refresh_token, portal_access_uuid).await,
             None => state.auth.logout(&refresh_token, None).await,
@@ -151,16 +139,12 @@ pub async fn logout(
     }
 
     remove_portal_user(&mut users, portal_access);
-    Ok((
-        set_portal_users_cookie(clear_auth_cookies(jar), &users),
-        StatusCode::NO_CONTENT,
-    ))
+    Ok((set_portal_users_cookie(clear_auth_cookies(jar), &users), StatusCode::NO_CONTENT))
 }
 
 pub async fn get_session(
     Extension(context): Extension<RequestContext>,
 ) -> Result<Json<UserSessionResponse>, AppError> {
     let session = context.user_session.ok_or(AppError::InvalidToken)?;
-
     Ok(Json(session))
 }
