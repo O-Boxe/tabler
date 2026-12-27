@@ -46,7 +46,12 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
         match component.component_type {
             PdfComponentType::Page => self.render_page(component, output)?,
             PdfComponentType::Box => self.render_box(component, parent_direction, output)?,
-            PdfComponentType::Text => self.render_text(component, output),
+            PdfComponentType::Text => {
+                if !component.children.is_empty() {
+                    return Err(AppError::Validation("text components cannot contain children".into()));
+                }
+                self.render_text(component, output);
+            },
         }
         Ok(())
     }
@@ -73,7 +78,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
         let p = &component.props;
         let direction = string(p, "direction", "column");
         let mut styles = vec![format!("flex-direction:{}", if direction == "row" { "row" } else { "column" }), "display:flex".into()];
-        styles.extend(dimension_styles(p, "width", "height", parent_direction, &direction));
+        styles.extend(dimension_styles(p, "width", "height", parent_direction));
         styles.extend(box_model_styles(p, false));
         styles.push(format!("align-items:{}", safe_choice(p, "alignItems", "stretch", &["stretch", "flex-start", "flex-end", "center", "baseline"])));
         styles.push(format!("justify-content:{}", safe_choice(p, "justifyContent", "flex-start", &["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"])));
@@ -103,7 +108,7 @@ fn css_dimension(p: &Value, key: &str, zero: &str) -> String {
     let value = number(p, key, 0.0);
     if value == 0.0 { zero.into() } else if unit == "%" { format!("{value}%") } else { format!("{value}px") }
 }
-fn dimension_styles(p: &Value, width_key: &str, height_key: &str, parent_direction: Option<&str>, direction: &str) -> Vec<String> {
+fn dimension_styles(p: &Value, width_key: &str, height_key: &str, parent_direction: Option<&str>) -> Vec<String> {
     let width_fill = string(p, "widthUnit", "px") == "fill";
     let height_fill = string(p, "heightUnit", "px") == "fill";
     let main_fill = match parent_direction { Some("row") => width_fill, Some("column") => height_fill, _ => false };
