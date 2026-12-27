@@ -106,6 +106,7 @@ async fn main() {
 
     let state = AppState {
         navigation_service,
+        pdf_service: pdf::service::PdfService::new(),
         module_import_service,
         constant_service: constants::service::ConstantService::new(constants::repository::ConstantRepository::new(db.clone())),
         db,

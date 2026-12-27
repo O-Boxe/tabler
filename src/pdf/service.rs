@@ -121,7 +121,7 @@ fn box_model_styles(p: &Value, page: bool) -> Vec<String> {
         let value = p.get(key).and_then(Value::as_f64).unwrap_or_else(|| number(p, "borderWidth", 0.0));
         styles.push(format!("{css}:{value}px"));
     }
-    styles.push(format!("border-style:{}", safe_choice(p, "borderStyle", "solid", &["none", "solid", "dashed", "dotted", "double"]));
+    styles.push(format!("border-style:{}", safe_choice(p, "borderStyle", "solid", &["none", "solid", "dashed", "dotted", "double"])));
     styles.push(format!("border-color:{}", safe_color(p, "borderColor", "#d1d5db")));
     for (key, css) in [("borderStartStartRadius", "border-start-start-radius"), ("borderStartEndRadius", "border-start-end-radius"), ("borderEndStartRadius", "border-end-start-radius"), ("borderEndEndRadius", "border-end-end-radius")] {
         let value = p.get(key).and_then(Value::as_f64).unwrap_or_else(|| number(p, "borderRadius", 0.0));
