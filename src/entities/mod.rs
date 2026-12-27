@@ -19,6 +19,7 @@ pub mod module_imports;
 pub mod navigation_group_custom_tables;
 pub mod navigation_group_dashboard_sheets;
 pub mod navigation_groups;
+pub mod pdf_documents;
 pub mod portal_access;
 pub mod portal_access_sessions;
 pub mod portal_record_access;
