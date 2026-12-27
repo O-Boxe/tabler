@@ -124,15 +124,10 @@ where
                         output.insert(output_key.clone(), projected);
                     }
                     FieldType::RelationMultiple => {
-                        let ids = relation_value.as_array().ok_or_else(|| {
-                            AppError::Validation(format!(
-                                "relation_multiple field '{}' must contain an array",
-                                relation_field.name
-                            ))
-                        })?;
+                        let ids = relation_value.as_array().cloned().unwrap_or_default();
 
                         let mut projected_records = Vec::with_capacity(ids.len());
-                        for id in ids {
+                        for id in &ids {
                             let id = id.as_i64().ok_or_else(|| {
                                 AppError::Validation(format!(
                                     "relation_multiple field '{}' contains an invalid record ID",
