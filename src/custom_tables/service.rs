@@ -1685,7 +1685,7 @@ mod tests {
         assert_eq!(next_page.total, 1);
 
         let fetched = records
-            .get_record(table.uuid, record_id.clone())
+            .get_record(table.uuid, record_id.clone(), None)
             .await
             .expect("get by id should work");
         assert_eq!(fetched.id, created.id);
@@ -2136,7 +2136,7 @@ mod tests {
         assert_eq!(updated.values["age"], 35);
 
         let fetched = records
-            .get_record(table.uuid, record_id.clone())
+            .get_record(table.uuid, record_id.clone(), None)
             .await
             .expect("record should still exist after partial update");
         assert_eq!(fetched.values["age"], 35);
@@ -2655,15 +2655,15 @@ mod tests {
 
         assert_eq!(updated_invoice.values["lines"].as_array().unwrap().len(), 2);
         assert!(records
-            .get_record(lines_table.uuid, removed_line.id.to_string())
+            .get_record(lines_table.uuid, removed_line.id.to_string(), None)
             .await
             .is_err());
         assert!(records
-            .get_record(details_table.uuid, nested_detail_id.to_string())
+            .get_record(details_table.uuid, nested_detail_id.to_string(), None)
             .await
             .is_err());
         assert!(records
-            .get_record(lines_table.uuid, kept_line.id.to_string())
+            .get_record(lines_table.uuid, kept_line.id.to_string(), None)
             .await
             .is_ok());
 
@@ -2911,7 +2911,7 @@ mod tests {
             .await
             .is_err());
         let unchanged_alice = records
-            .get_record(people_table.uuid, alice_id.to_string())
+            .get_record(people_table.uuid, alice_id.to_string(), None)
             .await
             .expect("unlinked person should remain available");
         assert_eq!(unchanged_alice.values["name"], "Alice Martin");
@@ -2928,7 +2928,7 @@ mod tests {
             .expect("linked record should be editable through the relation");
         assert_eq!(updated_through_relation.values["people"], json!([bob_id]));
         let updated_person = records
-            .get_record(people_table.uuid, bob_id.to_string())
+            .get_record(people_table.uuid, bob_id.to_string(), None)
             .await
             .expect("updated related record should be returned");
         assert_eq!(updated_person.values["name"], "Robert Martin");
@@ -2938,7 +2938,7 @@ mod tests {
             .await
             .expect("optional relation_multiple values should clear");
         let cleared = records
-            .get_record(source_table.uuid, source_record.id.to_string())
+            .get_record(source_table.uuid, source_record.id.to_string(), None)
             .await
             .expect("cleared relation_multiple record should still be available");
         assert_eq!(cleared.values["people"], serde_json::Value::Null);
@@ -2967,7 +2967,7 @@ mod tests {
             .as_i64()
             .expect("new related ID should be numeric");
         let created_person = records
-            .get_record(people_table.uuid, created_person_id.to_string())
+            .get_record(people_table.uuid, created_person_id.to_string(), None)
             .await
             .expect("new related record should exist");
         assert_eq!(created_person.values["name"], "Charlie Martin");

@@ -111,10 +111,6 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
         } else {
             string(p, "content", "Texte")
         };
-        eprintln!(
-            "[PDF:text] component={} base_font_size={} content={:?}",
-            component.id, base_font_size, debug_content
-        );
 
         let mut styles = vec![
             "font-family:Arial, Helvetica, sans-serif".into(),

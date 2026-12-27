@@ -96,7 +96,7 @@ async fn resolve_portal_user_role(
 
     let record = state
         .custom_table_record_service
-        .get_record(portal_table_uuid, user_record_id.to_string())
+        .get_record(portal_table_uuid, user_record_id.to_string(), None)
         .await?;
 
     let role_uuid = record

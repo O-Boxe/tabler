@@ -858,7 +858,15 @@ where
         &self,
         table_uuid: Uuid,
         record_id: String,
+        role_filter: Option<Value>,
     ) -> Result<CustomTableRecordResponse, AppError> {
+        self.ensure_record_matches_filter(
+            self.repository.db(),
+            table_uuid,
+            &record_id,
+            role_filter.as_ref(),
+        )
+        .await?;
         self.get_record_on_connection(self.repository.db(), table_uuid, record_id)
             .await
     }

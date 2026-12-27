@@ -40,9 +40,10 @@ where
         table_uuid: Uuid,
         record_id: impl Into<String>,
         configuration: Value,
+        role_filter:Option<Value>,
     ) -> Result<Value, AppError> {
-        let record = self.records.get_record(table_uuid, record_id.into()).await?;
-        self.project_record(&record, &configuration, 0).await
+        let record = self.records.get_record(table_uuid, record_id.into(), role_filter.clone()).await?;
+        self.project_record(&record, &configuration, 0, role_filter).await
     }
 
     fn project_record<'a>(
@@ -50,6 +51,7 @@ where
         record: &'a crate::custom_tables::records::CustomTableRecordResponse,
         configuration: &'a Value,
         depth: usize,
+        role_filter:Option<Value>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, AppError>> + Send + 'a>> {
         Box::pin(async move {
             if depth > 16 {
@@ -130,10 +132,10 @@ where
 
                         let related = self
                             .records
-                            .get_record(related_table_uuid, id.to_string())
+                            .get_record(related_table_uuid, id.to_string(), role_filter.clone())
                             .await?;
                         let projected = self
-                            .project_record(&related, &nested_configuration, depth + 1)
+                            .project_record(&related, &nested_configuration, depth + 1, role_filter.clone())
                             .await?;
                         output.insert(
                             output_key.clone(),
@@ -157,10 +159,10 @@ where
                             })?;
                             let related = self
                                 .records
-                                .get_record(related_table_uuid, id.to_string())
+                                .get_record(related_table_uuid, id.to_string(), role_filter.clone())
                                 .await?;
                             projected_records.push(
-                                self.project_record(&related, &nested_configuration, depth + 1)
+                                self.project_record(&related, &nested_configuration, depth + 1, role_filter.clone())
                                     .await?,
                             );
                         }
