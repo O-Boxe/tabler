@@ -8,7 +8,7 @@ pub struct PdfService;
 impl PdfService {
     pub fn new() -> Self { Self }
 
-    pub fn render_html(&self, document: &PdfComponent) -> Result<String, AppError> {
+    pub fn render_html(&self, document: &PdfComponent, global_css: Option<&str>) -> Result<String, AppError> {
         if document.component_type != PdfComponentType::Page {
             return Err(AppError::Validation("the PDF document root must be a page component".into()));
         }
@@ -20,6 +20,8 @@ impl PdfService {
             _ => "A4",
         };
         let orientation = if string(&document.props, "orientation", "portrait") == "landscape" { "landscape" } else { "portrait" };
+        let page_margin = page_margin_css(&document.props);
+        let global_css = global_css.unwrap_or_default();
         let html = format!(r#"<!doctype html>
 <html lang="fr">
 <head>
@@ -32,14 +34,15 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
 .pdf-page {{ position: relative; width: 210mm; min-height: 297mm; margin: 0 auto; box-sizing: border-box; background: #fff; }}
 .pdf-box {{ display: flex; box-sizing: border-box; min-width: 0; min-height: 0; }}
 .pdf-text {{ margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }}
-@page {{ margin: 0; }}
+@page {{ size: {page_format} {orientation}; margin: {page_margin}; }}
+{global_css}
 @media screen {{ body {{ padding: 24px 0; background: #e5e7eb; }} .pdf-page {{ box-shadow: 0 8px 24px rgb(0 0 0 / .12); }} }}
 @media print {{ .pdf-page {{ margin: 0; }} }}
 </style>
 </head>
 <body>{}</body>
-</html>"#, body);
-        Ok(html.replace("@page { margin: 0; }", &format!("@page {{ size: {page_format} {orientation}; margin: 0; }}")))
+</html>"#, body, page_margin = page_margin, global_css = global_css, page_format = page_format, orientation = orientation);
+        Ok(html)
     }
 
     fn render_component(&self, component: &PdfComponent, parent_direction: Option<&str>, output: &mut String) -> Result<(), AppError> {
@@ -122,11 +125,12 @@ fn dimension_styles(p: &Value, width_key: &str, height_key: &str, parent_directi
     styles
 }
 fn box_model_styles(p: &Value, page: bool) -> Vec<String> {
-    let fallback = if page { 40.0 } else { 0.0 };
     let mut styles = Vec::new();
-    for (key, css) in [("paddingBlockStart", "padding-block-start"), ("paddingBlockEnd", "padding-block-end"), ("paddingInlineStart", "padding-inline-start"), ("paddingInlineEnd", "padding-inline-end")] {
-        let value = p.get(key).and_then(Value::as_f64).unwrap_or_else(|| number(p, "padding", fallback));
-        styles.push(format!("{css}:{value}px"));
+    if !page {
+        for (key, css) in [("paddingBlockStart", "padding-block-start"), ("paddingBlockEnd", "padding-block-end"), ("paddingInlineStart", "padding-inline-start"), ("paddingInlineEnd", "padding-inline-end")] {
+            let value = p.get(key).and_then(Value::as_f64).unwrap_or_else(|| number(p, "padding", 0.0));
+            styles.push(format!("{css}:{value}px"));
+        }
     }
     styles.push(format!("background-color:{}", safe_color(p, "background", if page { "#ffffff" } else { "transparent" })));
     for (key, css) in [("borderBlockStartWidth", "border-block-start-width"), ("borderBlockEndWidth", "border-block-end-width"), ("borderInlineStartWidth", "border-inline-start-width"), ("borderInlineEndWidth", "border-inline-end-width")] {
@@ -153,4 +157,13 @@ impl PdfService {
                 .map_err(|error| AppError::Validation(format!("PDF rendering failed: {error}")))
         }).await.map_err(|error| AppError::Validation(format!("PDF rendering task failed: {error}")))?
     }
+}
+
+fn page_margin_css(p: &Value) -> String {
+    let fallback = number(p, "padding", 40.0);
+    let top = p.get("paddingBlockStart").and_then(Value::as_f64).unwrap_or(fallback);
+    let right = p.get("paddingInlineEnd").and_then(Value::as_f64).unwrap_or(fallback);
+    let bottom = p.get("paddingBlockEnd").and_then(Value::as_f64).unwrap_or(fallback);
+    let left = p.get("paddingInlineStart").and_then(Value::as_f64).unwrap_or(fallback);
+    format!("{top}px {right}px {bottom}px {left}px")
 }

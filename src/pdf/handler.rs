@@ -6,7 +6,7 @@ pub async fn preview_pdf_document(
     State(state): State<AppState>,
     Json(payload): Json<PdfDocumentRequest>,
 ) -> Result<Response, AppError> {
-    let html = state.pdf_service.render_html(&payload.document)?;
+    let html = state.pdf_service.render_html(&payload.document, payload.css.as_deref())?;
     Ok((
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],

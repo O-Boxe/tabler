@@ -24,4 +24,6 @@ fn empty_object() -> Value { Value::Object(Default::default()) }
 #[derive(Debug, Deserialize)]
 pub struct PdfDocumentRequest {
     pub document: PdfComponent,
+    #[serde(default)]
+    pub css: Option<String>,
 }
