@@ -56,7 +56,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
         if orientation == "landscape" { std::mem::swap(&mut width, &mut height); }
         let mut styles = vec![format!("width:{width}"), format!("min-height:{height}"), "display:block".into()];
         styles.extend(box_model_styles(p, true));
-        output.push_str(&format!("<section class=\\\"pdf-page\\\" style=\\\"{}\\\">", styles.join(";")));
+        output.push_str(&format!("<section class='pdf-page' style='{}'>", styles.join(";")));
         for child in &component.children { self.render_component(child, None, output)?; }
         output.push_str("</section>");
         Ok(())
@@ -71,7 +71,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
         styles.push(format!("align-items:{}", safe_choice(p, "alignItems", "stretch", &["stretch", "flex-start", "flex-end", "center", "baseline"])));
         styles.push(format!("justify-content:{}", safe_choice(p, "justifyContent", "flex-start", &["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"])));
         styles.push(format!("gap:{}px", number(p, "gap", 8.0)));
-        output.push_str(&format!("<div class=\\\"pdf-box\\\" style=\\\"{}\\\">", styles.join(";")));
+        output.push_str(&format!("<div class='pdf-box' style='{}'>", styles.join(";")));
         for child in &component.children { self.render_component(child, Some(&direction), output)?; }
         output.push_str("</div>");
         Ok(())
@@ -81,7 +81,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
         let p = &component.props;
         let mut styles = vec![format!("font-size:{}px", number(p, "fontSize", 14.0)), format!("text-align:{}", safe_choice(p, "textAlign", "left", &["left", "center", "right", "justify"])), format!("color:{}", safe_color(p, "color", "#111827"))];
         styles.extend(box_model_styles(p, false));
-        output.push_str(&format!("<p class=\\\"pdf-text\\\" style=\\\"{}\\\">{}</p>", styles.join(";"), escape_html(&string(p, "content", "Texte"))));
+        output.push_str(&format!("<p class='pdf-text' style='{}'>{}</p>", styles.join(";"), escape_html(&string(p, "content", "Texte"))));
     }
 }
 
@@ -129,13 +129,13 @@ fn box_model_styles(p: &Value, page: bool) -> Vec<String> {
     }
     styles
 }
-fn escape_html(value: &str) -> String { value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\\\"', "&quot;").replace('\'', "&#39;") }
+fn escape_html(value: &str) -> String { value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;") }
 
 impl PdfService {
     pub async fn render_pdf(&self, html: String) -> Result<Vec<u8>, AppError> {
         tokio::task::spawn_blocking(move || {
             use std::io::Cursor;
-            let converter = sghtmltopdf::Converter::from_args(["--page-size", "A4"])
+            let converter = sghtmltopdf::Converter::from_args([])
                 .map_err(|error| AppError::Validation(format!("PDF configuration error: {error}")))?;
             sghtmltopdf::with_render_stack(|| converter.render_to_vec(Cursor::new(html)))
                 .map_err(|error| AppError::Validation(format!("PDF rendering failed: {error}")))
