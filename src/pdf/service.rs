@@ -141,7 +141,7 @@ fn box_model_styles(p: &Value, page: bool) -> Vec<String> {
     }
     styles
 }
-fn escape_html(value: &str) -> String { value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;") }
+fn escape_html(value: &str) -> String { value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
 
 impl PdfService {
     pub async fn render_pdf(&self, html: String) -> Result<Vec<u8>, AppError> {
