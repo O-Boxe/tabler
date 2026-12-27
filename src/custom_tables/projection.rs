@@ -29,7 +29,7 @@ pub struct RecordProjectionService<R> {
 
 impl<R> RecordProjectionService<R>
 where
-    R: CustomTableRepository + Clone,
+    R: CustomTableRepository + Clone + Sync,
 {
     pub fn new(repository: R, records: CustomTableRecordService<R>) -> Self {
         Self { repository, records }
