@@ -112,7 +112,8 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
 
         if let Some(segments) = p.get("textSegments").and_then(Value::as_array) {
             for segment in segments {
-                if segment.get("type").and_then(Value::as_str) != Some("text") {
+                let segment_type = segment.get("type").and_then(Value::as_str);
+                if !matches!(segment_type, Some("text" | "variable")) {
                     continue;
                 }
                 let content = segment.get("content").and_then(Value::as_str).unwrap_or_default();
