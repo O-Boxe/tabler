@@ -293,11 +293,10 @@ fn escape_html(value: &str) -> String { value.replace('&', "&amp;").replace('<',
 /// Some HTML-to-PDF engines do not consistently honor white-space: pre-wrap.
 fn escape_html_with_line_breaks(value: &str) -> String {
     escape_html(value)
-        .replace("\\r\\n", "<br>")
-        .replace('\\n', "<br>")
-        .replace('\\r', "<br>")
+        .replace("\r\n", "<br>")
+        .replace("\n", "<br>")
+        .replace("\r", "<br>")
 }
-
 impl PdfService {
     pub async fn render_pdf(&self, html: String) -> Result<Vec<u8>, AppError> {
         tokio::task::spawn_blocking(move || {
