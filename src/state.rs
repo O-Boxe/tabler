@@ -26,7 +26,7 @@ use crate::{
 };
 
 #[derive(Clone)]
-pub struct AppState {
+pub struct AppState {\n    pub pdf_document_service: crate::pdf::document_service::PdfDocumentService,
     pub pdf_service: PdfService,
     pub navigation_service: NavigationService,
     pub module_import_service: ModuleImportService<SeaOrmModuleImportRepository, SeaOrmCustomTableRepository>,
