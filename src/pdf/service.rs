@@ -14,7 +14,13 @@ impl PdfService {
         }
         let mut body = String::new();
         self.render_component(document, None, &mut body)?;
-        Ok(format!(r#"<!doctype html>
+        let page_format = match string(&document.props, "format", "A4").as_str() {
+            "A5" => "A5",
+            "Letter" => "Letter",
+            _ => "A4",
+        };
+        let orientation = if string(&document.props, "orientation", "portrait") == "landscape" { "landscape" } else { "portrait" };
+        let html = format!(r#"<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
@@ -32,7 +38,8 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
 </style>
 </head>
 <body>{}</body>
-</html>"#, body))
+</html>"#, body);
+        Ok(html.replace("@page { margin: 0; }", &format!("@page {{ size: {page_format} {orientation}; margin: 0; }}")))
     }
 
     fn render_component(&self, component: &PdfComponent, parent_direction: Option<&str>, output: &mut String) -> Result<(), AppError> {
@@ -135,7 +142,7 @@ impl PdfService {
     pub async fn render_pdf(&self, html: String) -> Result<Vec<u8>, AppError> {
         tokio::task::spawn_blocking(move || {
             use std::io::Cursor;
-            let converter = sghtmltopdf::Converter::from_args([])
+            let converter = sghtmltopdf::Converter::from_args(std::iter::empty::<&str>())
                 .map_err(|error| AppError::Validation(format!("PDF configuration error: {error}")))?;
             sghtmltopdf::with_render_stack(|| converter.render_to_vec(Cursor::new(html)))
                 .map_err(|error| AppError::Validation(format!("PDF rendering failed: {error}")))
