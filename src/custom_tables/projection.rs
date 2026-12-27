@@ -72,13 +72,27 @@ where
                     continue;
                 }
 
-                let nested = selector.as_object().ok_or_else(|| {
+                // An array containing one projection object forces the relation
+                // result to be represented as an array, even for a single relation.
+                let force_array = selector.is_array();
+                let relation_selector = if let Some(items) = selector.as_array() {
+                    if items.len() != 1 {
+                        return Err(AppError::Validation(format!(
+                            "array projection entry '{output_key}' must contain exactly one object"
+                        )));
+                    }
+                    &items[0]
+                } else {
+                    selector
+                };
+
+                relation_selector.as_object().ok_or_else(|| {
                     AppError::Validation(format!(
-                        "projection entry '{output_key}' must be a field path or an object"
+                        "projection entry '{output_key}' must be a field path, an object, or an array containing one object"
                     ))
                 })?;
 
-                let relation_name = first_relation_segment(selector)?;
+                let relation_name = first_relation_segment(relation_selector)?;
                 let relation_field = fields
                     .iter()
                     .find(|field| field.normalized_name == relation_name)
@@ -105,7 +119,7 @@ where
                     })?;
 
                 let relation_value = record.values.get(&relation_name).unwrap_or(&Value::Null);
-                let nested_configuration = strip_relation_prefix(selector, &relation_name)?;
+                let nested_configuration = strip_relation_prefix(relation_selector, &relation_name)?;
 
                 match relation_type {
                     FieldType::Relation => {
@@ -121,7 +135,14 @@ where
                         let projected = self
                             .project_record(&related, &nested_configuration, depth + 1)
                             .await?;
-                        output.insert(output_key.clone(), projected);
+                        output.insert(
+                            output_key.clone(),
+                            if force_array {
+                                Value::Array(vec![projected])
+                            } else {
+                                projected
+                            },
+                        );
                     }
                     FieldType::RelationMultiple => {
                         let ids = relation_value.as_array().cloned().unwrap_or_default();
