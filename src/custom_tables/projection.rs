@@ -126,7 +126,14 @@ where
                 match relation_type {
                     FieldType::Relation => {
                         let Some(id) = relation_value.as_i64() else {
-                            output.insert(output_key.clone(), Value::Null);
+                            output.insert(
+                                output_key.clone(),
+                                if force_array {
+                                    Value::Array(Vec::new())
+                                } else {
+                                    Value::Null
+                                },
+                            );
                             continue;
                         };
 
