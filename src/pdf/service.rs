@@ -30,10 +30,10 @@ impl PdfService {
 <style>
 * {{ box-sizing: border-box; }}
 html, body {{ margin: 0; padding: 0; width: 100%; }}
-body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-serif; font-size: 14px; }}
+body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-serif; font-size: 14px; font-weight: 400; font-style: normal; font-kerning: normal; font-synthesis: none; }}
 .pdf-page {{ position: relative; display: flex; flex-direction: column; width: 100%; min-height: {page_content_height}; margin: 0 auto; box-sizing: border-box; background: #fff; }}
 .pdf-box {{ display: flex; box-sizing: border-box; min-width: 0; min-height: 0; }}
-.pdf-text {{ margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }}
+.pdf-text {{ margin: 0; font-family: Arial, Helvetica, sans-serif; font-weight: 400; font-style: normal; font-synthesis: none; font-kerning: normal; font-size: 14px; line-height: 1.2; letter-spacing: 0px; white-space: pre-wrap; overflow-wrap: anywhere; }}
 @page {{ size: {page_format} {orientation}; margin: {page_margin}; }}
 {global_css}
 @media screen {{ body {{ padding: 24px 0; background: #e5e7eb; }} .pdf-page {{ width: {screen_width}; min-height: {screen_height}; box-shadow: 0 8px 24px rgb(0 0 0 / .12); }} }}
@@ -94,7 +94,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
 
     fn render_text(&self, component: &PdfComponent, output: &mut String) {
         let p = &component.props;
-        let mut styles = vec![format!("font-size:{}px", number(p, "fontSize", 14.0)), format!("text-align:{}", safe_choice(p, "textAlign", "left", &["left", "center", "right", "justify"])), format!("color:{}", safe_color(p, "color", "#111827"))];
+        let mut styles = vec!["font-family:Arial, Helvetica, sans-serif".into(), format!("font-size:{}px", number(p, "fontSize", 14.0)), "font-weight:400".into(), "font-style:normal".into(), "font-synthesis:none".into(), "font-kerning:normal".into(), "line-height:1.2".into(), "letter-spacing:0px".into(), format!("text-align:{}", safe_choice(p, "textAlign", "left", &["left", "center", "right", "justify"])), format!("color:{}", safe_color(p, "color", "#111827"))];
         styles.extend(box_model_styles(p, false));
         output.push_str(&format!("<p class='pdf-text' style='{}'>{}</p>", styles.join(";"), escape_html(&string(p, "content", "Texte"))));
     }
