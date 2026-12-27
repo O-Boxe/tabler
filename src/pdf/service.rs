@@ -31,17 +31,17 @@ impl PdfService {
 * {{ box-sizing: border-box; }}
 html, body {{ margin: 0; padding: 0; width: 100%; }}
 body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-serif; font-size: 14px; }}
-.pdf-page {{ position: relative; width: 210mm; min-height: 297mm; margin: 0 auto; box-sizing: border-box; background: #fff; }}
+.pdf-page {{ position: relative; display: flex; flex-direction: column; width: 100%; min-height: {page_content_height}; margin: 0 auto; box-sizing: border-box; background: #fff; }}
 .pdf-box {{ display: flex; box-sizing: border-box; min-width: 0; min-height: 0; }}
 .pdf-text {{ margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }}
 @page {{ size: {page_format} {orientation}; margin: {page_margin}; }}
 {global_css}
-@media screen {{ body {{ padding: 24px 0; background: #e5e7eb; }} .pdf-page {{ box-shadow: 0 8px 24px rgb(0 0 0 / .12); }} }}
-@media print {{ .pdf-page {{ margin: 0; }} }}
+@media screen {{ body {{ padding: 24px 0; background: #e5e7eb; }} .pdf-page {{ width: {screen_width}; min-height: {screen_height}; box-shadow: 0 8px 24px rgb(0 0 0 / .12); }} }}
+@media print {{ .pdf-page {{ width: 100%; margin: 0; }} }}
 </style>
 </head>
 <body>{}</body>
-</html>"#, body, page_margin = page_margin, global_css = global_css, page_format = page_format, orientation = orientation);
+</html>"#, body, page_margin = page_margin, global_css = global_css, page_format = page_format, orientation = orientation, page_content_height = page_content_height_css(&document.props), screen_width = page_dimensions(&document.props).0, screen_height = page_dimensions(&document.props).1);
         Ok(html)
     }
 
@@ -69,7 +69,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
             _ => ("210mm", "297mm"),
         };
         if orientation == "landscape" { std::mem::swap(&mut width, &mut height); }
-        let mut styles = vec![format!("width:{width}"), format!("min-height:{height}"), "display:block".into()];
+        let mut styles = Vec::new();
         styles.extend(box_model_styles(p, true));
         output.push_str(&format!("<section class='pdf-page' style='{}'>", styles.join(";")));
         for child in &component.children { self.render_component(child, Some("column"), output)?; }
@@ -157,6 +157,32 @@ impl PdfService {
                 .map_err(|error| AppError::Validation(format!("PDF rendering failed: {error}")))
         }).await.map_err(|error| AppError::Validation(format!("PDF rendering task failed: {error}")))?
     }
+}
+
+fn page_dimensions(p: &Value) -> (String, String) {
+    let (mut width, mut height) = match string(p, "format", "A4").as_str() {
+        "A5" => ("148mm".to_string(), "210mm".to_string()),
+        "Letter" => ("8.5in".to_string(), "11in".to_string()),
+        _ => ("210mm".to_string(), "297mm".to_string()),
+    };
+    if string(p, "orientation", "portrait") == "landscape" {
+        std::mem::swap(&mut width, &mut height);
+    }
+    (width, height)
+}
+
+fn page_content_height_css(p: &Value) -> String {
+    let (_, height) = page_dimensions(p);
+    let page_height_mm = match height.as_str() {
+        "210mm" => 210.0,
+        "11in" => 279.4,
+        _ => 297.0,
+    };
+    let fallback = number(p, "padding", 40.0);
+    let top = p.get("paddingBlockStart").and_then(Value::as_f64).unwrap_or(fallback);
+    let bottom = p.get("paddingBlockEnd").and_then(Value::as_f64).unwrap_or(fallback);
+    let px_to_mm = 25.4 / 96.0;
+    format!("calc({page_height_mm}mm - {:.4}mm - {:.4}mm)", top * px_to_mm, bottom * px_to_mm)
 }
 
 fn page_margin_css(p: &Value) -> String {
