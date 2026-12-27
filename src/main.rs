@@ -104,7 +104,7 @@ async fn main() {
 
     let navigation_service = NavigationService::new(NavigationRepository::new(db.clone()));
 
-    let state = AppState {
+    let pdf_document_service = pdf::document_service::PdfDocumentService::new(\n        pdf::document_repository::PdfDocumentRepository::new(db.clone()),\n    );\n\n    let state = AppState {\n        pdf_document_service,
         navigation_service,
         pdf_service: pdf::service::PdfService::new(),
         module_import_service,
