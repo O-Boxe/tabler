@@ -18,7 +18,7 @@ pub async fn render_pdf_document(
     State(state): State<AppState>,
     Json(payload): Json<PdfDocumentRequest>,
 ) -> Result<Response, AppError> {
-    let html = state.pdf_service.render_html(&payload.document)?;
+    let html = state.pdf_service.render_html(&payload.document, None)?;
     let pdf = state.pdf_service.render_pdf(html).await?;
     Ok((
         StatusCode::OK,
