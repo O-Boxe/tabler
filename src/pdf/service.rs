@@ -69,7 +69,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
         let mut styles = vec![format!("width:{width}"), format!("min-height:{height}"), "display:block".into()];
         styles.extend(box_model_styles(p, true));
         output.push_str(&format!("<section class='pdf-page' style='{}'>", styles.join(";")));
-        for child in &component.children { self.render_component(child, None, output)?; }
+        for child in &component.children { self.render_component(child, Some("column"), output)?; }
         output.push_str("</section>");
         Ok(())
     }
