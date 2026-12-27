@@ -1,0 +1,144 @@
+use serde_json::Value;
+
+use crate::{error::AppError, pdf::dto::{PdfComponent, PdfComponentType}};
+
+#[derive(Clone, Default)]
+pub struct PdfService;
+
+impl PdfService {
+    pub fn new() -> Self { Self }
+
+    pub fn render_html(&self, document: &PdfComponent) -> Result<String, AppError> {
+        if document.component_type != PdfComponentType::Page {
+            return Err(AppError::Validation("the PDF document root must be a page component".into()));
+        }
+        let mut body = String::new();
+        self.render_component(document, None, &mut body)?;
+        Ok(format!(r#"<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+* {{ box-sizing: border-box; }}
+html, body {{ margin: 0; padding: 0; width: 100%; }}
+body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-serif; font-size: 14px; }}
+.pdf-page {{ position: relative; width: 210mm; min-height: 297mm; margin: 0 auto; box-sizing: border-box; background: #fff; }}
+.pdf-box {{ display: flex; box-sizing: border-box; min-width: 0; min-height: 0; }}
+.pdf-text {{ margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }}
+@page {{ margin: 0; }}
+@media screen {{ body {{ padding: 24px 0; background: #e5e7eb; }} .pdf-page {{ box-shadow: 0 8px 24px rgb(0 0 0 / .12); }} }}
+@media print {{ .pdf-page {{ margin: 0; }} }}
+</style>
+</head>
+<body>{}</body>
+</html>"#, body))
+    }
+
+    fn render_component(&self, component: &PdfComponent, parent_direction: Option<&str>, output: &mut String) -> Result<(), AppError> {
+        match component.component_type {
+            PdfComponentType::Page => self.render_page(component, output)?,
+            PdfComponentType::Box => self.render_box(component, parent_direction, output)?,
+            PdfComponentType::Text => self.render_text(component, output),
+        }
+        Ok(())
+    }
+
+    fn render_page(&self, component: &PdfComponent, output: &mut String) -> Result<(), AppError> {
+        let p = &component.props;
+        let format = string(p, "format", "A4");
+        let orientation = string(p, "orientation", "portrait");
+        let (mut width, mut height) = match format.as_str() {
+            "A5" => ("148mm", "210mm"),
+            "Letter" => ("8.5in", "11in"),
+            _ => ("210mm", "297mm"),
+        };
+        if orientation == "landscape" { std::mem::swap(&mut width, &mut height); }
+        let mut styles = vec![format!("width:{width}"), format!("min-height:{height}"), "display:block".into()];
+        styles.extend(box_model_styles(p, true));
+        output.push_str(&format!("<section class=\\\"pdf-page\\\" style=\\\"{}\\\">", styles.join(";")));
+        for child in &component.children { self.render_component(child, None, output)?; }
+        output.push_str("</section>");
+        Ok(())
+    }
+
+    fn render_box(&self, component: &PdfComponent, parent_direction: Option<&str>, output: &mut String) -> Result<(), AppError> {
+        let p = &component.props;
+        let direction = string(p, "direction", "column");
+        let mut styles = vec![format!("flex-direction:{}", if direction == "row" { "row" } else { "column" }), "display:flex".into()];
+        styles.extend(dimension_styles(p, "width", "height", parent_direction, &direction));
+        styles.extend(box_model_styles(p, false));
+        styles.push(format!("align-items:{}", safe_choice(p, "alignItems", "stretch", &["stretch", "flex-start", "flex-end", "center", "baseline"])));
+        styles.push(format!("justify-content:{}", safe_choice(p, "justifyContent", "flex-start", &["flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"])));
+        styles.push(format!("gap:{}px", number(p, "gap", 8.0)));
+        output.push_str(&format!("<div class=\\\"pdf-box\\\" style=\\\"{}\\\">", styles.join(";")));
+        for child in &component.children { self.render_component(child, Some(&direction), output)?; }
+        output.push_str("</div>");
+        Ok(())
+    }
+
+    fn render_text(&self, component: &PdfComponent, output: &mut String) {
+        let p = &component.props;
+        let mut styles = vec![format!("font-size:{}px", number(p, "fontSize", 14.0)), format!("text-align:{}", safe_choice(p, "textAlign", "left", &["left", "center", "right", "justify"])), format!("color:{}", safe_color(p, "color", "#111827"))];
+        styles.extend(box_model_styles(p, false));
+        output.push_str(&format!("<p class=\\\"pdf-text\\\" style=\\\"{}\\\">{}</p>", styles.join(";"), escape_html(&string(p, "content", "Texte"))));
+    }
+}
+
+fn string(p: &Value, key: &str, default: &str) -> String { p.get(key).and_then(Value::as_str).unwrap_or(default).to_string() }
+fn number(p: &Value, key: &str, default: f64) -> f64 { p.get(key).and_then(Value::as_f64).filter(|v| v.is_finite() && *v >= 0.0 && *v <= 100_000.0).unwrap_or(default) }
+fn safe_choice(p: &Value, key: &str, default: &str, choices: &[&str]) -> String { let value = string(p, key, default); if choices.contains(&value.as_str()) { value } else { default.into() } }
+fn safe_color(p: &Value, key: &str, default: &str) -> String { let value = string(p, key, default); if value.len() <= 64 && value.chars().all(|c| c.is_ascii_alphanumeric() || "#(),.% -".contains(c)) { value } else { default.into() } }
+fn css_dimension(p: &Value, key: &str, zero: &str) -> String {
+    let unit = string(p, &format!("{key}Unit"), "px");
+    if unit == "max-content" { return "max-content".into(); }
+    if unit == "fill" { return "auto".into(); }
+    let value = number(p, key, 0.0);
+    if value == 0.0 { zero.into() } else if unit == "%" { format!("{value}%") } else { format!("{value}px") }
+}
+fn dimension_styles(p: &Value, width_key: &str, height_key: &str, parent_direction: Option<&str>, direction: &str) -> Vec<String> {
+    let width_fill = string(p, "widthUnit", "px") == "fill";
+    let height_fill = string(p, "heightUnit", "px") == "fill";
+    let main_fill = match parent_direction { Some("row") => width_fill, Some("column") => height_fill, _ => false };
+    let cross_fill = match parent_direction { Some("row") => height_fill, Some("column") => width_fill, _ => false };
+    let mut styles = vec![format!("width:{}", css_dimension(p, width_key, "auto")), format!("height:{}", css_dimension(p, height_key, "auto"))];
+    for (key, css) in [("minWidth", "min-width"), ("maxWidth", "max-width"), ("minHeight", "min-height"), ("maxHeight", "max-height")] {
+        if p.get(key).is_some() { let value = css_dimension(p, key, if key.starts_with("max") { "none" } else { "0px" }); styles.push(format!("{css}:{value}")); }
+    }
+    if main_fill { styles.push("flex-grow:1".into()); styles.push("flex-basis:0px".into()); }
+    if cross_fill { styles.push("align-self:stretch".into()); }
+    styles
+}
+fn box_model_styles(p: &Value, page: bool) -> Vec<String> {
+    let fallback = if page { 40.0 } else { 0.0 };
+    let mut styles = Vec::new();
+    for (key, css) in [("paddingBlockStart", "padding-block-start"), ("paddingBlockEnd", "padding-block-end"), ("paddingInlineStart", "padding-inline-start"), ("paddingInlineEnd", "padding-inline-end")] {
+        let value = p.get(key).and_then(Value::as_f64).unwrap_or_else(|| number(p, "padding", fallback));
+        styles.push(format!("{css}:{value}px"));
+    }
+    styles.push(format!("background-color:{}", safe_color(p, "background", if page { "#ffffff" } else { "transparent" })));
+    for (key, css) in [("borderBlockStartWidth", "border-block-start-width"), ("borderBlockEndWidth", "border-block-end-width"), ("borderInlineStartWidth", "border-inline-start-width"), ("borderInlineEndWidth", "border-inline-end-width")] {
+        let value = p.get(key).and_then(Value::as_f64).unwrap_or_else(|| number(p, "borderWidth", 0.0));
+        styles.push(format!("{css}:{value}px"));
+    }
+    styles.push(format!("border-style:{}", safe_choice(p, "borderStyle", "solid", &["none", "solid", "dashed", "dotted", "double"]));
+    styles.push(format!("border-color:{}", safe_color(p, "borderColor", "#d1d5db")));
+    for (key, css) in [("borderStartStartRadius", "border-start-start-radius"), ("borderStartEndRadius", "border-start-end-radius"), ("borderEndStartRadius", "border-end-start-radius"), ("borderEndEndRadius", "border-end-end-radius")] {
+        let value = p.get(key).and_then(Value::as_f64).unwrap_or_else(|| number(p, "borderRadius", 0.0));
+        styles.push(format!("{css}:{value}px"));
+    }
+    styles
+}
+fn escape_html(value: &str) -> String { value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\\\"', "&quot;").replace('\'', "&#39;") }
+
+impl PdfService {
+    pub async fn render_pdf(&self, html: String) -> Result<Vec<u8>, AppError> {
+        tokio::task::spawn_blocking(move || {
+            use std::io::Cursor;
+            let converter = sghtmltopdf::Converter::from_args(["--page-size", "A4"])
+                .map_err(|error| AppError::Validation(format!("PDF configuration error: {error}")))?;
+            sghtmltopdf::with_render_stack(|| converter.render_to_vec(Cursor::new(html)))
+                .map_err(|error| AppError::Validation(format!("PDF rendering failed: {error}")))
+        }).await.map_err(|error| AppError::Validation(format!("PDF rendering task failed: {error}")))?
+    }
+}

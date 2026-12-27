@@ -29,6 +29,7 @@ use crate::portal_access::handler::{
 use crate::portal_auth::handler::{create_password, invite_record};
 use crate::roles::handler::{create_role, delete_role, get_role, get_roles, update_role};
 use crate::state::AppState;
+use crate::pdf::handler::{preview_pdf_document, render_pdf_document};
 use crate::modules::handler::{execute_module_import, get_module_import, get_module_imports, preview_module_import, test_module_import};
 use crate::navigation::handler::{
     create_navigation_group, delete_navigation_group, hide_custom_table,
@@ -49,6 +50,8 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/users", post(create_user));
 
     let private_routes = Router::new()
+        .route("/pdf/preview", post(preview_pdf_document))
+        .route("/pdf", post(render_pdf_document))
         .route("/navigation/groups", get(list_navigation_groups).post(create_navigation_group))
         .route("/navigation/groups/{group_uuid}", put(update_navigation_group).delete(delete_navigation_group))
         .route("/navigation/hidden-tables", get(list_hidden_custom_tables))

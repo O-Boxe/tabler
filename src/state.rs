@@ -1,4 +1,5 @@
 use sea_orm::DatabaseConnection;
+use crate::pdf::service::PdfService;
 
 use crate::database::query_statistics::QueryStatisticsService;
 
@@ -26,6 +27,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct AppState {
+    pub pdf_service: PdfService,
     pub navigation_service: NavigationService,
     pub module_import_service: ModuleImportService<SeaOrmModuleImportRepository, SeaOrmCustomTableRepository>,
     pub db: DatabaseConnection,

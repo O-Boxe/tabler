@@ -12,6 +12,7 @@ mod modules;
 mod navigation;
 mod portal_access;
 mod portal_auth;
+mod pdf;
 mod routes;
 mod state;
 mod validation;
