@@ -156,21 +156,21 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
                         "<a href=\"{}\" style=\"{}\">{}</a>",
                         escape_html_attribute(url),
                         inline_styles,
-                        escape_html(content)
+                        escape_html_with_line_breaks(content)
                     ));
                 } else if !inline_styles.is_empty() {
                     output.push_str(&format!(
                         "<span style=\"{}\">{}</span>",
                         inline_styles,
-                        escape_html(content)
+                        escape_html_with_line_breaks(content)
                     ));
                 } else {
-                    output.push_str(&escape_html(content));
+                    output.push_str(&escape_html_with_line_breaks(content));
                 }
             }
         } else {
             // Backward compatibility with documents created before rich text segments.
-            output.push_str(&escape_html(&string(p, "content", "Texte")));
+            output.push_str(&escape_html_with_line_breaks(&string(p, "content", "Texte")));
         }
 
         output.push_str("</p>");
@@ -288,6 +288,15 @@ fn box_model_styles(p: &Value, page: bool) -> Vec<String> {
     styles
 }
 fn escape_html(value: &str) -> String { value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
+
+/// Escape text content and convert every newline convention to an HTML line break.
+/// Some HTML-to-PDF engines do not consistently honor white-space: pre-wrap.
+fn escape_html_with_line_breaks(value: &str) -> String {
+    escape_html(value)
+        .replace("\\r\\n", "<br>")
+        .replace('\\n', "<br>")
+        .replace('\\r', "<br>")
+}
 
 impl PdfService {
     pub async fn render_pdf(&self, html: String) -> Result<Vec<u8>, AppError> {
