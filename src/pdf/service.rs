@@ -94,10 +94,127 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
 
     fn render_text(&self, component: &PdfComponent, output: &mut String) {
         let p = &component.props;
-        let mut styles = vec!["font-family:Arial, Helvetica, sans-serif".into(), format!("font-size:{}px", number(p, "fontSize", 14.0)), "font-weight:400".into(), "font-style:normal".into(), "font-synthesis:none".into(), "font-kerning:normal".into(), "line-height:1.2".into(), "letter-spacing:0px".into(), format!("text-align:{}", safe_choice(p, "textAlign", "left", &["left", "center", "right", "justify"])), format!("color:{}", safe_color(p, "color", "#111827"))];
+        let mut styles = vec![
+            "font-family:Arial, Helvetica, sans-serif".into(),
+            format!("font-size:{}px", number(p, "fontSize", 14.0)),
+            "font-weight:400".into(),
+            "font-style:normal".into(),
+            "font-synthesis:none".into(),
+            "font-kerning:normal".into(),
+            "line-height:1.2".into(),
+            "letter-spacing:0px".into(),
+            format!("text-align:{}", safe_choice(p, "textAlign", "left", &["left", "center", "right", "justify"])),
+            format!("color:{}", safe_color(p, "color", "#111827")),
+        ];
         styles.extend(box_model_styles(p, false));
-        output.push_str(&format!("<p class='pdf-text' style='{}'>{}</p>", styles.join(";"), escape_html(&string(p, "content", "Texte"))));
+
+        output.push_str(&format!("<p class='pdf-text' style='{}'>", styles.join(";")));
+
+        if let Some(segments) = p.get("textSegments").and_then(Value::as_array) {
+            for segment in segments {
+                if segment.get("type").and_then(Value::as_str) != Some("text") {
+                    continue;
+                }
+                let content = segment.get("content").and_then(Value::as_str).unwrap_or_default();
+                if content.is_empty() {
+                    continue;
+                }
+                let style = segment.get("style").and_then(Value::as_object);
+                let inline_styles = style.map(inline_text_styles).unwrap_or_default();
+                let link = style
+                    .and_then(|style| style.get("link"))
+                    .and_then(Value::as_str)
+                    .filter(|url| is_safe_link(url));
+
+                if let Some(url) = link {
+                    output.push_str(&format!(
+                        "<a href=\"{}\" style=\"{}\">{}</a>",
+                        escape_html_attribute(url),
+                        inline_styles,
+                        escape_html(content)
+                    ));
+                } else if !inline_styles.is_empty() {
+                    output.push_str(&format!(
+                        "<span style=\"{}\">{}</span>",
+                        inline_styles,
+                        escape_html(content)
+                    ));
+                } else {
+                    output.push_str(&escape_html(content));
+                }
+            }
+        } else {
+            // Backward compatibility with documents created before rich text segments.
+            output.push_str(&escape_html(&string(p, "content", "Texte")));
+        }
+
+        output.push_str("</p>");
     }
+}
+
+fn inline_text_styles(style: &serde_json::Map<String, Value>) -> String {
+    let mut declarations = Vec::new();
+
+    if let Some(value) = style.get("fontWeight").and_then(css_string) {
+        let weight = if value == "bold" { "700".to_string() } else { value };
+        if ["100", "200", "300", "400", "500", "600", "700", "800", "900", "normal", "bold"].contains(&weight.as_str()) {
+            declarations.push(format!("font-weight:{weight}"));
+        }
+    }
+    if let Some(value) = style.get("fontStyle").and_then(css_string) {
+        if ["normal", "italic", "oblique"].contains(&value.as_str()) {
+            declarations.push(format!("font-style:{value}"));
+        }
+    }
+    if let Some(value) = style.get("textDecoration").and_then(css_string) {
+        if ["none", "underline", "line-through", "overline", "underline line-through"].contains(&value.as_str()) {
+            declarations.push(format!("text-decoration:{value}"));
+        }
+    }
+    if let Some(value) = style.get("fontSize").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0) {
+        declarations.push(format!("font-size:{value}px"));
+    }
+    if let Some(value) = style.get("fontFamily").and_then(css_font_family) {
+        declarations.push(format!("font-family:{value}"));
+    }
+    for (key, property) in [("color", "color"), ("backgroundColor", "background-color")] {
+        if let Some(value) = style.get(key).and_then(css_color) {
+            declarations.push(format!("{property}:{value}"));
+        }
+    }
+
+    declarations.join(";")
+}
+
+fn css_string(value: &Value) -> Option<String> {
+    value.as_str().map(str::to_string)
+}
+
+fn css_font_family(value: &Value) -> Option<String> {
+    let value = value.as_str()?;
+    if value.len() <= 128 && value.chars().all(|c| c.is_ascii_alphanumeric() || " ,'-_".contains(c)) {
+        Some(value.to_string())
+    } else {
+        None
+    }
+}
+
+fn css_color(value: &Value) -> Option<String> {
+    let value = value.as_str()?;
+    if value.len() <= 64 && value.chars().all(|c| c.is_ascii_alphanumeric() || "#(),.% -".contains(c)) {
+        Some(value.to_string())
+    } else {
+        None
+    }
+}
+
+fn is_safe_link(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
+}
+
+fn escape_html_attribute(value: &str) -> String {
+    escape_html(value).replace('\'', "&#39;")
 }
 
 fn string(p: &Value, key: &str, default: &str) -> String { p.get(key).and_then(Value::as_str).unwrap_or(default).to_string() }
