@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-use self::context::ImportContext;
+use self::context::{ImportContext, PreviewServicesAdapter};
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -131,16 +131,21 @@ where
             module_uuid: definition.module_uuid,
             tables: Vec::new(),
         };
-        let mut context = self::context::PreviewContext::new(
-            &self.import_repository,
-            &self.table_service,
-            &self.record_service,
+        let services = PreviewServicesAdapter {
+            import_repository: &self.import_repository,
+            table_service: &self.table_service,
+            record_service: &self.record_service,
+        };
+        let mut context = self::context::PreviewContext {
+            services: &services,
             latest_import_uuid,
-            &mut preview,
-        );
+            preview: &mut preview,
+            table_indexes: HashMap::new(),
+            state: ImportContext::new(),
+        };
 
         for (index, operation) in definition.operations.iter().enumerate() {
-            self::actions::preview_operation(operation, &mut context, index).await?;
+            operation.preview(&mut context, index).await?;
         }
 
         Ok(preview)
@@ -159,15 +164,16 @@ where
         let mut resolved_tables: HashMap<Uuid, Uuid> = HashMap::new();
 
         for (index, operation) in definition.operations.iter().enumerate() {
+            let operation_dto = operation.to_dto();
             let savepoint = format!("module_import_test_{index}");
             transaction.execute(Statement::from_string(
                 DatabaseBackend::Postgres,
                 format!("SAVEPOINT {savepoint}"),
             )).await.map_err(AppError::from)?;
 
-            let mut attempted_action = preview_action_for_operation(&preview, operation);
+            let mut attempted_action = preview_action_for_operation(&preview, &operation_dto);
             let operation_result: Result<PreviewAction, AppError> = async {
-                match operation {
+                match &operation_dto {
                     ModuleImportOperationDto::CreateCustomTable(data) => {
                         let table_preview = preview.tables.iter()
                             .find(|table| table.original_table_uuid == data.uuid)
@@ -322,7 +328,7 @@ where
                     )).await.map_err(AppError::from)?;
                     results.push(ImportOperationTestResult {
                         operation_index: index + 1,
-                        operation: operation_name(operation),
+                        operation: operation_name(&operation_dto),
                         action,
                         success: true,
                         error: None,
@@ -371,7 +377,8 @@ where
 
         let execution: Result<(), AppError> = async {
             for (index, operation) in definition.operations.iter().enumerate() {
-                let action = match operation {
+                let operation_dto = operation.to_dto();
+                let action = match &operation_dto {
                     ModuleImportOperationDto::CreateCustomTable(data) => {
                         let table_preview = preview.tables.iter()
                             .find(|table| table.original_table_uuid == data.uuid)
