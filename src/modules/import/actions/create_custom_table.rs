@@ -14,7 +14,7 @@ use super::super::{
     TableImportPreview,
 };
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct CreateCustomTable(pub ModuleImportTableDto);
 
 #[typetag::serde(name = "create_custom_table")]
