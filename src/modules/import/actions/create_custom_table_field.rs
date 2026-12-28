@@ -43,8 +43,11 @@ impl ImportAction for CreateCustomTableField {
             .ok_or_else(|| procedure_error(index, "field is missing from preview"))?;
 
         if field_preview.action == PreviewAction::Ignored {
+            context.attempted_action = Some(PreviewAction::Ignored);
             return Ok(PreviewAction::Ignored);
         }
+
+        context.attempted_action = Some(field_preview.action);
 
         let target_table_uuid = context.table_uuid(data.table_uuid, index)?;
         match field_preview.action {
