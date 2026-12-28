@@ -170,6 +170,7 @@ pub struct TestContext<'a> {
     pub services: &'a dyn TestServices,
     pub preview: &'a ModuleImportPreview,
     pub resolved_tables: HashMap<Uuid, Uuid>,
+    pub attempted_action: Option<PreviewAction>,
 }
 
 impl TestContext<'_> {
