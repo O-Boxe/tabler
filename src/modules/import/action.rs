@@ -2,7 +2,11 @@ use async_trait::async_trait;
 
 use crate::{error::AppError, modules::dto::ModuleImportOperationDto};
 
-use super::context::PreviewContext;
+use super::{
+    context::{PreviewContext, TestContext},
+    ModuleImportPreview,
+    PreviewAction,
+};
 
 #[typetag::serde(tag = "op", content = "data")]
 #[async_trait]
@@ -11,9 +15,17 @@ pub trait ImportAction: Send + Sync {
 
     fn to_dto(&self) -> ModuleImportOperationDto;
 
+    fn planned_action(&self, preview: &ModuleImportPreview) -> PreviewAction;
+
     async fn preview(
         &self,
         context: &mut PreviewContext<'_>,
         operation_index: usize,
     ) -> Result<(), AppError>;
+
+    async fn test(
+        &self,
+        context: &mut TestContext<'_>,
+        operation_index: usize,
+    ) -> Result<PreviewAction, AppError>;
 }
