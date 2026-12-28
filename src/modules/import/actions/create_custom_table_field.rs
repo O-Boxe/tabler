@@ -22,10 +22,6 @@ pub struct CreateCustomTableField(pub ModuleImportFieldDto);
 impl ImportAction for CreateCustomTableField {
     fn operation_name(&self) -> &'static str { "create_custom_table_field" }
 
-    fn to_dto(&self) -> ModuleImportOperationDto {
-        ModuleImportOperationDto::CreateCustomTableField(self.0.clone())
-    }
-
 
     fn planned_action(&self, preview: &ModuleImportPreview) -> PreviewAction {
         preview.tables.iter()
