@@ -113,6 +113,7 @@ pub trait ImportTransactionServices: Send + Sync {
     async fn find_record(&self, table_uuid: Uuid, record_id: &str) -> Result<Option<CustomTableRecordResponse>, AppError>;
     async fn create_record(&self, table_uuid: Uuid, values: Value) -> Result<CustomTableRecordResponse, AppError>;
     async fn update_record(&self, table_uuid: Uuid, record_id: String, values: Value) -> Result<CustomTableRecordResponse, AppError>;
+    async fn create_role(&self, payload: CreateRoleRequest) -> Result<RoleResponse, AppError>;
 }
 
 pub struct ImportTransactionServicesAdapter<'a, R> {
@@ -168,6 +169,10 @@ where
 
     async fn update_record(&self, table_uuid: Uuid, record_id: String, values: Value) -> Result<CustomTableRecordResponse, AppError> {
         self.record_service.update_record_in_transaction(table_uuid, record_id, values, self.transaction).await
+    }
+
+    async fn create_role(&self, payload: CreateRoleRequest) -> Result<RoleResponse, AppError> {
+        self.role_service.create_role_in_transaction(self.transaction, payload).await
     }
 }
 
