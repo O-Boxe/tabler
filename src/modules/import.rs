@@ -502,9 +502,7 @@ where
         let preview = self.preview_import(definition).await?;
         let transaction = self.table_service.begin_transaction().await?;
         let mut results = Vec::with_capacity(definition.operations.len());
-        let mut resolved_tables: HashMap<Uuid, Uuid> = HashMap::new();
-        let mut table_mappings: HashMap<Uuid, Uuid> = HashMap::new();
-        let mut field_mappings: HashMap<Uuid, Uuid> = HashMap::new();
+        let mut context = ImportContext::new();
 
         let execution: Result<(), AppError> = async {
             for (index, operation) in definition.operations.iter().enumerate() {
@@ -544,8 +542,8 @@ where
                         };
 
                         if let Some(target_uuid) = target_uuid {
-                            resolved_tables.insert(data.uuid, target_uuid);
-                            table_mappings.insert(data.uuid, target_uuid);
+                            context.map_table(data.uuid, target_uuid);
+                            context.map_table(data.uuid, target_uuid);
                         }
                         action
                     }
@@ -560,7 +558,7 @@ where
                         if field_preview.action == PreviewAction::Ignored {
                             PreviewAction::Ignored
                         } else {
-                            let target_table_uuid = resolved_tables.get(&data.table_uuid).copied()
+                            let target_table_uuid = context.table_uuid(data.table_uuid)
                                 .or(table_preview.target_table_uuid)
                                 .ok_or_else(|| procedure_error(index, "target table was not created or resolved"))?;
 
@@ -598,7 +596,7 @@ where
                                     PreviewAction::Ignored => unreachable!(),
                                 }
                             };
-                            field_mappings.insert(data.uuid, target_field.uuid);
+                            context.map_field(data.uuid, target_field.uuid);
                             if data.field.field_type.as_str() == "id" && field_preview.action == PreviewAction::Create {
                                 PreviewAction::Unchanged
                             } else {
@@ -613,7 +611,7 @@ where
                         if data.ignore || table_preview.action == PreviewAction::Ignored {
                             PreviewAction::Ignored
                         } else {
-                            let target_table_uuid = resolved_tables.get(&data.table_uuid).copied()
+                            let target_table_uuid = context.table_uuid(data.table_uuid)
                                 .or(table_preview.target_table_uuid)
                                 .ok_or_else(|| procedure_error(index, "target table was not created or resolved"))?;
 
@@ -681,8 +679,7 @@ where
         };
         let result_json = serde_json::to_value(&import_result)
             .map_err(|error| AppError::Validation(format!("failed to serialize import result: {error}")))?;
-        let table_mappings = table_mappings.into_iter().collect::<Vec<_>>();
-        let field_mappings = field_mappings.into_iter().collect::<Vec<_>>();
+        let (table_mappings, field_mappings) = context.into_mappings();
 
         if let Err(error) = self.import_repository.save_import_mappings(
             &transaction,
