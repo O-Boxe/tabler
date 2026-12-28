@@ -181,6 +181,7 @@ where
             navigation_group_indexes: HashMap::new(),
             dashboard_sheet_indexes: HashMap::new(),
             dashboard_row_indexes: HashMap::new(),
+            dashboard_widget_indexes: HashMap::new(),
             state: ImportContext::new(),
         };
 
