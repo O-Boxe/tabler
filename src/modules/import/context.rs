@@ -273,6 +273,7 @@ pub struct TestContext<'a> {
     pub resolved_portal_accesses: HashMap<Uuid, Uuid>,
     pub resolved_dashboard_sheets: HashMap<Uuid, Uuid>,
     pub resolved_dashboard_rows: HashMap<Uuid, Uuid>,
+    pub resolved_dashboard_widgets: HashMap<Uuid, Uuid>,
     pub services: &'a dyn ImportTransactionServices,
     pub preview: &'a ModuleImportPreview,
     pub resolved_tables: HashMap<Uuid, Uuid>,
