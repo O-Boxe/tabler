@@ -2,11 +2,15 @@ mod create_custom_table;
 mod create_custom_table_field;
 mod create_custom_table_record;
 mod create_role;
+mod create_pdf_document;
+mod create_pdf_projection_mapping;
 
 pub use create_custom_table::CreateCustomTable;
 pub use create_custom_table_field::CreateCustomTableField;
 pub use create_custom_table_record::CreateCustomTableRecord;
 pub use create_role::CreateRole;
+pub use create_pdf_document::CreatePdfDocument;
+pub use create_pdf_projection_mapping::CreatePdfProjectionMapping;
 
 pub(super) fn table_matches(
     existing: &crate::custom_tables::dto::CustomTableResponse,
