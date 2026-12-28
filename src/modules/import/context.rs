@@ -18,6 +18,7 @@ use crate::{
     pdf::{document_service::PdfDocumentService, projection_mapping_service::PdfProjectionMappingService},
     navigation::service::NavigationService,
     portal_access::{dto::{PortalAccessResponse, SavePortalAccessRequest}, repository::SeaOrmPortalAccessRepository, service::PortalAccessService},
+    dashboard::{CreateSheet, CreateRow, CreateWidget, services::{sheet::DashboardSheetService, row::DashboardRowService, widget::DashboardWidgetService}},
 };
 
 use super::{ModuleImportPreview, PreviewAction};
@@ -76,6 +77,9 @@ pub struct ImportContext {
     navigation_groups: HashMap<Uuid, Uuid>,
     navigation_assets: HashMap<(String, Uuid), Uuid>,
     portal_access_mappings: HashMap<Uuid, Uuid>,
+    dashboard_sheets: HashMap<Uuid, Uuid>,
+    dashboard_rows: HashMap<Uuid, Uuid>,
+    dashboard_widgets: HashMap<Uuid, Uuid>,
 }
 
 impl ImportContext {
@@ -92,6 +96,11 @@ impl ImportContext {
     pub fn map_navigation_group(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.navigation_groups.insert(source_uuid, target_uuid); }
     pub fn map_navigation_asset(&mut self, kind: &str, source_uuid: Uuid, target_uuid: Uuid) { self.navigation_assets.insert((kind.to_owned(), source_uuid), target_uuid); }
     pub fn map_portal_access(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.portal_access_mappings.insert(source_uuid, target_uuid); }
+    pub fn dashboard_sheet_uuid(&self, source_uuid: Uuid) -> Option<Uuid> { self.dashboard_sheets.get(&source_uuid).copied() }
+    pub fn dashboard_row_uuid(&self, source_uuid: Uuid) -> Option<Uuid> { self.dashboard_rows.get(&source_uuid).copied() }
+    pub fn map_dashboard_sheet(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.dashboard_sheets.insert(source_uuid, target_uuid); self.map_navigation_asset("dashboard_sheet", source_uuid, target_uuid); }
+    pub fn map_dashboard_row(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.dashboard_rows.insert(source_uuid, target_uuid); self.map_navigation_asset("dashboard_row", source_uuid, target_uuid); }
+    pub fn map_dashboard_widget(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.dashboard_widgets.insert(source_uuid, target_uuid); self.map_navigation_asset("dashboard_widget", source_uuid, target_uuid); }
     pub fn table_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.table_mappings }
     pub fn field_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.field_mappings }
     pub fn into_mappings(self) -> ImportMappings {
@@ -116,6 +125,8 @@ pub struct PreviewContext<'a> {
     pub table_indexes: HashMap<Uuid, usize>,
     pub pdf_indexes: HashMap<Uuid, usize>,
     pub navigation_group_indexes: HashMap<Uuid, usize>,
+    pub dashboard_sheet_indexes: HashMap<Uuid, usize>,
+    pub dashboard_row_indexes: HashMap<Uuid, usize>,
     pub state: ImportContext,
 }
 
@@ -155,6 +166,9 @@ pub trait ImportTransactionServices: Send + Sync {
     async fn link_navigation_sheet(&self, sheet_uuid: Uuid, group_uuid: Uuid, position: i32) -> Result<crate::navigation::dto::NavigationGroupDashboardSheetResponse, AppError>;
     async fn hide_navigation_table(&self, table_uuid: Uuid) -> Result<(), AppError>;
     async fn create_portal_access(&self, payload: SavePortalAccessRequest) -> Result<PortalAccessResponse, AppError>;
+    async fn create_dashboard_sheet(&self, payload: CreateSheet) -> Result<crate::entities::dashboard_sheets::Model, AppError>;
+    async fn create_dashboard_row(&self, sheet_uuid: Uuid, payload: CreateRow) -> Result<crate::entities::dashboard_rows::Model, AppError>;
+    async fn create_dashboard_widget(&self, row_uuid: Uuid, payload: CreateWidget) -> Result<crate::entities::dashboard_widgets::Model, AppError>;
 }
 
 pub struct ImportTransactionServicesAdapter<'a, R> {
@@ -165,6 +179,9 @@ pub struct ImportTransactionServicesAdapter<'a, R> {
     pub pdf_projection_mapping_service: &'a PdfProjectionMappingService,
     pub navigation_service: &'a NavigationService,
     pub portal_access_service: &'a PortalAccessService<SeaOrmPortalAccessRepository>,
+    pub dashboard_sheet_service: &'a DashboardSheetService,
+    pub dashboard_row_service: &'a DashboardRowService,
+    pub dashboard_widget_service: &'a DashboardWidgetService,
     pub transaction: &'a DatabaseTransaction,
 }
 
@@ -245,12 +262,17 @@ where
     async fn create_portal_access(&self, payload: SavePortalAccessRequest) -> Result<PortalAccessResponse, AppError> {
         self.portal_access_service.create_portal_access_in_transaction(payload, self.transaction).await
     }
+    async fn create_dashboard_sheet(&self, payload: CreateSheet) -> Result<crate::entities::dashboard_sheets::Model, AppError> { self.dashboard_sheet_service.create_in_transaction(payload, self.transaction).await }
+    async fn create_dashboard_row(&self, sheet_uuid: Uuid, payload: CreateRow) -> Result<crate::entities::dashboard_rows::Model, AppError> { self.dashboard_row_service.create_in_transaction(sheet_uuid, payload, self.transaction).await }
+    async fn create_dashboard_widget(&self, row_uuid: Uuid, payload: CreateWidget) -> Result<crate::entities::dashboard_widgets::Model, AppError> { self.dashboard_widget_service.create_in_transaction(row_uuid, payload, self.transaction).await }
 }
 
 pub struct TestContext<'a> {
     pub resolved_roles: HashMap<Uuid, Uuid>,
     pub resolved_fields: HashMap<Uuid, Uuid>,
     pub resolved_portal_accesses: HashMap<Uuid, Uuid>,
+    pub resolved_dashboard_sheets: HashMap<Uuid, Uuid>,
+    pub resolved_dashboard_rows: HashMap<Uuid, Uuid>,
     pub services: &'a dyn ImportTransactionServices,
     pub preview: &'a ModuleImportPreview,
     pub resolved_tables: HashMap<Uuid, Uuid>,
@@ -272,6 +294,9 @@ impl TestContext<'_> {
             .or_else(|| self.preview.tables.iter().flat_map(|table| table.fields.iter()).find(|field| field.original_field_uuid == source_uuid).and_then(|field| field.target_field_uuid))
             .ok_or_else(|| super::actions::procedure_error(index, "target field was not created or resolved"))
     }
+
+    pub fn dashboard_sheet_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> { self.resolved_dashboard_sheets.get(&source_uuid).copied().ok_or_else(|| super::actions::procedure_error(index, "dashboard sheet was not created or resolved")) }
+    pub fn dashboard_row_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> { self.resolved_dashboard_rows.get(&source_uuid).copied().ok_or_else(|| super::actions::procedure_error(index, "dashboard row was not created or resolved")) }
 
     pub fn navigation_group_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
         self.resolved_navigation_groups.get(&source_uuid).copied().ok_or_else(|| super::actions::procedure_error(index, "navigation group was not created or resolved"))
@@ -311,6 +336,9 @@ impl ExecuteContext<'_> {
             .or_else(|| self.preview.tables.iter().flat_map(|table| table.fields.iter()).find(|field| field.original_field_uuid == source_uuid).and_then(|field| field.target_field_uuid))
             .ok_or_else(|| super::actions::procedure_error(index, "target field was not created or resolved"))
     }
+
+    pub fn dashboard_sheet_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> { self.state.dashboard_sheet_uuid(source_uuid).ok_or_else(|| super::actions::procedure_error(index, "dashboard sheet was not created or resolved")) }
+    pub fn dashboard_row_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> { self.state.dashboard_row_uuid(source_uuid).ok_or_else(|| super::actions::procedure_error(index, "dashboard row was not created or resolved")) }
 
     pub fn navigation_group_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
         self.state.navigation_group_uuid(source_uuid).ok_or_else(|| super::actions::procedure_error(index, "navigation group was not created or resolved"))
