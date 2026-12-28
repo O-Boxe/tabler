@@ -173,9 +173,10 @@ pub struct TestContext<'a> {
 }
 
 impl TestContext<'_> {
-    pub fn table_preview(&self, source_uuid: Uuid, index: usize, message: &str) -> Result<&super::TableImportPreview, AppError> {
+    pub fn table_preview(&self, source_uuid: Uuid, index: usize, message: &str) -> Result<super::TableImportPreview, AppError> {
         self.preview.tables.iter()
             .find(|table| table.original_table_uuid == source_uuid)
+            .cloned()
             .ok_or_else(|| super::procedure_error(index, message))
     }
 
