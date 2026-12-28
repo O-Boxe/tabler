@@ -3,7 +3,8 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set};
 use uuid::Uuid;
 
-use crate::entities::{module_imported_fields, module_imported_tables, module_imports};
+use crate::entities::{module_imported_fields, module_imported_tables, module_imported_roles, module_imported_pdfs, module_imported_pdf_projection_mappings, module_imports};
+use super::import::context::ImportMappings;
 
 #[async_trait]
 pub trait ModuleImportRepository: Send + Sync {
@@ -27,8 +28,7 @@ pub trait ModuleImportRepository: Send + Sync {
         import_uuid: Uuid,
         module_uuid: Uuid,
         result: serde_json::Value,
-        table_mappings: &[(Uuid, Uuid)],
-        field_mappings: &[(Uuid, Uuid)],
+        mappings: &ImportMappings,
     ) -> Result<(), sea_orm::DbErr>;
 
     async fn find_imports(
@@ -108,7 +108,7 @@ impl ModuleImportRepository for SeaOrmModuleImportRepository {
         .insert(transaction)
         .await?;
 
-        for (original_uuid, created_uuid) in table_mappings {
+        for (original_uuid, created_uuid) in &mappings.tables {
             module_imported_tables::ActiveModel {
                 uuid: Set(Uuid::new_v4()),
                 module_import_uuid: Set(import_uuid),
@@ -119,7 +119,7 @@ impl ModuleImportRepository for SeaOrmModuleImportRepository {
             .await?;
         }
 
-        for (original_uuid, created_uuid) in field_mappings {
+        for (original_uuid, created_uuid) in &mappings.fields {
             module_imported_fields::ActiveModel {
                 uuid: Set(Uuid::new_v4()),
                 module_import_uuid: Set(import_uuid),
@@ -128,6 +128,25 @@ impl ModuleImportRepository for SeaOrmModuleImportRepository {
             }
             .insert(transaction)
             .await?;
+        }
+
+        for (original_uuid, created_uuid) in &mappings.roles {
+            module_imported_roles::ActiveModel {
+                uuid: Set(Uuid::new_v4()), module_import_uuid: Set(import_uuid),
+                original_role_uuid: Set(*original_uuid), created_role_uuid: Set(*created_uuid),
+            }.insert(transaction).await?;
+        }
+        for (original_uuid, created_uuid) in &mappings.pdfs {
+            module_imported_pdfs::ActiveModel {
+                uuid: Set(Uuid::new_v4()), module_import_uuid: Set(import_uuid),
+                original_pdf_uuid: Set(*original_uuid), created_pdf_uuid: Set(*created_uuid),
+            }.insert(transaction).await?;
+        }
+        for (original_uuid, created_uuid) in &mappings.pdf_projection_mappings {
+            module_imported_pdf_projection_mappings::ActiveModel {
+                uuid: Set(Uuid::new_v4()), module_import_uuid: Set(import_uuid),
+                original_mapping_uuid: Set(*original_uuid), created_mapping_uuid: Set(*created_uuid),
+            }.insert(transaction).await?;
         }
 
         Ok(())
