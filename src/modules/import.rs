@@ -759,3 +759,11 @@ fn without_id(value: &Value) -> Value {
     object.remove("id");
     Value::Object(object)
 }
+
+// Dedicated operation types and shared import state.
+#[path = "import/action.rs"]
+pub mod action;
+#[path = "import/context.rs"]
+pub mod context;
+#[path = "import/actions/mod.rs"]
+pub mod actions;
