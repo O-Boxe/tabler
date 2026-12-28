@@ -205,4 +205,42 @@ impl NavigationRepository {
         navigation_group_dashboard_sheets::Entity::delete_many().filter(navigation_group_dashboard_sheets::Column::DashboardSheetUuid.eq(sheet_uuid)).filter(navigation_group_dashboard_sheets::Column::GroupUuid.eq(group_uuid)).exec(&self.db).await?;
         Ok(())
     }
+    pub async fn create_group_in_transaction(
+        &self, name: String, position: i32, txn: &sea_orm::DatabaseTransaction,
+    ) -> Result<navigation_groups::Model, sea_orm::DbErr> {
+        let now = Utc::now().fixed_offset();
+        navigation_groups::ActiveModel {
+            uuid: Set(Uuid::new_v4()), name: Set(name), position: Set(position),
+            created_at: Set(now), updated_at: Set(now),
+        }.insert(txn).await
+    }
+
+    pub async fn link_table_in_transaction(
+        &self, table_uuid: Uuid, group_uuid: Uuid, position: i32,
+        txn: &sea_orm::DatabaseTransaction,
+    ) -> Result<navigation_group_custom_tables::Model, sea_orm::DbErr> {
+        navigation_group_custom_tables::ActiveModel {
+            uuid: Set(Uuid::new_v4()), group_uuid: Set(group_uuid),
+            table_uuid: Set(table_uuid), position: Set(position),
+        }.insert(txn).await
+    }
+
+    pub async fn link_sheet_in_transaction(
+        &self, sheet_uuid: Uuid, group_uuid: Uuid, position: i32,
+        txn: &sea_orm::DatabaseTransaction,
+    ) -> Result<navigation_group_dashboard_sheets::Model, sea_orm::DbErr> {
+        navigation_group_dashboard_sheets::ActiveModel {
+            uuid: Set(Uuid::new_v4()), group_uuid: Set(group_uuid),
+            dashboard_sheet_uuid: Set(sheet_uuid), position: Set(position),
+        }.insert(txn).await
+    }
+
+    pub async fn hide_table_in_transaction(
+        &self, table_uuid: Uuid, txn: &sea_orm::DatabaseTransaction,
+    ) -> Result<(), sea_orm::DbErr> {
+        if hidden_custom_tables::Entity::find_by_id(table_uuid).one(txn).await?.is_none() {
+            hidden_custom_tables::ActiveModel { table_uuid: Set(table_uuid) }.insert(txn).await?;
+        }
+        Ok(())
+    }
 }
