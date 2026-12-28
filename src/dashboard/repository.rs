@@ -47,6 +47,9 @@ impl DashboardRepository {
             .all(&self.db)
             .await
     }
+    pub async fn find_sheet_in_transaction(&self, id: Uuid, transaction: &DatabaseTransaction) -> Result<Option<sheets::Model>, sea_orm::DbErr> {
+        sheets::Entity::find_by_id(id).one(transaction).await
+    }
     pub async fn find_sheet(&self, id: Uuid) -> Result<Option<sheets::Model>, sea_orm::DbErr> {
         sheets::Entity::find_by_id(id).one(&self.db).await
     }
