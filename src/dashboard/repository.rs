@@ -94,8 +94,14 @@ impl DashboardRepository {
             .all(&self.db)
             .await
     }
+    pub async fn find_row_in_transaction(&self, id: Uuid, transaction: &DatabaseTransaction) -> Result<Option<rows::Model>, sea_orm::DbErr> {
+        rows::Entity::find_by_id(id).one(transaction).await
+    }
     pub async fn find_row(&self, id: Uuid) -> Result<Option<rows::Model>, sea_orm::DbErr> {
         rows::Entity::find_by_id(id).one(&self.db).await
+    }
+    pub async fn create_row_in_transaction(&self, sheet_id: Uuid, position: i32, columns_count: i16, transaction: &DatabaseTransaction) -> Result<rows::Model, sea_orm::DbErr> {
+        rows::ActiveModel { uuid: Set(Uuid::new_v4()), sheet_uuid: Set(sheet_id), position: Set(position), columns_count: Set(columns_count) }.insert(transaction).await
     }
     pub async fn create_row(
         &self,
@@ -174,6 +180,9 @@ impl DashboardRepository {
         Ok(())
     }
 
+    pub async fn list_widgets_in_transaction(&self, row_id: Uuid, transaction: &DatabaseTransaction) -> Result<Vec<widgets::Model>, sea_orm::DbErr> {
+        widgets::Entity::find().filter(widgets::Column::RowUuid.eq(row_id)).all(transaction).await
+    }
     pub async fn list_widgets(&self, row_id: Uuid) -> Result<Vec<widgets::Model>, sea_orm::DbErr> {
         widgets::Entity::find()
             .filter(widgets::Column::RowUuid.eq(row_id))
@@ -183,6 +192,13 @@ impl DashboardRepository {
     }
     pub async fn find_widget(&self, id: Uuid) -> Result<Option<widgets::Model>, sea_orm::DbErr> {
         widgets::Entity::find_by_id(id).one(&self.db).await
+    }
+    pub async fn create_widget_in_transaction(&self, row_id: Uuid, p: crate::dashboard::CreateWidget, transaction: &DatabaseTransaction) -> Result<widgets::Model, sea_orm::DbErr> {
+        widgets::ActiveModel {
+            uuid: Set(Uuid::new_v4()), row_uuid: Set(row_id), position: Set(p.position), name: Set(p.name),
+            widget_type: Set(p.widget_type), frequency: Set(p.frequency), calculation_scope: Set(p.calculation_scope),
+            created_at: Set(Utc::now().into()), updated_at: Set(Utc::now().into()),
+        }.insert(transaction).await
     }
     pub async fn create_widget(
         &self,
