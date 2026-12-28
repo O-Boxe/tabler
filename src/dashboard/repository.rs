@@ -444,7 +444,7 @@ impl DashboardRepository {
             created_at: Set(now),
             updated_at: Set(now),
         }
-        .insert(&txn)
+        .insert(txn)
         .await?;
 
         for search in payload.searches {
@@ -457,7 +457,7 @@ impl DashboardRepository {
                 date_field_uuid: Set(search.date_field_uuid),
                 position: Set(search.position),
             }
-            .insert(&txn)
+            .insert(txn)
             .await?;
         }
 
@@ -473,18 +473,18 @@ impl DashboardRepository {
                 right_calculation_uuid: Set(calculation.right_calculation_uuid),
                 hidden: Set(calculation.hidden),
             }
-            .insert(&txn)
+            .insert(txn)
             .await?;
         }
 
         let searches = searches::Entity::find()
             .filter(searches::Column::WidgetUuid.eq(widget_id))
             .order_by_asc(searches::Column::Position)
-            .all(&txn)
+            .all(txn)
             .await?;
         let calculations = calculations::Entity::find()
             .filter(calculations::Column::WidgetUuid.eq(widget_id))
-            .all(&txn)
+            .all(txn)
             .await?;
         Ok(crate::dashboard::WidgetDetails {
             widget,
