@@ -2,16 +2,19 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::custom_tables::dto::{CreateCustomFieldRequest, CreateCustomTableRequest};
+use crate::{
+    custom_tables::dto::{CreateCustomFieldRequest, CreateCustomTableRequest},
+    modules::import::action::ImportAction,
+};
 
-#[derive(Clone, Debug, Deserialize)]
 pub struct ModuleDefinitionDto {
     pub module_uuid: Uuid,
-    pub operations: Vec<ModuleImportOperationDto>,
+    pub operations: Vec<Box<dyn ImportAction>>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(tag = "op", content = "data", rename_all = "snake_case")]
+// Internal compatibility representation used by the existing test/execute pipeline.
+// JSON deserialization goes directly to the concrete ImportAction implementations.
+#[derive(Clone, Debug)]
 pub enum ModuleImportOperationDto {
     CreateCustomTable(ModuleImportTableDto),
     CreateCustomTableField(ModuleImportFieldDto),
