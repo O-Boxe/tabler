@@ -8,6 +8,7 @@ mod create_navigation_group;
 mod link_custom_table_to_navigation_group;
 mod link_dashboard_sheet_to_navigation_group;
 mod hide_custom_table;
+mod create_portal_access;
 
 pub use create_custom_table::CreateCustomTable;
 pub use create_custom_table_field::CreateCustomTableField;
@@ -19,6 +20,7 @@ pub use create_navigation_group::CreateNavigationGroup;
 pub use link_custom_table_to_navigation_group::LinkCustomTableToNavigationGroup;
 pub use link_dashboard_sheet_to_navigation_group::LinkDashboardSheetToNavigationGroup;
 pub use hide_custom_table::HideCustomTable;
+pub use create_portal_access::CreatePortalAccess;
 
 pub(super) fn table_matches(
     existing: &crate::custom_tables::dto::CustomTableResponse,
