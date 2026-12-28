@@ -1,10 +1,12 @@
 mod create_custom_table;
 mod create_custom_table_field;
 mod create_custom_table_record;
+mod create_role;
 
 pub use create_custom_table::CreateCustomTable;
 pub use create_custom_table_field::CreateCustomTableField;
 pub use create_custom_table_record::CreateCustomTableRecord;
+pub use create_role::CreateRole;
 
 pub(super) fn table_matches(
     existing: &crate::custom_tables::dto::CustomTableResponse,
