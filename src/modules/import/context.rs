@@ -103,7 +103,7 @@ impl PreviewContext<'_> {
 
 
 #[async_trait]
-pub trait TestServices: Send + Sync {
+pub trait ImportTransactionServices: Send + Sync {
     async fn create_table(&self, payload: CreateCustomTableRequest) -> Result<CustomTableResponse, AppError>;
     async fn update_table(&self, uuid: Uuid, payload: UpdateCustomTableRequest) -> Result<CustomTableResponse, AppError>;
     async fn create_field(&self, table_uuid: Uuid, payload: CreateCustomFieldRequest) -> Result<CustomFieldResponse, AppError>;
@@ -115,14 +115,14 @@ pub trait TestServices: Send + Sync {
     async fn update_record(&self, table_uuid: Uuid, record_id: String, values: Value) -> Result<CustomTableRecordResponse, AppError>;
 }
 
-pub struct TestServicesAdapter<'a, R> {
+pub struct ImportTransactionServicesAdapter<'a, R> {
     pub table_service: &'a CustomTableService<R>,
     pub record_service: &'a CustomTableRecordService<R>,
     pub transaction: &'a DatabaseTransaction,
 }
 
 #[async_trait]
-impl<R> TestServices for TestServicesAdapter<'_, R>
+impl<R> ImportTransactionServices for ImportTransactionServicesAdapter<'_, R>
 where
     R: CustomTableRepository + Clone + Send + Sync,
 {
@@ -172,7 +172,7 @@ where
 }
 
 pub struct TestContext<'a> {
-    pub services: &'a dyn TestServices,
+    pub services: &'a dyn ImportTransactionServices,
     pub preview: &'a ModuleImportPreview,
     pub resolved_tables: HashMap<Uuid, Uuid>,
     pub attempted_action: Option<PreviewAction>,
@@ -198,7 +198,7 @@ impl TestContext<'_> {
 
 /// Execution context shared by all operations during a committed import.
 pub struct ExecuteContext<'a> {
-    pub services: &'a dyn TestServices,
+    pub services: &'a dyn ImportTransactionServices,
     pub preview: &'a ModuleImportPreview,
     pub state: ImportContext,
 }
