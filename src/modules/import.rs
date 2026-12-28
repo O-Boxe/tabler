@@ -13,6 +13,7 @@ use crate::{
     roles::{repository::SeaOrmRoleRepository, service::RoleService},
     pdf::{document_service::PdfDocumentService, projection_mapping_service::PdfProjectionMappingService},
     navigation::service::NavigationService,
+    portal_access::{repository::SeaOrmPortalAccessRepository, service::PortalAccessService},
     error::AppError,
     modules::{
         dto::ModuleDefinitionDto,
@@ -98,6 +99,7 @@ pub struct ModuleImportService<I, R> {
     pdf_document_service: PdfDocumentService,
     pdf_projection_mapping_service: PdfProjectionMappingService,
     navigation_service: NavigationService,
+    portal_access_service: PortalAccessService<SeaOrmPortalAccessRepository>,
 }
 
 impl<I, R> ModuleImportService<I, R>
@@ -113,6 +115,7 @@ where
         pdf_document_service: PdfDocumentService,
         pdf_projection_mapping_service: PdfProjectionMappingService,
         navigation_service: NavigationService,
+        portal_access_service: PortalAccessService<SeaOrmPortalAccessRepository>,
     ) -> Self {
         Self {
             import_repository,
@@ -122,6 +125,7 @@ where
             pdf_document_service,
             pdf_projection_mapping_service,
             navigation_service,
+            portal_access_service,
         }
     }
 
@@ -191,6 +195,7 @@ where
             pdf_document_service: &self.pdf_document_service,
             pdf_projection_mapping_service: &self.pdf_projection_mapping_service,
             navigation_service: &self.navigation_service,
+            portal_access_service: &self.portal_access_service,
             transaction: &transaction,
         };
         let mut context = self::context::TestContext {
@@ -200,6 +205,7 @@ where
             resolved_pdfs: HashMap::new(),
             resolved_navigation_groups: HashMap::new(),
             resolved_roles: HashMap::new(),
+            resolved_fields: HashMap::new(),
             attempted_action: None,
         };
         let mut results = Vec::with_capacity(definition.operations.len());
