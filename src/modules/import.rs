@@ -526,7 +526,7 @@ where
 
                 results.push(ImportOperationTestResult {
                     operation_index: index + 1,
-                    operation: operation_name(operation),
+                    operation: operation_name(&operation_dto),
                     action,
                     success: true,
                     error: None,
