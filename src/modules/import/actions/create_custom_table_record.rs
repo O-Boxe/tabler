@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     error::AppError,
-    modules::dto::{ModuleImportOperationDto, ModuleImportRecordDto},
+    modules::dto::{ModuleImportRecordDto},
 };
 
 use super::procedure_error;
@@ -16,10 +16,6 @@ pub struct CreateCustomTableRecord(pub ModuleImportRecordDto);
 #[async_trait]
 impl ImportAction for CreateCustomTableRecord {
     fn operation_name(&self) -> &'static str { "create_custom_table_record" }
-
-    fn to_dto(&self) -> ModuleImportOperationDto {
-        ModuleImportOperationDto::CreateCustomTableRecord(self.0.clone())
-    }
 
 
     fn planned_action(&self, _preview: &ModuleImportPreview) -> PreviewAction {
