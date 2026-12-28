@@ -20,6 +20,12 @@ pub enum Relation {
     ModuleImportedFields,
     #[sea_orm(has_many = "super::module_imported_tables::Entity")]
     ModuleImportedTables,
+    #[sea_orm(has_many = "super::module_imported_roles::Entity")]
+    ModuleImportedRoles,
+    #[sea_orm(has_many = "super::module_imported_pdfs::Entity")]
+    ModuleImportedPdfs,
+    #[sea_orm(has_many = "super::module_imported_pdf_projection_mappings::Entity")]
+    ModuleImportedPdfProjectionMappings,
 }
 
 impl Related<super::module_imported_fields::Entity> for Entity {
@@ -33,5 +39,9 @@ impl Related<super::module_imported_tables::Entity> for Entity {
         Relation::ModuleImportedTables.def()
     }
 }
+
+impl Related<super::module_imported_roles::Entity> for Entity { fn to() -> RelationDef { Relation::ModuleImportedRoles.def() } }
+impl Related<super::module_imported_pdfs::Entity> for Entity { fn to() -> RelationDef { Relation::ModuleImportedPdfs.def() } }
+impl Related<super::module_imported_pdf_projection_mappings::Entity> for Entity { fn to() -> RelationDef { Relation::ModuleImportedPdfProjectionMappings.def() } }
 
 impl ActiveModelBehavior for ActiveModel {}
