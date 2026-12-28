@@ -69,3 +69,42 @@ pub struct ModuleImportRoleDto {
     #[serde(flatten)]
     pub role: CreateRoleRequest,
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportNavigationGroupDto {
+    pub uuid: Uuid,
+    pub name: String,
+    #[serde(default)]
+    pub position: i32,
+    #[serde(default)]
+    pub ignore: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportNavigationTableLinkDto {
+    pub uuid: Uuid,
+    pub group_uuid: Uuid,
+    pub table_uuid: Uuid,
+    #[serde(default)]
+    pub position: i32,
+    #[serde(default)]
+    pub ignore: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportNavigationSheetLinkDto {
+    pub uuid: Uuid,
+    pub group_uuid: Uuid,
+    pub dashboard_sheet_uuid: Uuid,
+    #[serde(default)]
+    pub position: i32,
+    #[serde(default)]
+    pub ignore: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportHideTableDto {
+    pub table_uuid: Uuid,
+    #[serde(default)]
+    pub ignore: bool,
+}
