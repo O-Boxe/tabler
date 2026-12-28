@@ -102,16 +102,6 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
             .filter(|size| size.is_finite() && *size > 0.0)
             .fold(14.0_f64, f64::max);
 
-        let debug_content = if let Some(segments) = segments {
-            segments
-                .iter()
-                .filter(|segment| matches!(segment.get("type").and_then(Value::as_str), Some("text" | "variable")))
-                .filter_map(|segment| segment.get("content").and_then(Value::as_str))
-                .collect::<String>()
-        } else {
-            string(p, "content", "Texte")
-        };
-
         let mut styles = vec![
             "font-family:Arial, Helvetica, sans-serif".into(),
             format!("font-size:{}px", base_font_size),
