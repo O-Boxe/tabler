@@ -96,8 +96,7 @@ impl ModuleImportRepository for SeaOrmModuleImportRepository {
         import_uuid: Uuid,
         module_uuid: Uuid,
         result: serde_json::Value,
-        table_mappings: &[(Uuid, Uuid)],
-        field_mappings: &[(Uuid, Uuid)],
+        mappings: &ImportMappings,
     ) -> Result<(), sea_orm::DbErr> {
         module_imports::ActiveModel {
             uuid: Set(import_uuid),
