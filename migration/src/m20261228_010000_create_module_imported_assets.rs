@@ -60,27 +60,17 @@ impl MigrationTrait for Migration {
                 .to_owned(),
         ).await?;
 
-        for (name, table, column) in [
-            ("idx_module_imported_roles_import_uuid", ModuleImportedRoles::Table, ModuleImportedRoles::ModuleImportUuid),
-            ("idx_module_imported_pdfs_import_uuid", ModuleImportedPdfs::Table, ModuleImportedPdfs::ModuleImportUuid),
-            ("idx_module_imported_pdf_projection_mappings_import_uuid", ModuleImportedPdfProjectionMappings::Table, ModuleImportedPdfProjectionMappings::ModuleImportUuid),
-        ] {
-            manager.create_index(
-                Index::create().if_not_exists().name(name).table(table).col(column).to_owned()
-            ).await?;
-        }
+        manager.get_connection().execute_unprepared(
+            "
+            CREATE INDEX idx_module_imported_roles_import_uuid ON module_imported_roles(module_import_uuid);
+            CREATE INDEX idx_module_imported_pdfs_import_uuid ON module_imported_pdfs(module_import_uuid);
+            CREATE INDEX idx_module_imported_pdf_projection_mappings_import_uuid ON module_imported_pdf_projection_mappings(module_import_uuid);
 
-        for (name, table, original_column) in [
-            ("uq_module_imported_roles_import_original", ModuleImportedRoles::Table, ModuleImportedRoles::OriginalRoleUuid),
-            ("uq_module_imported_pdfs_import_original", ModuleImportedPdfs::Table, ModuleImportedPdfs::OriginalPdfUuid),
-            ("uq_module_imported_pdf_projection_mappings_import_original", ModuleImportedPdfProjectionMappings::Table, ModuleImportedPdfProjectionMappings::OriginalMappingUuid),
-        ] {
-            manager.create_index(
-                Index::create().if_not_exists().name(name).table(table)
-                    .col(ModuleImportCommon::ModuleImportUuid)
-                    .col(original_column).unique().to_owned()
-            ).await?;
-        }
+            CREATE UNIQUE INDEX uq_module_imported_roles_import_original ON module_imported_roles(module_import_uuid, original_role_uuid);
+            CREATE UNIQUE INDEX uq_module_imported_pdfs_import_original ON module_imported_pdfs(module_import_uuid, original_pdf_uuid);
+            CREATE UNIQUE INDEX uq_module_imported_pdf_projection_mappings_import_original ON module_imported_pdf_projection_mappings(module_import_uuid, original_mapping_uuid);
+            "
+        ).await?;
 
         Ok(())
     }
