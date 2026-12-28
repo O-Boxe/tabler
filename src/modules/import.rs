@@ -89,7 +89,7 @@ pub struct ModuleImportService<I, R> {
 
 impl<I, R> ModuleImportService<I, R>
 where
-    I: ModuleImportRepository + Clone,
+    I: ModuleImportRepository + Clone + Send + Sync,
     R: CustomTableRepository + Clone + Send + Sync,
 {
     pub fn new(
@@ -338,7 +338,7 @@ where
                     eprintln!(
                         "[module-import] operation={} type={} action={:?} error={:#?}",
                         index + 1,
-                        operation_name(operation),
+                        operation_name(&operation_dto),
                         attempted_action,
                         error,
                     );
@@ -352,7 +352,7 @@ where
                     )).await.map_err(AppError::from)?;
                     results.push(ImportOperationTestResult {
                         operation_index: index + 1,
-                        operation: operation_name(operation),
+                        operation: operation_name(&operation_dto),
                         action: attempted_action,
                         success: false,
                         error: Some(error.to_string()),
