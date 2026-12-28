@@ -7,7 +7,7 @@ use crate::{
 };
 
 use super::procedure_error;
-use super::super::{action::ImportAction, context::PreviewContext, PreviewAction};
+use super::super::{action::ImportAction, context::{PreviewContext, TestContext}, PreviewAction, ModuleImportPreview};
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct CreateCustomTableRecord(pub ModuleImportRecordDto);
@@ -19,6 +19,50 @@ impl ImportAction for CreateCustomTableRecord {
 
     fn to_dto(&self) -> ModuleImportOperationDto {
         ModuleImportOperationDto::CreateCustomTableRecord(self.0.clone())
+    }
+
+
+    fn planned_action(&self, _preview: &ModuleImportPreview) -> PreviewAction {
+        if self.0.ignore { PreviewAction::Ignored } else { PreviewAction::Create }
+    }
+
+    async fn test(&self, context: &mut TestContext<'_>, index: usize) -> Result<PreviewAction, AppError> {
+        let data = &self.0;
+        let table_preview = context.table_preview(data.table_uuid, index, "record table is missing from preview")?;
+        if data.ignore || table_preview.action == PreviewAction::Ignored {
+            return Ok(PreviewAction::Ignored);
+        }
+
+        let target_table_uuid = context.table_uuid(data.table_uuid, index)?;
+        let record_id = data.values.get("id")
+            .map(value_to_record_id)
+            .transpose()
+            .map_err(|message| procedure_error(index, &message))?;
+        let existing = match record_id.as_deref() {
+            Some(id) => context.services.find_record(target_table_uuid, id).await?,
+            None => None,
+        };
+
+        match existing {
+            None => {
+                context.services.create_record(
+                    target_table_uuid,
+                    Value::Object(data.values.clone()),
+                ).await?;
+                Ok(PreviewAction::Create)
+            }
+            Some(existing) => {
+                let incoming = without_id(&Value::Object(data.values.clone()));
+                let current = without_id(&existing.values);
+                if incoming == current {
+                    Ok(PreviewAction::Unchanged)
+                } else {
+                    let id = record_id.ok_or_else(|| procedure_error(index, "existing record has no id"))?;
+                    context.services.update_record(target_table_uuid, id, incoming).await?;
+                    Ok(PreviewAction::Update)
+                }
+            }
+        }
     }
 
     async fn preview(&self, context: &mut PreviewContext<'_>, index: usize) -> Result<(), AppError> {
