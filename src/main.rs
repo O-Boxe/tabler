@@ -73,6 +73,7 @@ async fn main() {
         pdf::projection_mapping_repository::PdfProjectionMappingRepository::new(db.clone()),
     );
     let module_import_repository = SeaOrmModuleImportRepository::new(db.clone());
+    let navigation_service = NavigationService::new(NavigationRepository::new(db.clone()));
     let module_import_service = ModuleImportService::new(
         module_import_repository,
         CustomTableService::new(custom_table_repository.clone()),
@@ -80,7 +81,7 @@ async fn main() {
         role_service.clone(),
         pdf_document_service.clone(),
         pdf_projection_mapping_service.clone(),
-        NavigationService::new(NavigationRepository::new(db.clone())),
+        navigation_service.clone(),
     );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
@@ -111,8 +112,6 @@ async fn main() {
         dashboard_calculation_service.clone(),
         custom_table_record_service.clone(),
     );
-
-    let navigation_service = NavigationService::new(NavigationRepository::new(db.clone()));
 
     let state = AppState {
         pdf_document_service,
