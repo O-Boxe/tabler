@@ -13,7 +13,7 @@ use super::super::{
     PreviewAction,
 };
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct CreateCustomTableField(pub ModuleImportFieldDto);
 
 #[typetag::serde(name = "create_custom_table_field")]
