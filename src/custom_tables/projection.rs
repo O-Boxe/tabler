@@ -95,7 +95,7 @@ where
                 })?;
 
                 let relation_identifier = first_relation_segment(relation_selector)?;
-                let relation_field = resolve_field_identifier(&fields, &relation_identifier)
+                let relation_field = resolve_field_identifier(&fields, &relation_name)
                     .ok_or_else(|| {
                         AppError::Validation(format!(
                             "relation field '{relation_identifier}' was not found on table {}",
