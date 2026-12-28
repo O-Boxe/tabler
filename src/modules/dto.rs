@@ -39,3 +39,22 @@ pub struct ModuleImportRecordDto {
     #[serde(default)]
     pub ignore: bool,
 }
+
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportPdfDto {
+    pub uuid: Uuid,
+    pub name: String,
+    pub content: Value,
+    #[serde(default)]
+    pub ignore: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportPdfProjectionMappingDto {
+    pub table_uuid: Uuid,
+    pub pdf_uuid: Uuid,
+    pub mapping: Value,
+    #[serde(default)]
+    pub ignore: bool,
+}
