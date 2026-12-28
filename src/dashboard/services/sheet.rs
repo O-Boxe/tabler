@@ -5,6 +5,7 @@ use crate::{
 };
 use uuid::Uuid;
 use sea_orm::DatabaseTransaction;
+use sea_orm::DatabaseTransaction;
 
 #[derive(Clone)]
 pub struct DashboardSheetService {
@@ -35,6 +36,11 @@ impl DashboardSheetService {
             return Err(AppError::Validation("sheet name is required".into()));
         }
         Ok(self.repository.create_sheet(name.into()).await?)
+    }
+    pub async fn create_in_transaction(&self, p: CreateSheet, transaction: &DatabaseTransaction) -> Result<crate::entities::dashboard_sheets::Model, AppError> {
+        let name = p.name.trim();
+        if name.is_empty() { return Err(AppError::Validation("sheet name is required".into())); }
+        Ok(self.repository.create_sheet_in_transaction(name.into(), transaction).await?)
     }
     pub async fn update(
         &self,
