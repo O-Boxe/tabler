@@ -12,6 +12,7 @@ use crate::{
     },
     roles::{repository::SeaOrmRoleRepository, service::RoleService},
     pdf::{document_service::PdfDocumentService, projection_mapping_service::PdfProjectionMappingService},
+    navigation::service::NavigationService,
     error::AppError,
     modules::{
         dto::ModuleDefinitionDto,
@@ -96,6 +97,7 @@ pub struct ModuleImportService<I, R> {
     role_service: RoleService<SeaOrmRoleRepository>,
     pdf_document_service: PdfDocumentService,
     pdf_projection_mapping_service: PdfProjectionMappingService,
+    navigation_service: NavigationService,
 }
 
 impl<I, R> ModuleImportService<I, R>
@@ -110,6 +112,7 @@ where
         role_service: RoleService<SeaOrmRoleRepository>,
         pdf_document_service: PdfDocumentService,
         pdf_projection_mapping_service: PdfProjectionMappingService,
+        navigation_service: NavigationService,
     ) -> Self {
         Self {
             import_repository,
@@ -118,6 +121,7 @@ where
             role_service,
             pdf_document_service,
             pdf_projection_mapping_service,
+            navigation_service,
         }
     }
 
@@ -160,6 +164,7 @@ where
             preview: &mut preview,
             table_indexes: HashMap::new(),
             pdf_indexes: HashMap::new(),
+            navigation_group_indexes: HashMap::new(),
             state: ImportContext::new(),
         };
 
@@ -185,6 +190,7 @@ where
             role_service: &self.role_service,
             pdf_document_service: &self.pdf_document_service,
             pdf_projection_mapping_service: &self.pdf_projection_mapping_service,
+            navigation_service: &self.navigation_service,
             transaction: &transaction,
         };
         let mut context = self::context::TestContext {
@@ -192,6 +198,7 @@ where
             preview: &preview,
             resolved_tables: HashMap::new(),
             resolved_pdfs: HashMap::new(),
+            resolved_navigation_groups: HashMap::new(),
             resolved_roles: HashMap::new(),
             attempted_action: None,
         };
@@ -267,6 +274,7 @@ where
             role_service: &self.role_service,
             pdf_document_service: &self.pdf_document_service,
             pdf_projection_mapping_service: &self.pdf_projection_mapping_service,
+            navigation_service: &self.navigation_service,
             transaction: &transaction,
         };
         let mut context = ExecuteContext {
