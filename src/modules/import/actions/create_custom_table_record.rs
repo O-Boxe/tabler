@@ -30,6 +30,7 @@ impl ImportAction for CreateCustomTableRecord {
         let data = &self.0;
         let table_preview = context.table_preview(data.table_uuid, index, "record table is missing from preview")?;
         if data.ignore || table_preview.action == PreviewAction::Ignored {
+            context.attempted_action = Some(PreviewAction::Ignored);
             return Ok(PreviewAction::Ignored);
         }
 
@@ -45,6 +46,7 @@ impl ImportAction for CreateCustomTableRecord {
 
         match existing {
             None => {
+                context.attempted_action = Some(PreviewAction::Create);
                 context.services.create_record(
                     target_table_uuid,
                     Value::Object(data.values.clone()),
@@ -55,8 +57,10 @@ impl ImportAction for CreateCustomTableRecord {
                 let incoming = without_id(&Value::Object(data.values.clone()));
                 let current = without_id(&existing.values);
                 if incoming == current {
+                    context.attempted_action = Some(PreviewAction::Unchanged);
                     Ok(PreviewAction::Unchanged)
                 } else {
+                    context.attempted_action = Some(PreviewAction::Update);
                     let id = record_id.ok_or_else(|| procedure_error(index, "existing record has no id"))?;
                     context.services.update_record(target_table_uuid, id, incoming).await?;
                     Ok(PreviewAction::Update)
