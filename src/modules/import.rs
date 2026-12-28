@@ -222,6 +222,9 @@ where
             resolved_roles: HashMap::new(),
             resolved_fields: HashMap::new(),
             resolved_portal_accesses: HashMap::new(),
+            resolved_dashboard_sheets: HashMap::new(),
+            resolved_dashboard_rows: HashMap::new(),
+            resolved_dashboard_widgets: HashMap::new(),
             attempted_action: None,
         };
         let mut results = Vec::with_capacity(definition.operations.len());
@@ -297,6 +300,10 @@ where
             pdf_document_service: &self.pdf_document_service,
             pdf_projection_mapping_service: &self.pdf_projection_mapping_service,
             navigation_service: &self.navigation_service,
+            portal_access_service: &self.portal_access_service,
+            dashboard_sheet_service: &self.dashboard_sheet_service,
+            dashboard_row_service: &self.dashboard_row_service,
+            dashboard_widget_service: &self.dashboard_widget_service,
             transaction: &transaction,
         };
         let mut context = ExecuteContext {
