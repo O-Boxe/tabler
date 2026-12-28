@@ -13,18 +13,150 @@ Ce backend est conçu pour fonctionner avec le dépôt frontend du projet.
 
 - **Frontend :** [tabler-app](https://github.com/O-Boxe/tabler-app)
 
+## Get started
+
+Cette section décrit le démarrage du backend en local après avoir cloné le
+dépôt.
+
+### Prérequis
+
+Installez les outils suivants :
+
+- **Rust** et Cargo (toolchain stable ; Rust 1.85 ou supérieur est requis par
+  le projet de migrations).
+- **Docker** avec le plugin **Docker Compose**.
+- **Git**.
+
+Vérifiez les installations :
+
+```bash
+rustc --version
+cargo --version
+docker --version
+docker compose version
+```
+
+### 1. Cloner le dépôt
+
+```bash
+git clone https://github.com/O-Boxe/tabler.git
+cd tabler
+```
+
+### 2. Démarrer PostgreSQL avec Docker
+
+Le fichier `compose.yml` fourni démarre PostgreSQL 18 et expose le port
+`5432` sur la machine hôte.
+
+```bash
+docker compose -f compose.yml up -d
+```
+
+Vérifiez que le conteneur est démarré :
+
+```bash
+docker compose -f compose.yml ps
+```
+
+La configuration Docker par défaut est la suivante :
+
+| Paramètre | Valeur |
+| --- | --- |
+| Host | `localhost` |
+| Port | `5432` |
+| Database | `seaorm_api` |
+| User | `postgres` |
+| Password | `postgres` |
+
+Ces identifiants sont prévus pour le développement local uniquement. Modifiez
+le fichier `compose.yml` avant toute utilisation dans un environnement
+accessible à d'autres personnes.
+
+### 3. Configurer les variables d'environnement
+
+À la racine du dépôt, créez un fichier `.env` :
+
+```env
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/seaorm_api
+JWT_SECRET=replace-with-a-long-random-secret
+```
+
+- `DATABASE_URL` indique à SeaORM où se trouve PostgreSQL.
+- `JWT_SECRET` est utilisé pour signer les tokens d'authentification. Remplacez
+  impérativement la valeur d'exemple par un secret aléatoire.
+
+Vous pouvez générer un secret avec OpenSSL :
+
+```bash
+openssl rand -hex 32
+```
+
+Le fichier `.env` est ignoré par Git : ne commitez jamais vos secrets.
+
+### 4. Appliquer les migrations
+
+Depuis la racine du dépôt, exécutez les migrations SeaORM :
+
+```bash
+cargo run --manifest-path migration/Cargo.toml -- up
+```
+
+Cette commande crée ou met à jour le schéma commun utilisé par l'API. Elle doit
+être exécutée avant le premier lancement du serveur, puis à nouveau après avoir
+récupéré des changements qui ajoutent des migrations.
+
+Pour consulter l'état des migrations :
+
+```bash
+cargo run --manifest-path migration/Cargo.toml -- status
+```
+
+### 5. Lancer l'API Rust
+
+Toujours depuis la racine du dépôt :
+
+```bash
+cargo run
+```
+
+Cargo télécharge les dépendances et compile le projet lors du premier lancement.
+Une fois démarrée, l'API écoute sur :
+
+```text
+http://127.0.0.1:3000
+```
+
+Le serveur doit notamment afficher les messages de connexion à PostgreSQL et
+de démarrage de l'API.
+
+### 6. Arrêter les services
+
+Pour arrêter PostgreSQL sans supprimer les données persistées :
+
+```bash
+docker compose -f compose.yml down
+```
+
+Pour supprimer également le volume PostgreSQL et donc les données locales :
+
+```bash
+docker compose -f compose.yml down -v
+```
+
+> **Attention :** la commande avec `-v` supprime définitivement les données
+> PostgreSQL stockées dans le volume Docker.
+
 ## Documentation des custom tables
 
-
-| Guide                                                           | Contenu                                                            |
-| --------------------------------------------------------------- | ------------------------------------------------------------------ |
-| [Vue d'ensemble](docs/custom-tables/index.md)                   | Architecture, concepts et ordre conseillé                         |
-| [API HTTP](docs/custom-tables/api.md)                           | Routes, schémas JSON, pagination, erreurs et exemples             |
-| [Types de champs](docs/custom-tables/field-types.md)            | Types SQL, valeurs, options et validation                          |
-| [Filtres](docs/custom-tables/filters.md)                        | Syntaxe, opérateurs effectifs et filtres relationnels             |
-| [Relations](docs/custom-tables/relations.md)                    | Métadonnées, payloads imbriqués et transactions                 |
-| [Vues d'enregistrement](docs/custom-tables/views.md)            | Vues multiples par table, composants imbriqués et étapes`select` |
-| [Configuration et migrations](docs/custom-tables/operations.md) | Variables d'environnement, migrations SeaORM et lancement          |
+| Guide | Contenu |
+| --- | --- |
+| [Vue d'ensemble](docs/custom-tables/index.md) | Architecture, concepts et ordre conseillé |
+| [API HTTP](docs/custom-tables/api.md) | Routes, schémas JSON, pagination, erreurs et exemples |
+| [Types de champs](docs/custom-tables/field-types.md) | Types SQL, valeurs, options et validation |
+| [Filtres](docs/custom-tables/filters.md) | Syntaxe, opérateurs effectifs et filtres relationnels |
+| [Relations](docs/custom-tables/relations.md) | Métadonnées, payloads imbriqués et transactions |
+| [Vues d'enregistrement](docs/custom-tables/views.md) | Vues multiples par table, composants imbriqués et étapes `select` |
+| [Configuration et migrations](docs/custom-tables/operations.md) | Variables d'environnement, migrations SeaORM et lancement |
 
 ## À retenir
 
