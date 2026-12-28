@@ -68,7 +68,9 @@ where
 pub struct ImportContext {
     table_mappings: HashMap<Uuid, Uuid>,
     field_mappings: HashMap<Uuid, Uuid>,
-    pdf_mappings: HashMap<Uuid, Uuid>,\n    role_mappings: HashMap<Uuid, Uuid>,\n    pdf_projection_mapping_mappings: HashMap<Uuid, Uuid>,
+    pdf_mappings: HashMap<Uuid, Uuid>,
+    role_mappings: HashMap<Uuid, Uuid>,
+    pdf_projection_mapping_mappings: HashMap<Uuid, Uuid>,
 }
 
 impl ImportContext {
@@ -78,7 +80,9 @@ impl ImportContext {
     pub fn map_table(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.table_mappings.insert(source_uuid, target_uuid); }
     pub fn map_field(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.field_mappings.insert(source_uuid, target_uuid); }
     pub fn pdf_uuid(&self, source_uuid: Uuid) -> Option<Uuid> { self.pdf_mappings.get(&source_uuid).copied() }
-    pub fn map_pdf(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.pdf_mappings.insert(source_uuid, target_uuid); }\n    pub fn map_role(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.role_mappings.insert(source_uuid, target_uuid); }\n    pub fn map_pdf_projection_mapping(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.pdf_projection_mapping_mappings.insert(source_uuid, target_uuid); }
+    pub fn map_pdf(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.pdf_mappings.insert(source_uuid, target_uuid); }
+    pub fn map_role(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.role_mappings.insert(source_uuid, target_uuid); }
+    pub fn map_pdf_projection_mapping(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.pdf_projection_mapping_mappings.insert(source_uuid, target_uuid); }
     pub fn table_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.table_mappings }
     pub fn field_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.field_mappings }
     pub fn into_mappings(self) -> (Vec<(Uuid, Uuid)>, Vec<(Uuid, Uuid)>) {
@@ -200,7 +204,8 @@ where
     }
 }
 
-pub struct TestContext<'a> {\n    pub resolved_roles: HashMap<Uuid, Uuid>,
+pub struct TestContext<'a> {
+    pub resolved_roles: HashMap<Uuid, Uuid>,
     pub services: &'a dyn ImportTransactionServices,
     pub preview: &'a ModuleImportPreview,
     pub resolved_tables: HashMap<Uuid, Uuid>,
