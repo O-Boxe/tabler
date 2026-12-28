@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::{
     custom_tables::dto::{CreateCustomFieldRequest, CreateCustomTableRequest},
+    roles::dto::CreateRoleRequest,
     modules::import::action::ImportAction,
 };
 
@@ -52,6 +53,7 @@ pub struct ModuleImportPdfDto {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleImportPdfProjectionMappingDto {
+    pub uuid: Uuid,
     pub table_uuid: Uuid,
     pub pdf_uuid: Uuid,
     pub mapping: Value,
