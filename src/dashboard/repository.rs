@@ -1,6 +1,6 @@
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set,
     TransactionTrait,
 };
 use serde_json::Value;
@@ -50,6 +50,15 @@ impl DashboardRepository {
     pub async fn find_sheet(&self, id: Uuid) -> Result<Option<sheets::Model>, sea_orm::DbErr> {
         sheets::Entity::find_by_id(id).one(&self.db).await
     }
+    pub async fn create_sheet_in_transaction(&self, name: String, transaction: &DatabaseTransaction) -> Result<sheets::Model, sea_orm::DbErr> {
+        sheets::ActiveModel {
+            uuid: Set(Uuid::new_v4()),
+            name: Set(name),
+            created_at: Set(Utc::now().into()),
+            updated_at: Set(Utc::now().into()),
+        }.insert(transaction).await
+    }
+
     pub async fn create_sheet(&self, name: String) -> Result<sheets::Model, sea_orm::DbErr> {
         sheets::ActiveModel {
             uuid: Set(Uuid::new_v4()),
