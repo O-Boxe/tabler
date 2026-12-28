@@ -303,7 +303,7 @@ where
         };
         let result_json = serde_json::to_value(&import_result)
             .map_err(|error| AppError::Validation(format!("failed to serialize import result: {error}")))?;
-        let (table_mappings, field_mappings) = context.state.into_mappings();
+        let mappings = context.state.into_mappings();
 
         if let Err(error) = self.import_repository.save_import_mappings(
             &transaction,
