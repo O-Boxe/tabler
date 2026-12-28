@@ -62,12 +62,16 @@ async fn main() {
     let user_repository = SeaOrmUserRepository::new(db.clone());
     let user_service = UserService::new(user_repository);
 
+    let role_repository = SeaOrmRoleRepository::new(db.clone());
+    let role_service = RoleService::new(role_repository);
+
     let custom_table_repository = SeaOrmCustomTableRepository::new(db.clone());
     let module_import_repository = SeaOrmModuleImportRepository::new(db.clone());
     let module_import_service = ModuleImportService::new(
         module_import_repository,
         CustomTableService::new(custom_table_repository.clone()),
         CustomTableRecordService::new(custom_table_repository.clone(), query_statistics_service.clone()),
+        role_service.clone(),
     );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
@@ -83,9 +87,6 @@ async fn main() {
     let token_service = TokenService::new(jwt_secret);
     let auth = AuthService::new(repository, token_service, user_service.clone(), db.clone());
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
-
-    let role_repository = SeaOrmRoleRepository::new(db.clone());
-    let role_service = RoleService::new(role_repository);
 
     let portal_access_repository = SeaOrmPortalAccessRepository::new(db.clone());
     let portal_access_service = PortalAccessService::new(portal_access_repository);
