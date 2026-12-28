@@ -441,26 +441,6 @@ fn operation_name(operation: &ModuleImportOperationDto) -> String {
     }.to_string()
 }
 
-fn preview_action_for_operation(
-    preview: &ModuleImportPreview,
-    operation: &ModuleImportOperationDto,
-) -> PreviewAction {
-    match operation {
-        ModuleImportOperationDto::CreateCustomTable(data) => preview.tables.iter()
-            .find(|table| table.original_table_uuid == data.uuid)
-            .map(|table| table.action)
-            .unwrap_or(PreviewAction::Ignored),
-        ModuleImportOperationDto::CreateCustomTableField(data) => preview.tables.iter()
-            .find(|table| table.original_table_uuid == data.table_uuid)
-            .and_then(|table| table.fields.iter().find(|field| field.original_field_uuid == data.uuid))
-            .map(|field| field.action)
-            .unwrap_or(PreviewAction::Ignored),
-        ModuleImportOperationDto::CreateCustomTableRecord(data) => {
-            if data.ignore { PreviewAction::Ignored } else { PreviewAction::Create }
-        }
-    }
-}
-
 fn procedure_error(index: usize, message: &str) -> AppError {
     AppError::Validation(format!("operation {}: {}", index + 1, message))
 }
