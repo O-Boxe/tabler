@@ -4,3 +4,7 @@ pub mod service;
 pub mod document_dto;
 pub mod document_repository;
 pub mod document_service;
+pub mod projection_mapping_dto;
+pub mod projection_mapping_repository;
+pub mod projection_mapping_service;
+pub mod projection_mapping_handler;
