@@ -38,7 +38,7 @@ where
         index: usize,
     ) -> Result<(), AppError> {
         let data = &self.0;
-        let table_index = context.table_index(data.table_uuid, index)?;
+        let table_index = context.table_index(data.table_uuid, index, "field references a table that must be declared first")?;
 
         if data.ignore || context.table_action(table_index) == PreviewAction::Ignored {
             context.preview.tables[table_index].fields.push(FieldImportPreview {
