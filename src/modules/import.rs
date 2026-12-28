@@ -292,6 +292,7 @@ where
         transaction.commit().await.map_err(AppError::from)?;
         Ok(import_result)
     }
+}
 
 // Dedicated operation types and shared import state.
 #[path = "import/action.rs"]
