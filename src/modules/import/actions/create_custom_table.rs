@@ -2,7 +2,7 @@ use async_trait::async_trait;
 
 use crate::{
     error::AppError,
-    modules::dto::{ModuleImportOperationDto, ModuleImportTableDto},
+    modules::dto::{ModuleImportTableDto},
 };
 
 use super::{procedure_error, table_matches};
@@ -22,10 +22,6 @@ pub struct CreateCustomTable(pub ModuleImportTableDto);
 #[async_trait]
 impl ImportAction for CreateCustomTable {
     fn operation_name(&self) -> &'static str { "create_custom_table" }
-
-    fn to_dto(&self) -> ModuleImportOperationDto {
-        ModuleImportOperationDto::CreateCustomTable(self.0.clone())
-    }
 
 
     fn planned_action(&self, preview: &ModuleImportPreview) -> PreviewAction {
