@@ -543,7 +543,6 @@ where
 
                         if let Some(target_uuid) = target_uuid {
                             context.map_table(data.uuid, target_uuid);
-                            context.map_table(data.uuid, target_uuid);
                         }
                         action
                     }
