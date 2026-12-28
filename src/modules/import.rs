@@ -17,7 +17,7 @@ use crate::{
     },
 };
 
-use self::context::{ImportContext, PreviewServicesAdapter, TestServicesAdapter, ExecuteContext};
+use self::context::{ImportContext, PreviewServicesAdapter, ImportTransactionServicesAdapter, ExecuteContext};
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -158,7 +158,7 @@ where
     ) -> Result<ModuleImportTestResult, AppError> {
         let preview = self.preview_import(definition).await?;
         let transaction = self.table_service.begin_transaction().await?;
-        let services = self::context::TestServicesAdapter {
+        let services = self::context::ImportTransactionServicesAdapter {
             table_service: &self.table_service,
             record_service: &self.record_service,
             transaction: &transaction,
@@ -235,7 +235,7 @@ where
     ) -> Result<ModuleImportTestResult, AppError> {
         let preview = self.preview_import(definition).await?;
         let transaction = self.table_service.begin_transaction().await?;
-        let services = TestServicesAdapter {
+        let services = ImportTransactionServicesAdapter {
             table_service: &self.table_service,
             record_service: &self.record_service,
             transaction: &transaction,
