@@ -153,13 +153,13 @@ where
             import_repository: &self.import_repository,
             table_service: &self.table_service,
             record_service: &self.record_service,
-            pdf_indexes: HashMap::new(),
         };
         let mut context = self::context::PreviewContext {
             services: &services,
             latest_import_uuid,
             preview: &mut preview,
             table_indexes: HashMap::new(),
+            pdf_indexes: HashMap::new(),
             state: ImportContext::new(),
         };
 
