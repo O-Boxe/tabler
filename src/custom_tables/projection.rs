@@ -69,7 +69,7 @@ where
 
             for (output_key, selector) in config {
                 if let Some(path) = selector.as_str() {
-                    let value = self.resolve_scalar_path(&record.values, &fields, path)?;
+                    let value = self.resolve_scalar_path(record, path, depth, role_filter.clone()).await?;
                     output.insert(output_key.clone(), value);
                     continue;
                 }
@@ -94,16 +94,15 @@ where
                     ))
                 })?;
 
-                let relation_name = first_relation_segment(relation_selector)?;
-                let relation_field = fields
-                    .iter()
-                    .find(|field| field.normalized_name == relation_name)
+                let relation_identifier = first_relation_segment(relation_selector)?;
+                let relation_field = resolve_field_identifier(&fields, &relation_identifier)
                     .ok_or_else(|| {
                         AppError::Validation(format!(
-                            "relation field '{relation_name}' was not found on table {}",
+                            "relation field '{relation_identifier}' was not found on table {}",
                             record.table_uuid
                         ))
                     })?;
+                let relation_name = relation_field.normalized_name.clone();
 
                 let relation_type = FieldType::from_str(&relation_field.r#type)
                     .map_err(|error| AppError::Validation(error.to_string()))?;
@@ -188,26 +187,94 @@ where
         })
     }
 
-    fn resolve_scalar_path(
-        &self,
-        values: &Value,
-        fields: &[crate::entities::custom_table_fields::Model],
-        path: &str,
-    ) -> Result<Value, AppError> {
-        let mut segments = path.split('.');
-        let first = segments.next().unwrap_or_default();
-        let field = fields
-            .iter()
-            .find(|field| field.normalized_name == first)
-            .ok_or_else(|| AppError::Validation(format!("field '{first}' was not found")))?;
+    fn resolve_scalar_path<'a>(
+        &'a self,
+        record: &'a crate::custom_tables::records::CustomTableRecordResponse,
+        path: &'a str,
+        depth: usize,
+        role_filter: Option<Value>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, AppError>> + Send + 'a>> {
+        Box::pin(async move {
+            if depth > 16 {
+                return Err(AppError::Validation(
+                    "record projection exceeds the maximum relation depth".to_string(),
+                ));
+            }
 
-        if segments.next().is_some() {
-            return Err(AppError::Validation(format!(
-                "field path '{path}' traverses a relation; use a nested projection object"
-            )));
-        }
+            let (identifier, remainder) = path.split_once('.')
+                .map(|(first, rest)| (first, Some(rest)))
+                .unwrap_or((path, None));
+            if identifier.is_empty() || remainder.is_some_and(str::is_empty) {
+                return Err(AppError::Validation(format!("invalid field path '{path}'")));
+            }
 
-        Ok(values.get(&field.normalized_name).cloned().unwrap_or(Value::Null))
+            let fields = self.repository.list_fields_by_table_uuid(record.table_uuid).await?;
+            let field = resolve_field_identifier(&fields, identifier)
+                .ok_or_else(|| AppError::Validation(format!(
+                    "field '{identifier}' was not found on table {}", record.table_uuid
+                )))?;
+            let value = record.values.get(&field.normalized_name).cloned().unwrap_or(Value::Null);
+
+            let Some(remainder) = remainder else {
+                return Ok(value);
+            };
+
+            let field_type = FieldType::from_str(&field.r#type)
+                .map_err(|error| AppError::Validation(error.to_string()))?;
+            if !matches!(field_type, FieldType::Relation | FieldType::RelationMultiple) {
+                return Err(AppError::Validation(format!(
+                    "field path '{path}' traverses non-relation field '{}'", field.name
+                )));
+            }
+
+            let related_table_uuid = field.props.get("table_uuid")
+                .and_then(Value::as_str)
+                .and_then(|value| Uuid::parse_str(value).ok())
+                .ok_or_else(|| AppError::Validation(format!(
+                    "relation field '{}' has an invalid table_uuid", field.name
+                )))?;
+
+            match field_type {
+                FieldType::Relation => {
+                    let Some(id) = value.as_i64() else {
+                        return Ok(Value::Null);
+                    };
+                    let related = self.records.get_record(
+                        related_table_uuid, id.to_string(), role_filter.clone()
+                    ).await?;
+                    self.resolve_scalar_path(&related, remainder, depth + 1, role_filter).await
+                }
+                FieldType::RelationMultiple => {
+                    let ids = value.as_array().cloned().unwrap_or_default();
+                    let mut projected = Vec::with_capacity(ids.len());
+                    for id in ids {
+                        let id = id.as_i64().ok_or_else(|| AppError::Validation(format!(
+                            "relation_multiple field '{}' contains an invalid record ID", field.name
+                        )))?;
+                        let related = self.records.get_record(
+                            related_table_uuid, id.to_string(), role_filter.clone()
+                        ).await?;
+                        projected.push(
+                            self.resolve_scalar_path(&related, remainder, depth + 1, role_filter.clone()).await?
+                        );
+                    }
+                    Ok(Value::Array(projected))
+                }
+                _ => unreachable!(),
+            }
+        })
+    }
+}
+
+
+fn resolve_field_identifier<'a>(
+    fields: &'a [crate::entities::custom_table_fields::Model],
+    identifier: &str,
+) -> Option<&'a crate::entities::custom_table_fields::Model> {
+    if let Ok(uuid) = Uuid::parse_str(identifier) {
+        fields.iter().find(|field| field.uuid == uuid)
+    } else {
+        fields.iter().find(|field| field.normalized_name == identifier)
     }
 }
 
