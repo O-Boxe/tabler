@@ -13,7 +13,7 @@ use crate::custom_tables::handler::{
     create_custom_table, create_custom_table_record, create_custom_table_view, delete_custom_field,
     delete_custom_table, delete_custom_table_record, delete_custom_table_view,
     execute_custom_table_import, export_custom_table_csv, get_custom_table,
-    get_custom_table_fields, get_custom_table_record, get_custom_table_records,
+    get_custom_table_fields, get_custom_table_record, get_custom_table_records, project_custom_table_record,
     get_custom_table_view, get_custom_table_views, get_custom_tables, preview_custom_table_import,
     update_custom_field, update_custom_table, update_custom_table_record,
     update_custom_table_relation_metadata, update_custom_table_view,
@@ -194,6 +194,10 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
             get(get_custom_table_records)
                 .post(create_custom_table_record)
                 .delete(clear_custom_table_records),
+        )
+        .route(
+            "/custom-tables/{table_uuid}/records/{record_id}/projection",
+            post(project_custom_table_record),
         )
         .route(
             "/custom-tables/{uuid}/records/{record_id}",
