@@ -11,6 +11,7 @@ use crate::{
         service::CustomTableService,
     },
     roles::{repository::SeaOrmRoleRepository, service::RoleService},
+    pdf::{document_service::PdfDocumentService, projection_mapping_service::PdfProjectionMappingService},
     error::AppError,
     modules::{
         dto::ModuleDefinitionDto,
@@ -56,9 +57,17 @@ pub struct TableImportPreview {
 }
 
 #[derive(Clone, Debug, Serialize)]
+pub struct PdfImportPreview {
+    pub original_pdf_uuid: Uuid,
+    pub name: String,
+    pub action: PreviewAction,
+}
+
+#[derive(Clone, Debug, Serialize)]
 pub struct ModuleImportPreview {
     pub module_uuid: Uuid,
     pub tables: Vec<TableImportPreview>,
+    pub pdfs: Vec<PdfImportPreview>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -85,6 +94,8 @@ pub struct ModuleImportService<I, R> {
     table_service: CustomTableService<R>,
     record_service: CustomTableRecordService<R>,
     role_service: RoleService<SeaOrmRoleRepository>,
+    pdf_document_service: PdfDocumentService,
+    pdf_projection_mapping_service: PdfProjectionMappingService,
 }
 
 impl<I, R> ModuleImportService<I, R>
@@ -97,12 +108,16 @@ where
         table_service: CustomTableService<R>,
         record_service: CustomTableRecordService<R>,
         role_service: RoleService<SeaOrmRoleRepository>,
+        pdf_document_service: PdfDocumentService,
+        pdf_projection_mapping_service: PdfProjectionMappingService,
     ) -> Self {
         Self {
             import_repository,
             table_service,
             record_service,
             role_service,
+            pdf_document_service,
+            pdf_projection_mapping_service,
         }
     }
 
@@ -132,11 +147,13 @@ where
         let mut preview = ModuleImportPreview {
             module_uuid: definition.module_uuid,
             tables: Vec::new(),
+            pdfs: Vec::new(),
         };
         let services = PreviewServicesAdapter {
             import_repository: &self.import_repository,
             table_service: &self.table_service,
             record_service: &self.record_service,
+            pdf_indexes: HashMap::new(),
         };
         let mut context = self::context::PreviewContext {
             services: &services,
@@ -166,12 +183,15 @@ where
             table_service: &self.table_service,
             record_service: &self.record_service,
             role_service: &self.role_service,
+            pdf_document_service: &self.pdf_document_service,
+            pdf_projection_mapping_service: &self.pdf_projection_mapping_service,
             transaction: &transaction,
         };
         let mut context = self::context::TestContext {
             services: &services,
             preview: &preview,
             resolved_tables: HashMap::new(),
+            resolved_pdfs: HashMap::new(),
             attempted_action: None,
         };
         let mut results = Vec::with_capacity(definition.operations.len());
@@ -244,6 +264,8 @@ where
             table_service: &self.table_service,
             record_service: &self.record_service,
             role_service: &self.role_service,
+            pdf_document_service: &self.pdf_document_service,
+            pdf_projection_mapping_service: &self.pdf_projection_mapping_service,
             transaction: &transaction,
         };
         let mut context = ExecuteContext {
