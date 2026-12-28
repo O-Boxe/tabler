@@ -46,3 +46,11 @@ pub(super) fn field_matches(
 pub(crate) fn procedure_error(index: usize, message: &str) -> crate::error::AppError {
     crate::error::AppError::Validation(format!("operation {}: {}", index + 1, message))
 }
+
+mod create_dashboard_sheet;
+mod create_dashboard_row;
+mod create_dashboard_widget;
+
+pub use create_dashboard_sheet::CreateDashboardSheet;
+pub use create_dashboard_row::CreateDashboardRow;
+pub use create_dashboard_widget::CreateDashboardWidget;
