@@ -66,14 +66,20 @@ async fn main() {
     let role_service = RoleService::new(role_repository);
 
     let custom_table_repository = SeaOrmCustomTableRepository::new(db.clone());
+    let pdf_document_service = pdf::document_service::PdfDocumentService::new(
+        pdf::document_repository::PdfDocumentRepository::new(db.clone()),
+    );
+    let pdf_projection_mapping_service = pdf::projection_mapping_service::PdfProjectionMappingService::new(
+        pdf::projection_mapping_repository::PdfProjectionMappingRepository::new(db.clone()),
+    );
     let module_import_repository = SeaOrmModuleImportRepository::new(db.clone());
     let module_import_service = ModuleImportService::new(
         module_import_repository,
         CustomTableService::new(custom_table_repository.clone()),
         CustomTableRecordService::new(custom_table_repository.clone(), query_statistics_service.clone()),
         role_service.clone(),
-        pdf::document_service::PdfDocumentService::new(pdf::document_repository::PdfDocumentRepository::new(db.clone())),
-        pdf::projection_mapping_service::PdfProjectionMappingService::new(pdf::projection_mapping_repository::PdfProjectionMappingRepository::new(db.clone())),
+        pdf_document_service.clone(),
+        pdf_projection_mapping_service.clone(),
     );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
@@ -106,13 +112,6 @@ async fn main() {
     );
 
     let navigation_service = NavigationService::new(NavigationRepository::new(db.clone()));
-
-    let pdf_document_service = pdf::document_service::PdfDocumentService::new(
-        pdf::document_repository::PdfDocumentRepository::new(db.clone()),
-    );
-    let pdf_projection_mapping_service = pdf::projection_mapping_service::PdfProjectionMappingService::new(
-        pdf::projection_mapping_repository::PdfProjectionMappingRepository::new(db.clone()),
-    );
 
     let state = AppState {
         pdf_document_service,
