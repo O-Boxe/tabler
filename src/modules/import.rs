@@ -10,6 +10,7 @@ use crate::{
         repository::CustomTableRepository,
         service::CustomTableService,
     },
+    roles::{repository::SeaOrmRoleRepository, service::RoleService},
     error::AppError,
     modules::{
         dto::ModuleDefinitionDto,
@@ -83,6 +84,7 @@ pub struct ModuleImportService<I, R> {
     import_repository: I,
     table_service: CustomTableService<R>,
     record_service: CustomTableRecordService<R>,
+    role_service: RoleService<SeaOrmRoleRepository>,
 }
 
 impl<I, R> ModuleImportService<I, R>
@@ -94,11 +96,13 @@ where
         import_repository: I,
         table_service: CustomTableService<R>,
         record_service: CustomTableRecordService<R>,
+        role_service: RoleService<SeaOrmRoleRepository>,
     ) -> Self {
         Self {
             import_repository,
             table_service,
             record_service,
+            role_service,
         }
     }
 
@@ -161,6 +165,7 @@ where
         let services = self::context::ImportTransactionServicesAdapter {
             table_service: &self.table_service,
             record_service: &self.record_service,
+            role_service: &self.role_service,
             transaction: &transaction,
         };
         let mut context = self::context::TestContext {
