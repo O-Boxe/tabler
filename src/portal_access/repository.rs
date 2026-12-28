@@ -21,6 +21,7 @@ pub trait PortalAccessRepository {
         role_field_uuid: Uuid,
         access_field_uuid: Uuid,
     ) -> Result<portal_access::Model, sea_orm::DbErr>;
+    async fn create_in_transaction(&self, payload: crate::portal_access::dto::SavePortalAccessRequest, transaction: &DatabaseTransaction) -> Result<portal_access::Model, sea_orm::DbErr>;
     async fn update(
         &self,
         model: portal_access::Model,
@@ -98,6 +99,22 @@ impl PortalAccessRepository for SeaOrmPortalAccessRepository {
             created_at: Set(now),
             updated_at: Set(now),
         }.insert(&self.db).await
+    }
+
+    async fn create_in_transaction(&self, payload: crate::portal_access::dto::SavePortalAccessRequest, transaction: &DatabaseTransaction) -> Result<portal_access::Model, sea_orm::DbErr> {
+        let now = Utc::now().fixed_offset();
+        portal_access::ActiveModel {
+            uuid: Set(Uuid::new_v4()),
+            table_uuid: Set(payload.table_uuid),
+            login_field_uuid: Set(payload.login_field_uuid),
+            firstname_field_uuid: Set(payload.firstname_field_uuid),
+            lastname_field_uuid: Set(payload.lastname_field_uuid),
+            email_field_uuid: Set(payload.email_field_uuid),
+            role_field_uuid: Set(payload.role_field_uuid),
+            access_field_uuid: Set(payload.access_field_uuid),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }.insert(transaction).await
     }
 
     async fn update(
