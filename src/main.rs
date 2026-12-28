@@ -76,6 +76,17 @@ async fn main() {
     let navigation_service = NavigationService::new(NavigationRepository::new(db.clone()));
     let portal_access_repository = SeaOrmPortalAccessRepository::new(db.clone());
     let portal_access_service = PortalAccessService::new(portal_access_repository);
+    let dashboard_repository = DashboardRepository::new(db.clone());
+    let dashboard_sheet_service = DashboardSheetService::new(dashboard_repository.clone());
+    let dashboard_row_service = DashboardRowService::new(dashboard_repository.clone());
+    let dashboard_search_service = DashboardSearchService::new(dashboard_repository.clone());
+    let dashboard_calculation_service = DashboardCalculationService::new(dashboard_repository.clone());
+    let dashboard_widget_service = DashboardWidgetService::new(
+        dashboard_repository.clone(),
+        dashboard_search_service.clone(),
+        dashboard_calculation_service.clone(),
+        CustomTableRecordService::new(custom_table_repository.clone(), query_statistics_service.clone()),
+    );
     let module_import_service = ModuleImportService::new(
         module_import_repository,
         CustomTableService::new(custom_table_repository.clone()),
@@ -85,6 +96,9 @@ async fn main() {
         pdf_projection_mapping_service.clone(),
         navigation_service.clone(),
         portal_access_service.clone(),
+        dashboard_sheet_service.clone(),
+        dashboard_row_service.clone(),
+        dashboard_widget_service.clone(),
     );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
@@ -100,18 +114,6 @@ async fn main() {
     let token_service = TokenService::new(jwt_secret);
     let auth = AuthService::new(repository, token_service, user_service.clone(), db.clone());
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
-
-    let dashboard_repository = DashboardRepository::new(db.clone());
-    let dashboard_sheet_service = DashboardSheetService::new(dashboard_repository.clone());
-    let dashboard_row_service = DashboardRowService::new(dashboard_repository.clone());
-    let dashboard_search_service = DashboardSearchService::new(dashboard_repository.clone());
-    let dashboard_calculation_service = DashboardCalculationService::new(dashboard_repository.clone());
-    let dashboard_widget_service = DashboardWidgetService::new(
-        dashboard_repository,
-        dashboard_search_service.clone(),
-        dashboard_calculation_service.clone(),
-        custom_table_record_service.clone(),
-    );
 
     let state = AppState {
         pdf_document_service,
