@@ -108,3 +108,17 @@ pub struct ModuleImportHideTableDto {
     #[serde(default)]
     pub ignore: bool,
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportPortalAccessDto {
+    pub uuid: Uuid,
+    pub table_uuid: Uuid,
+    pub login_field_uuid: Uuid,
+    pub firstname_field_uuid: Uuid,
+    pub lastname_field_uuid: Uuid,
+    pub email_field_uuid: Uuid,
+    pub role_field_uuid: Uuid,
+    pub access_field_uuid: Uuid,
+    #[serde(default)]
+    pub ignore: bool,
+}
