@@ -85,8 +85,14 @@ impl ImportContext {
     pub fn map_pdf_projection_mapping(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.pdf_projection_mapping_mappings.insert(source_uuid, target_uuid); }
     pub fn table_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.table_mappings }
     pub fn field_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.field_mappings }
-    pub fn into_mappings(self) -> (Vec<(Uuid, Uuid)>, Vec<(Uuid, Uuid)>) {
-        (self.table_mappings.into_iter().collect(), self.field_mappings.into_iter().collect())
+    pub fn into_mappings(self) -> ImportMappings {
+        ImportMappings {
+            tables: self.table_mappings.into_iter().collect(),
+            fields: self.field_mappings.into_iter().collect(),
+            roles: self.role_mappings.into_iter().collect(),
+            pdfs: self.pdf_mappings.into_iter().collect(),
+            pdf_projection_mappings: self.pdf_projection_mapping_mappings.into_iter().collect(),
+        }
     }
 }
 
