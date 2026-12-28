@@ -14,6 +14,7 @@ use crate::{
     },
     error::AppError,
     modules::import_repository::ModuleImportRepository,
+    roles::{dto::{CreateRoleRequest, RoleResponse}, repository::SeaOrmRoleRepository, service::RoleService},
 };
 
 use super::{ModuleImportPreview, PreviewAction};
@@ -119,6 +120,7 @@ pub trait ImportTransactionServices: Send + Sync {
 pub struct ImportTransactionServicesAdapter<'a, R> {
     pub table_service: &'a CustomTableService<R>,
     pub record_service: &'a CustomTableRecordService<R>,
+    pub role_service: &'a RoleService<SeaOrmRoleRepository>,
     pub transaction: &'a DatabaseTransaction,
 }
 
