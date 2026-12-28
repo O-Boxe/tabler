@@ -33,6 +33,7 @@ mod m20261226_000000_fix_query_field_statistics_table_scope;
 mod m20261226_010000_add_depth_and_cascades_to_query_field_statistics;
 mod m20261227_120000_create_pdf_documents;
 mod m20261228_000000_create_pdf_projection_mappings;
+mod m20261228_010000_create_module_imported_assets;
 
 pub struct Migrator;
 
@@ -73,6 +74,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261226_010000_add_depth_and_cascades_to_query_field_statistics::Migration),
             Box::new(m20261227_120000_create_pdf_documents::Migration),
             Box::new(m20261228_000000_create_pdf_projection_mappings::Migration),
+            Box::new(m20261228_010000_create_module_imported_assets::Migration),
         ]
     }
 }
