@@ -37,7 +37,9 @@ impl ImportAction for CreateRole {
         )?;
         context.attempted_action = Some(PreviewAction::Create);
         let role = context.services.create_role(payload).await?;
-        context.resolved_roles.insert(self.0.uuid, role.uuid);
+        if let Some(source_uuid) = self.0.uuid {
+            context.resolved_roles.insert(source_uuid, role.uuid);
+        }
         Ok(PreviewAction::Create)
     }
 
@@ -47,7 +49,9 @@ impl ImportAction for CreateRole {
             |source_uuid| context.table_uuid(source_uuid, index),
         )?;
         let role = context.services.create_role(payload).await?;
-        context.state.map_role(self.0.uuid, role.uuid);
+        if let Some(source_uuid) = self.0.uuid {
+            context.state.map_role(source_uuid, role.uuid);
+        }
         Ok(PreviewAction::Create)
     }
 }
