@@ -119,6 +119,24 @@ where
         }
     }
 
+    /// Creates a role inside a caller-owned transaction (used by module imports).
+    pub async fn create_role_in_transaction(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        payload: CreateRoleRequest,
+    ) -> Result<RoleResponse, AppError> {
+        validate_role(&payload.name)?;
+        let role = self.repository.create(
+            transaction,
+            payload.table_uuid,
+            payload.name,
+            payload.normalized_name,
+            payload.slug,
+            payload.table_roles,
+        ).await?;
+        Ok(role.into())
+    }
+
     pub async fn update_role(
         &self,
         id: Uuid,
