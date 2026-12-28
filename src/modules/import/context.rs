@@ -18,7 +18,7 @@ use crate::{
     pdf::{document_service::PdfDocumentService, projection_mapping_service::PdfProjectionMappingService},
     navigation::service::NavigationService,
     portal_access::{dto::{PortalAccessResponse, SavePortalAccessRequest}, repository::SeaOrmPortalAccessRepository, service::PortalAccessService},
-    dashboard::{CreateSheet, CreateRow, CreateWidget, services::{sheet::DashboardSheetService, row::DashboardRowService, widget::DashboardWidgetService}},
+    dashboard::{CreateSheet, CreateRow, WidgetPayload, WidgetDetails, services::{sheet::DashboardSheetService, row::DashboardRowService, widget::DashboardWidgetService}},
 };
 
 use super::{ModuleImportPreview, PreviewAction};
@@ -169,7 +169,7 @@ pub trait ImportTransactionServices: Send + Sync {
     async fn create_portal_access(&self, payload: SavePortalAccessRequest) -> Result<PortalAccessResponse, AppError>;
     async fn create_dashboard_sheet(&self, payload: CreateSheet) -> Result<crate::entities::dashboard_sheets::Model, AppError>;
     async fn create_dashboard_row(&self, sheet_uuid: Uuid, payload: CreateRow) -> Result<crate::entities::dashboard_rows::Model, AppError>;
-    async fn create_dashboard_widget(&self, row_uuid: Uuid, payload: CreateWidget) -> Result<crate::entities::dashboard_widgets::Model, AppError>;
+    async fn create_dashboard_widget(&self, row_uuid: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError>;
 }
 
 pub struct ImportTransactionServicesAdapter<'a, R> {
@@ -265,7 +265,7 @@ where
     }
     async fn create_dashboard_sheet(&self, payload: CreateSheet) -> Result<crate::entities::dashboard_sheets::Model, AppError> { self.dashboard_sheet_service.create_in_transaction(payload, self.transaction).await }
     async fn create_dashboard_row(&self, sheet_uuid: Uuid, payload: CreateRow) -> Result<crate::entities::dashboard_rows::Model, AppError> { self.dashboard_row_service.create_in_transaction(sheet_uuid, payload, self.transaction).await }
-    async fn create_dashboard_widget(&self, row_uuid: Uuid, payload: CreateWidget) -> Result<crate::entities::dashboard_widgets::Model, AppError> { self.dashboard_widget_service.create_in_transaction(row_uuid, payload, self.transaction).await }
+    async fn create_dashboard_widget(&self, row_uuid: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError> { self.dashboard_widget_service.create_full_in_transaction(row_uuid, payload, self.transaction).await }
 }
 
 pub struct TestContext<'a> {
