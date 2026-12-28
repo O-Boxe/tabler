@@ -107,19 +107,16 @@ impl ImportAction for CreateCustomTableField {
                 field.uuid = target_field_uuid;
                 context.services.update_field(&field).await?
             }
+            PreviewAction::Unchanged if data.field.field_type.as_str() == "id" => {
+                let table = context.services.get_table(target_table_uuid).await?;
+                table.custom_fields.unwrap_or_default().into_iter()
+                    .find(|field| field.normalized_name == "id")
+                    .ok_or_else(|| procedure_error(index, "created table has no id field"))?
+            }
             PreviewAction::Unchanged => {
-                if data.field.field_type.as_str() == "id" {
-                    let table = context.services.get_table(target_table_uuid).await?;
-                    if !table.custom_fields.unwrap_or_default().iter()
-                        .any(|field| field.normalized_name == "id")
-                    {
-                        return Err(procedure_error(index, "created table has no id field"));
-                    }
-                }
-                let Some(uuid) = field_preview.target_field_uuid else {
-                    return Ok(PreviewAction::Unchanged);
-                };
-                context.services.find_field(uuid).await?
+                let target_field_uuid = field_preview.target_field_uuid
+                    .ok_or_else(|| procedure_error(index, "preview has no target field UUID"))?;
+                context.services.find_field(target_field_uuid).await?
                     .ok_or_else(|| procedure_error(index, "target field no longer exists"))?
             }
         };
