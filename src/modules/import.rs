@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-use self::{action::ImportAction, context::ImportContext};
+use self::context::ImportContext;
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -563,7 +563,11 @@ where
 }
 
 fn operation_name(operation: &ModuleImportOperationDto) -> String {
-    self::actions::from_dto(operation).operation_name().to_string()
+    match operation {
+        ModuleImportOperationDto::CreateCustomTable(_) => "create_custom_table",
+        ModuleImportOperationDto::CreateCustomTableField(_) => "create_custom_table_field",
+        ModuleImportOperationDto::CreateCustomTableRecord(_) => "create_custom_table_record",
+    }.to_string()
 }
 
 fn preview_action_for_operation(
