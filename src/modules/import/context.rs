@@ -17,6 +17,7 @@ use crate::{
     roles::{dto::{CreateRoleRequest, RoleResponse}, repository::SeaOrmRoleRepository, service::RoleService},
     pdf::{document_service::PdfDocumentService, projection_mapping_service::PdfProjectionMappingService},
     navigation::service::NavigationService,
+    portal_access::{dto::{PortalAccessResponse, SavePortalAccessRequest}, repository::SeaOrmPortalAccessRepository, service::PortalAccessService},
 };
 
 use super::{ModuleImportPreview, PreviewAction};
@@ -74,6 +75,7 @@ pub struct ImportContext {
     pdf_projection_mapping_mappings: HashMap<Uuid, Uuid>,
     navigation_groups: HashMap<Uuid, Uuid>,
     navigation_assets: HashMap<(String, Uuid), Uuid>,
+    portal_access_mappings: HashMap<Uuid, Uuid>,
 }
 
 impl ImportContext {
@@ -89,6 +91,7 @@ impl ImportContext {
     pub fn navigation_group_uuid(&self, source_uuid: Uuid) -> Option<Uuid> { self.navigation_groups.get(&source_uuid).copied() }
     pub fn map_navigation_group(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.navigation_groups.insert(source_uuid, target_uuid); }
     pub fn map_navigation_asset(&mut self, kind: &str, source_uuid: Uuid, target_uuid: Uuid) { self.navigation_assets.insert((kind.to_owned(), source_uuid), target_uuid); }
+    pub fn map_portal_access(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.portal_access_mappings.insert(source_uuid, target_uuid); }
     pub fn table_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.table_mappings }
     pub fn field_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.field_mappings }
     pub fn into_mappings(self) -> ImportMappings {
@@ -100,6 +103,7 @@ impl ImportContext {
             pdf_projection_mappings: self.pdf_projection_mapping_mappings.into_iter().collect(),
             navigation_groups: self.navigation_groups.into_iter().collect(),
             navigation_assets: self.navigation_assets.into_iter().map(|((kind, source), target)| (kind, source, target)).collect(),
+            portal_accesses: self.portal_access_mappings.into_iter().collect(),
         }
     }
 }
@@ -150,6 +154,7 @@ pub trait ImportTransactionServices: Send + Sync {
     async fn link_navigation_table(&self, table_uuid: Uuid, group_uuid: Uuid, position: i32) -> Result<crate::navigation::dto::NavigationGroupCustomTableResponse, AppError>;
     async fn link_navigation_sheet(&self, sheet_uuid: Uuid, group_uuid: Uuid, position: i32) -> Result<crate::navigation::dto::NavigationGroupDashboardSheetResponse, AppError>;
     async fn hide_navigation_table(&self, table_uuid: Uuid) -> Result<(), AppError>;
+    async fn create_portal_access(&self, payload: SavePortalAccessRequest) -> Result<PortalAccessResponse, AppError>;
 }
 
 pub struct ImportTransactionServicesAdapter<'a, R> {
@@ -159,6 +164,7 @@ pub struct ImportTransactionServicesAdapter<'a, R> {
     pub pdf_document_service: &'a PdfDocumentService,
     pub pdf_projection_mapping_service: &'a PdfProjectionMappingService,
     pub navigation_service: &'a NavigationService,
+    pub portal_access_service: &'a PortalAccessService<SeaOrmPortalAccessRepository>,
     pub transaction: &'a DatabaseTransaction,
 }
 
@@ -235,10 +241,15 @@ where
     async fn hide_navigation_table(&self, table_uuid: Uuid) -> Result<(), AppError> {
         self.navigation_service.hide_table_in_transaction(table_uuid, self.transaction).await
     }
+
+    async fn create_portal_access(&self, payload: SavePortalAccessRequest) -> Result<PortalAccessResponse, AppError> {
+        self.portal_access_service.create_portal_access_in_transaction(payload, self.transaction).await
+    }
 }
 
 pub struct TestContext<'a> {
     pub resolved_roles: HashMap<Uuid, Uuid>,
+    pub resolved_fields: HashMap<Uuid, Uuid>,
     pub services: &'a dyn ImportTransactionServices,
     pub preview: &'a ModuleImportPreview,
     pub resolved_tables: HashMap<Uuid, Uuid>,
@@ -253,6 +264,12 @@ impl TestContext<'_> {
             .find(|table| table.original_table_uuid == source_uuid)
             .cloned()
             .ok_or_else(|| super::actions::procedure_error(index, message))
+    }
+
+    pub fn field_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
+        self.resolved_fields.get(&source_uuid).copied()
+            .or_else(|| self.preview.tables.iter().flat_map(|table| table.fields.iter()).find(|field| field.original_field_uuid == source_uuid).and_then(|field| field.target_field_uuid))
+            .ok_or_else(|| super::actions::procedure_error(index, "target field was not created or resolved"))
     }
 
     pub fn navigation_group_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
@@ -288,6 +305,12 @@ impl ExecuteContext<'_> {
             .ok_or_else(|| super::actions::procedure_error(index, message))
     }
 
+    pub fn field_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
+        self.state.field_uuid(source_uuid)
+            .or_else(|| self.preview.tables.iter().flat_map(|table| table.fields.iter()).find(|field| field.original_field_uuid == source_uuid).and_then(|field| field.target_field_uuid))
+            .ok_or_else(|| super::actions::procedure_error(index, "target field was not created or resolved"))
+    }
+
     pub fn navigation_group_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
         self.state.navigation_group_uuid(source_uuid).ok_or_else(|| super::actions::procedure_error(index, "navigation group was not created or resolved"))
     }
@@ -315,4 +338,5 @@ pub struct ImportMappings {
     pub pdf_projection_mappings: Vec<(Uuid, Uuid)>,
     pub navigation_groups: Vec<(Uuid, Uuid)>,
     pub navigation_assets: Vec<(String, Uuid, Uuid)>,
+    pub portal_accesses: Vec<(Uuid, Uuid)>,
 }
