@@ -39,6 +39,7 @@ impl ImportAction for CreateCustomTable {
         let data = &self.0;
         let table_preview = context.table_preview(data.uuid, index, "table is missing from preview")?;
         let action = table_preview.action;
+        context.attempted_action = Some(action);
         match action {
             PreviewAction::Ignored => Ok(PreviewAction::Ignored),
             PreviewAction::Create => {
