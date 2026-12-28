@@ -94,7 +94,7 @@ where
             ));
         }
 
-        self.validate_fields(&payload).await?;
+        self.validate_fields_on(&payload, self.repository.db()).await?;
 
         self.repository
             .update(
