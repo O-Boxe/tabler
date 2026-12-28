@@ -803,10 +803,13 @@ where
         table_uuid: Uuid,
         record_id: &str,
     ) -> Result<Option<CustomTableRecordResponse>, AppError> {
+        // The id field is numeric. Keep the filter value numeric instead of
+        // passing the string representation received by the import action.
+        let id = parse_record_id(record_id)?;
         let result = self
             .list_records_by_table(
                 table_uuid,
-                Some(serde_json::json!({ "id": record_id })),
+                Some(serde_json::json!({ "id": id })),
                 Some(0),
                 Some(1),
             )
