@@ -15,6 +15,7 @@ use crate::{
     error::AppError,
     modules::import_repository::ModuleImportRepository,
     roles::{dto::{CreateRoleRequest, RoleResponse}, repository::SeaOrmRoleRepository, service::RoleService},
+    pdf::{document_service::PdfDocumentService, projection_mapping_service::PdfProjectionMappingService},
 };
 
 use super::{ModuleImportPreview, PreviewAction};
@@ -67,6 +68,7 @@ where
 pub struct ImportContext {
     table_mappings: HashMap<Uuid, Uuid>,
     field_mappings: HashMap<Uuid, Uuid>,
+    pdf_mappings: HashMap<Uuid, Uuid>,
 }
 
 impl ImportContext {
@@ -75,6 +77,8 @@ impl ImportContext {
     pub fn field_uuid(&self, source_uuid: Uuid) -> Option<Uuid> { self.field_mappings.get(&source_uuid).copied() }
     pub fn map_table(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.table_mappings.insert(source_uuid, target_uuid); }
     pub fn map_field(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.field_mappings.insert(source_uuid, target_uuid); }
+    pub fn pdf_uuid(&self, source_uuid: Uuid) -> Option<Uuid> { self.pdf_mappings.get(&source_uuid).copied() }
+    pub fn map_pdf(&mut self, source_uuid: Uuid, target_uuid: Uuid) { self.pdf_mappings.insert(source_uuid, target_uuid); }
     pub fn table_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.table_mappings }
     pub fn field_mappings(&self) -> &HashMap<Uuid, Uuid> { &self.field_mappings }
     pub fn into_mappings(self) -> (Vec<(Uuid, Uuid)>, Vec<(Uuid, Uuid)>) {
@@ -115,12 +119,16 @@ pub trait ImportTransactionServices: Send + Sync {
     async fn create_record(&self, table_uuid: Uuid, values: Value) -> Result<CustomTableRecordResponse, AppError>;
     async fn update_record(&self, table_uuid: Uuid, record_id: String, values: Value) -> Result<CustomTableRecordResponse, AppError>;
     async fn create_role(&self, payload: CreateRoleRequest) -> Result<RoleResponse, AppError>;
+    async fn create_pdf_document(&self, name: String, content: Value) -> Result<crate::entities::pdf_documents::Model, AppError>;
+    async fn create_pdf_projection_mapping(&self, table_uuid: Uuid, pdf_uuid: Uuid, mapping: Value) -> Result<crate::entities::pdf_projection_mappings::Model, AppError>;
 }
 
 pub struct ImportTransactionServicesAdapter<'a, R> {
     pub table_service: &'a CustomTableService<R>,
     pub record_service: &'a CustomTableRecordService<R>,
     pub role_service: &'a RoleService<SeaOrmRoleRepository>,
+    pub pdf_document_service: &'a PdfDocumentService,
+    pub pdf_projection_mapping_service: &'a PdfProjectionMappingService,
     pub transaction: &'a DatabaseTransaction,
 }
 
@@ -176,12 +184,21 @@ where
     async fn create_role(&self, payload: CreateRoleRequest) -> Result<RoleResponse, AppError> {
         self.role_service.create_role_in_transaction(self.transaction, payload).await
     }
+
+    async fn create_pdf_document(&self, name: String, content: Value) -> Result<crate::entities::pdf_documents::Model, AppError> {
+        self.pdf_document_service.create_in_transaction(name, content, self.transaction).await
+    }
+
+    async fn create_pdf_projection_mapping(&self, table_uuid: Uuid, pdf_uuid: Uuid, mapping: Value) -> Result<crate::entities::pdf_projection_mappings::Model, AppError> {
+        self.pdf_projection_mapping_service.create_in_transaction(table_uuid, pdf_uuid, mapping, self.transaction).await
+    }
 }
 
 pub struct TestContext<'a> {
     pub services: &'a dyn ImportTransactionServices,
     pub preview: &'a ModuleImportPreview,
     pub resolved_tables: HashMap<Uuid, Uuid>,
+    pub resolved_pdfs: HashMap<Uuid, Uuid>,
     pub attempted_action: Option<PreviewAction>,
 }
 
@@ -191,6 +208,10 @@ impl TestContext<'_> {
             .find(|table| table.original_table_uuid == source_uuid)
             .cloned()
             .ok_or_else(|| super::actions::procedure_error(index, message))
+    }
+
+    pub fn pdf_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
+        self.resolved_pdfs.get(&source_uuid).copied().ok_or_else(|| super::actions::procedure_error(index, "PDF document was not created or resolved"))
     }
 
     pub fn table_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
@@ -216,6 +237,10 @@ impl ExecuteContext<'_> {
             .find(|table| table.original_table_uuid == source_uuid)
             .cloned()
             .ok_or_else(|| super::actions::procedure_error(index, message))
+    }
+
+    pub fn pdf_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
+        self.state.pdf_uuid(source_uuid).ok_or_else(|| super::actions::procedure_error(index, "PDF document was not created or resolved"))
     }
 
     pub fn table_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
