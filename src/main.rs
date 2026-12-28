@@ -72,6 +72,8 @@ async fn main() {
         CustomTableService::new(custom_table_repository.clone()),
         CustomTableRecordService::new(custom_table_repository.clone(), query_statistics_service.clone()),
         role_service.clone(),
+        pdf::document_service::PdfDocumentService::new(pdf::document_repository::PdfDocumentRepository::new(db.clone())),
+        pdf::projection_mapping_service::PdfProjectionMappingService::new(pdf::projection_mapping_repository::PdfProjectionMappingRepository::new(db.clone())),
     );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
