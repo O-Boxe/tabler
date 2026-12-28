@@ -92,6 +92,7 @@ pub struct PreviewContext<'a> {
     pub latest_import_uuid: Option<Uuid>,
     pub preview: &'a mut ModuleImportPreview,
     pub table_indexes: HashMap<Uuid, usize>,
+    pub pdf_indexes: HashMap<Uuid, usize>,
     pub state: ImportContext,
 }
 
@@ -103,6 +104,11 @@ impl PreviewContext<'_> {
 
     pub fn table_action(&self, table_index: usize) -> PreviewAction {
         self.preview.tables[table_index].action
+    }
+
+    pub fn pdf_index(&self, source_pdf_uuid: Uuid, index: usize) -> Result<usize, AppError> {
+        self.pdf_indexes.get(&source_pdf_uuid).copied()
+            .ok_or_else(|| super::actions::procedure_error(index, "mapping references a PDF that must be declared first"))
     }
 }
 
