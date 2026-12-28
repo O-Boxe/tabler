@@ -127,6 +127,7 @@ pub struct PreviewContext<'a> {
     pub navigation_group_indexes: HashMap<Uuid, usize>,
     pub dashboard_sheet_indexes: HashMap<Uuid, usize>,
     pub dashboard_row_indexes: HashMap<Uuid, usize>,
+    pub dashboard_widget_indexes: HashMap<Uuid, usize>,
     pub state: ImportContext,
 }
 
