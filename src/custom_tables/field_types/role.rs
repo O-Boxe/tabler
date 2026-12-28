@@ -17,7 +17,7 @@ impl FieldTypeDefinition for RoleFieldType {
         Ok(Value::String(raw.trim().to_string()))
     }
 
-    fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
+    fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {
         Ok(())
     }
 
