@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 
-use crate::{error::AppError, modules::dto::ModuleImportOperationDto};
+use crate::error::AppError;
 
 use super::{
     context::{ExecuteContext, PreviewContext, TestContext},
@@ -12,8 +12,6 @@ use super::{
 #[async_trait]
 pub trait ImportAction: Send + Sync {
     fn operation_name(&self) -> &'static str;
-
-    fn to_dto(&self) -> ModuleImportOperationDto;
 
     fn planned_action(&self, preview: &ModuleImportPreview) -> PreviewAction;
 
