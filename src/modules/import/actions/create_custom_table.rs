@@ -8,7 +8,7 @@ use crate::{
 use super::{procedure_error, table_matches};
 use super::super::{
     action::ImportAction,
-    context::{PreviewContext, TestContext},
+    context::{ExecuteContext, PreviewContext, TestContext},
     PreviewAction,
     RecordPreviewCounts,
     TableImportPreview,
@@ -65,6 +65,40 @@ impl ImportAction for CreateCustomTable {
                 let target_uuid = table_preview.target_table_uuid
                     .ok_or_else(|| procedure_error(index, "preview has no target table UUID"))?;
                 context.resolved_tables.insert(data.uuid, target_uuid);
+                Ok(PreviewAction::Unchanged)
+            }
+        }
+    }
+
+
+    async fn execute(&self, context: &mut ExecuteContext<'_>, index: usize) -> Result<PreviewAction, AppError> {
+        let data = &self.0;
+        let table_preview = context.table_preview(data.uuid, index, "table is missing from preview")?;
+        match table_preview.action {
+            PreviewAction::Ignored => Ok(PreviewAction::Ignored),
+            PreviewAction::Create => {
+                let table = context.services.create_table(data.table.clone()).await?;
+                context.state.map_table(data.uuid, table.uuid);
+                Ok(PreviewAction::Create)
+            }
+            PreviewAction::Update => {
+                let target_uuid = table_preview.target_table_uuid
+                    .ok_or_else(|| procedure_error(index, "preview has no target table UUID"))?;
+                let table = context.services.update_table(
+                    target_uuid,
+                    crate::custom_tables::dto::UpdateCustomTableRequest {
+                        plural_name: Some(data.table.plural_name.clone()),
+                        singular_name: Some(data.table.singular_name.clone()),
+                        symbol: Some(data.table.symbol.clone()),
+                    },
+                ).await?;
+                context.state.map_table(data.uuid, table.uuid);
+                Ok(PreviewAction::Update)
+            }
+            PreviewAction::Unchanged => {
+                let target_uuid = table_preview.target_table_uuid
+                    .ok_or_else(|| procedure_error(index, "preview has no target table UUID"))?;
+                context.state.map_table(data.uuid, target_uuid);
                 Ok(PreviewAction::Unchanged)
             }
         }
