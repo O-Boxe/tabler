@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use crate::{error::AppError, modules::dto::ModuleImportOperationDto};
 
 use super::{
-    context::{PreviewContext, TestContext},
+    context::{ExecuteContext, PreviewContext, TestContext},
     ModuleImportPreview,
     PreviewAction,
 };
@@ -22,6 +22,12 @@ pub trait ImportAction: Send + Sync {
         context: &mut PreviewContext<'_>,
         operation_index: usize,
     ) -> Result<(), AppError>;
+
+    async fn execute(
+        &self,
+        context: &mut ExecuteContext<'_>,
+        operation_index: usize,
+    ) -> Result<PreviewAction, AppError>;
 
     async fn test(
         &self,
