@@ -11,11 +11,6 @@ use crate::modules::dto::ModuleImportOperationDto;
 use super::{
     action::ImportAction,
     context::PreviewContext,
-    field_matches,
-    procedure_error,
-    table_matches,
-    ModuleImportPreview,
-    PreviewAction,
 };
 use crate::{
     custom_tables::repository::CustomTableRepository,
@@ -46,9 +41,6 @@ where
         }
     }
 }
-
-#[allow(dead_code)]
-fn _preview_types_are_shared(_: &ModuleImportPreview, _: PreviewAction) {}
 
 pub(super) fn table_matches(
     existing: &crate::custom_tables::dto::CustomTableResponse,
