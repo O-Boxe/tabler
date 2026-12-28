@@ -4,8 +4,7 @@ use uuid::Uuid;
 
 use crate::{
     entities::{
-        roles::{self, ActiveModel},
-        table_roles,
+        roles,
     },
     error::AppError,
     roles::{
