@@ -420,6 +420,17 @@ impl DashboardRepository {
         payload: crate::dashboard::WidgetPayload,
     ) -> Result<crate::dashboard::WidgetDetails, sea_orm::DbErr> {
         let txn = self.db.begin().await?;
+        let result = self.create_widget_full_in_transaction(row_id, payload, &txn).await?;
+        txn.commit().await?;
+        Ok(result)
+    }
+
+    pub async fn create_widget_full_in_transaction(
+        &self,
+        row_id: Uuid,
+        payload: crate::dashboard::WidgetPayload,
+        txn: &DatabaseTransaction,
+    ) -> Result<crate::dashboard::WidgetDetails, sea_orm::DbErr> {
         let widget_id = Uuid::new_v4();
         let now = Utc::now().into();
         let widget = widgets::ActiveModel {
@@ -475,7 +486,6 @@ impl DashboardRepository {
             .filter(calculations::Column::WidgetUuid.eq(widget_id))
             .all(&txn)
             .await?;
-        txn.commit().await?;
         Ok(crate::dashboard::WidgetDetails {
             widget,
             searches,
