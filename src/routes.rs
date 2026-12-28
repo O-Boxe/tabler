@@ -59,6 +59,8 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
     let private_routes = Router::new()
         .route("/pdf/documents", get(list_pdf_documents).post(create_pdf_document))
         .route("/pdf/documents/{uuid}", get(get_pdf_document).put(update_pdf_document).delete(delete_pdf_document))
+        .route("/pdf/projection-mappings", get(list_pdf_projection_mappings).post(create_pdf_projection_mapping))
+        .route("/pdf/projection-mappings/{uuid}", get(get_pdf_projection_mapping).put(update_pdf_projection_mapping).delete(delete_pdf_projection_mapping))
         .route("/pdf/preview", post(preview_pdf_document))
         .route("/pdf", post(render_pdf_document))
         .route("/navigation/groups", get(list_navigation_groups).post(create_navigation_group))
