@@ -88,4 +88,32 @@ impl NavigationService {
         self.repository.find_group(uuid).await?.ok_or_else(|| AppError::Validation(format!("navigation group {uuid} not found")))?;
         Ok(())
     }
+    pub async fn create_group_in_transaction(
+        &self, payload: CreateNavigationGroupRequest, txn: &sea_orm::DatabaseTransaction,
+    ) -> Result<NavigationGroupResponse, AppError> {
+        let name = payload.name.trim();
+        if name.is_empty() { return Err(AppError::Validation("group name is required".into())); }
+        Ok(self.repository.create_group_in_transaction(name.to_owned(), payload.position, txn).await?.into())
+    }
+
+    pub async fn link_table_in_transaction(
+        &self, table_uuid: Uuid, group_uuid: Uuid, position: i32,
+        txn: &sea_orm::DatabaseTransaction,
+    ) -> Result<NavigationGroupCustomTableResponse, AppError> {
+        Ok(self.repository.link_table_in_transaction(table_uuid, group_uuid, position, txn).await?.into())
+    }
+
+    pub async fn link_sheet_in_transaction(
+        &self, sheet_uuid: Uuid, group_uuid: Uuid, position: i32,
+        txn: &sea_orm::DatabaseTransaction,
+    ) -> Result<NavigationGroupDashboardSheetResponse, AppError> {
+        Ok(self.repository.link_sheet_in_transaction(sheet_uuid, group_uuid, position, txn).await?.into())
+    }
+
+    pub async fn hide_table_in_transaction(
+        &self, table_uuid: Uuid, txn: &sea_orm::DatabaseTransaction,
+    ) -> Result<(), AppError> {
+        self.repository.hide_table_in_transaction(table_uuid, txn).await?;
+        Ok(())
+    }
 }
