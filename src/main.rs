@@ -74,6 +74,8 @@ async fn main() {
     );
     let module_import_repository = SeaOrmModuleImportRepository::new(db.clone());
     let navigation_service = NavigationService::new(NavigationRepository::new(db.clone()));
+    let portal_access_repository = SeaOrmPortalAccessRepository::new(db.clone());
+    let portal_access_service = PortalAccessService::new(portal_access_repository);
     let module_import_service = ModuleImportService::new(
         module_import_repository,
         CustomTableService::new(custom_table_repository.clone()),
@@ -82,6 +84,7 @@ async fn main() {
         pdf_document_service.clone(),
         pdf_projection_mapping_service.clone(),
         navigation_service.clone(),
+        portal_access_service.clone(),
     );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
@@ -97,9 +100,6 @@ async fn main() {
     let token_service = TokenService::new(jwt_secret);
     let auth = AuthService::new(repository, token_service, user_service.clone(), db.clone());
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
-
-    let portal_access_repository = SeaOrmPortalAccessRepository::new(db.clone());
-    let portal_access_service = PortalAccessService::new(portal_access_repository);
 
     let dashboard_repository = DashboardRepository::new(db.clone());
     let dashboard_sheet_service = DashboardSheetService::new(dashboard_repository.clone());
