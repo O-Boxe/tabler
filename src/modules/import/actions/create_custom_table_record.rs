@@ -1,42 +1,27 @@
 use async_trait::async_trait;
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 use crate::{
-    custom_tables::repository::CustomTableRepository,
     error::AppError,
-    modules::{
-        dto::ModuleImportRecordDto,
-        import_repository::ModuleImportRepository,
-    },
+    modules::dto::{ModuleImportOperationDto, ModuleImportRecordDto},
 };
 
 use super::procedure_error;
-use super::super::{
-    action::ImportAction,
-    context::PreviewContext,
-    PreviewAction,
-};
+use super::super::{action::ImportAction, context::PreviewContext, PreviewAction};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct CreateCustomTableRecord(pub ModuleImportRecordDto);
 
+#[typetag::serde(name = "create_custom_table_record")]
 #[async_trait]
-impl<I, R> ImportAction<I, R> for CreateCustomTableRecord
-where
-    I: ModuleImportRepository + Clone + Send + Sync,
-    R: CustomTableRepository + Clone + Send + Sync,
-{
+impl ImportAction for CreateCustomTableRecord {
     fn operation_name(&self) -> &'static str { "create_custom_table_record" }
-    fn source_table_uuid(&self) -> Uuid { self.0.table_uuid }
-    fn source_uuid(&self) -> Option<Uuid> { None }
-    fn is_ignored(&self) -> bool { self.0.ignore }
 
-    async fn preview(
-        &self,
-        context: &mut PreviewContext<'_, I, R>,
-        index: usize,
-    ) -> Result<(), AppError> {
+    fn to_dto(&self) -> ModuleImportOperationDto {
+        ModuleImportOperationDto::CreateCustomTableRecord(self.0.clone())
+    }
+
+    async fn preview(&self, context: &mut PreviewContext<'_>, index: usize) -> Result<(), AppError> {
         let data = &self.0;
         let table_index = context.table_index(data.table_uuid, index, "record references a table that must be declared first")?;
 
@@ -46,19 +31,14 @@ where
         }
 
         let Some(target_table_uuid) = context.state.table_uuid(data.table_uuid) else {
-            // The table is not present in the target yet; its records will be created.
             context.preview.tables[table_index].records.create += 1;
             return Ok(());
         };
 
-        let record_id = data.values.get("id")
-            .map(value_to_record_id)
-            .transpose()
+        let record_id = data.values.get("id").map(value_to_record_id).transpose()
             .map_err(|message| procedure_error(index, &message))?;
-
         let existing = match record_id {
-            Some(record_id) => context.record_service
-                .find_record(target_table_uuid, &record_id).await?,
+            Some(record_id) => context.services.find_record(target_table_uuid, &record_id).await?,
             None => None,
         };
 
@@ -74,7 +54,6 @@ where
                 }
             }
         }
-
         Ok(())
     }
 }
