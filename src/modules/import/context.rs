@@ -109,6 +109,7 @@ pub trait TestServices: Send + Sync {
     async fn create_field(&self, table_uuid: Uuid, payload: CreateCustomFieldRequest) -> Result<CustomFieldResponse, AppError>;
     async fn update_field(&self, field: &ModuleImportFieldDto) -> Result<CustomFieldResponse, AppError>;
     async fn get_table(&self, uuid: Uuid) -> Result<CustomTableResponse, AppError>;
+    async fn find_field(&self, uuid: Uuid) -> Result<Option<CustomFieldResponse>, AppError>;
     async fn find_record(&self, table_uuid: Uuid, record_id: &str) -> Result<Option<CustomTableRecordResponse>, AppError>;
     async fn create_record(&self, table_uuid: Uuid, values: Value) -> Result<CustomTableRecordResponse, AppError>;
     async fn update_record(&self, table_uuid: Uuid, record_id: String, values: Value) -> Result<CustomTableRecordResponse, AppError>;
@@ -153,6 +154,10 @@ where
         self.table_service.get_table_with_fields_in_transaction(uuid, self.transaction).await
     }
 
+    async fn find_field(&self, uuid: Uuid) -> Result<Option<CustomFieldResponse>, AppError> {
+        self.table_service.find_field(uuid).await
+    }
+
     async fn find_record(&self, table_uuid: Uuid, record_id: &str) -> Result<Option<CustomTableRecordResponse>, AppError> {
         self.record_service.find_record_in_transaction(table_uuid, record_id, self.transaction).await
     }
@@ -183,6 +188,31 @@ impl TestContext<'_> {
 
     pub fn table_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
         self.resolved_tables.get(&source_uuid).copied()
+            .or_else(|| self.preview.tables.iter()
+                .find(|table| table.original_table_uuid == source_uuid)
+                .and_then(|table| table.target_table_uuid))
+            .ok_or_else(|| super::procedure_error(index, "target table was not created or resolved"))
+    }
+}
+
+
+/// Execution context shared by all operations during a committed import.
+pub struct ExecuteContext<'a> {
+    pub services: &'a dyn TestServices,
+    pub preview: &'a ModuleImportPreview,
+    pub state: ImportContext,
+}
+
+impl ExecuteContext<'_> {
+    pub fn table_preview(&self, source_uuid: Uuid, index: usize, message: &str) -> Result<super::TableImportPreview, AppError> {
+        self.preview.tables.iter()
+            .find(|table| table.original_table_uuid == source_uuid)
+            .cloned()
+            .ok_or_else(|| super::procedure_error(index, message))
+    }
+
+    pub fn table_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
+        self.state.table_uuid(source_uuid)
             .or_else(|| self.preview.tables.iter()
                 .find(|table| table.original_table_uuid == source_uuid)
                 .and_then(|table| table.target_table_uuid))
