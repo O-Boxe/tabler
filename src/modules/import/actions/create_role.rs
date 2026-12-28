@@ -2,14 +2,16 @@ use async_trait::async_trait;
 
 use crate::{
     error::AppError,
-    modules::import::{
-        action::ImportAction,
-        context::{ExecuteContext, PreviewContext, TestContext},
-        actions::procedure_error,
-        ModuleImportPreview,
-        PreviewAction,
+    modules::{
+        dto::ModuleImportRoleDto,
+        import::{
+            action::ImportAction,
+            actions::procedure_error,
+            context::{ExecuteContext, PreviewContext, TestContext},
+            ModuleImportPreview, PreviewAction,
+        },
     },
-    modules::dto::ModuleImportRoleDto,\n    roles::dto::CreateRoleRequest,
+    roles::dto::CreateRoleRequest,
 };
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -24,42 +26,28 @@ impl ImportAction for CreateRole {
         PreviewAction::Create
     }
 
-    async fn preview(
-        &self,
-        context: &mut PreviewContext<'_>,
-        index: usize,
-    ) -> Result<(), AppError> {
-        validate_role_table_references(
-            &self.0.role,
-            &context.table_indexes,
-            index,
-        )
+    async fn preview(&self, context: &mut PreviewContext<'_>, index: usize) -> Result<(), AppError> {
+        validate_role_table_references(&self.0.role, &context.table_indexes, index)
     }
 
-    async fn test(
-        &self,
-        context: &mut TestContext<'_>,
-        index: usize,
-    ) -> Result<PreviewAction, AppError> {
+    async fn test(&self, context: &mut TestContext<'_>, index: usize) -> Result<PreviewAction, AppError> {
         let payload = resolve_role_tables(
             self.0.role.clone(),
             |source_uuid| context.table_uuid(source_uuid, index),
         )?;
         context.attempted_action = Some(PreviewAction::Create);
-        let role = let role = context.services.create_role(payload).await?;\n        context.state.map_role(self.0.uuid, role.uuid);\n        context.resolved_roles.insert(self.0.uuid, role.uuid);
+        let role = context.services.create_role(payload).await?;
+        context.resolved_roles.insert(self.0.uuid, role.uuid);
         Ok(PreviewAction::Create)
     }
 
-    async fn execute(
-        &self,
-        context: &mut ExecuteContext<'_>,
-        index: usize,
-    ) -> Result<PreviewAction, AppError> {
+    async fn execute(&self, context: &mut ExecuteContext<'_>, index: usize) -> Result<PreviewAction, AppError> {
         let payload = resolve_role_tables(
-            self.0.clone(),
+            self.0.role.clone(),
             |source_uuid| context.table_uuid(source_uuid, index),
         )?;
-        context.services.create_role(payload).await?;
+        let role = context.services.create_role(payload).await?;
+        context.state.map_role(self.0.uuid, role.uuid);
         Ok(PreviewAction::Create)
     }
 }
