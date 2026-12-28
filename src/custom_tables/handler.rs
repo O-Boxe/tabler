@@ -14,7 +14,9 @@ use crate::{
             UpdateCustomTableViewRequest,
         },
         field_type::FieldType,
-        records::{CustomTableRecordResponse, CustomTableRecordsResponse},
+        projection::RecordProjectionService,
+        repository::SeaOrmCustomTableRepository,
+        records::{CustomTableRecordResponse, CustomTableRecordService, CustomTableRecordsResponse},
     },
     context::RequestContext,
     error::AppError,
@@ -423,6 +425,34 @@ mod tests {
 #[derive(serde::Deserialize, Default)]
 pub struct CustomTableQuery {
     pub include: Option<String>,
+}
+
+
+#[derive(serde::Deserialize)]
+pub struct RecordProjectionRequest {
+    pub configuration: serde_json::Value,
+}
+
+pub async fn project_custom_table_record(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((table_uuid, record_id)): Path<(Uuid, String)>,
+    Json(payload): Json<RecordProjectionRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Read)?;
+
+    let repository = SeaOrmCustomTableRepository::new(state.db.clone());
+    let records = CustomTableRecordService::new(
+        repository.clone(),
+        state.query_statistics_service.clone(),
+    );
+    let projection_service = RecordProjectionService::new(repository, records);
+
+    let projected = projection_service
+        .project(table_uuid, record_id, payload.configuration, role_filter)
+        .await?;
+
+    Ok(Json(projected))
 }
 
 pub async fn get_custom_table_record(
