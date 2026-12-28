@@ -10,11 +10,10 @@ use crate::{
     },
 };
 
+use super::{field_matches, procedure_error};
 use super::super::{
     action::ImportAction,
     context::PreviewContext,
-    field_matches,
-    procedure_error,
     FieldImportPreview,
     PreviewAction,
 };
