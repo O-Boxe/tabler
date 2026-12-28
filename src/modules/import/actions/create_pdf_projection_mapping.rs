@@ -69,11 +69,12 @@ impl ImportAction for CreatePdfProjectionMapping {
 
         let table_uuid = context.table_uuid(self.0.table_uuid, index)?;
         let pdf_uuid = context.pdf_uuid(self.0.pdf_uuid, index)?;
-        context.services.create_pdf_projection_mapping(
+        let created = context.services.create_pdf_projection_mapping(
             table_uuid,
             pdf_uuid,
             self.0.mapping.clone(),
         ).await?;
+        context.state.map_pdf_projection_mapping(self.0.uuid, created.uuid);
         Ok(PreviewAction::Create)
     }
 }
