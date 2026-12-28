@@ -2,13 +2,19 @@ use std::collections::HashMap;
 
 use uuid::Uuid;
 
-use super::PreviewAction;
+use crate::{
+    custom_tables::{
+        records::CustomTableRecordService,
+        repository::CustomTableRepository,
+        service::CustomTableService,
+    },
+    error::AppError,
+    modules::import_repository::ModuleImportRepository,
+};
+
+use super::{ModuleImportPreview, PreviewAction};
 
 /// State shared by every operation during one module import.
-///
-/// The context deliberately owns mappings instead of letting individual
-/// operations maintain their own copies. A mapping registered by one action
-/// is therefore immediately available to all following actions.
 #[derive(Debug, Default)]
 pub struct ImportContext {
     table_mappings: HashMap<Uuid, Uuid>,
@@ -52,10 +58,51 @@ impl ImportContext {
     }
 }
 
-/// Common information exposed by every operation while it is being planned.
-#[derive(Clone, Copy, Debug)]
-pub struct PlannedAction {
-    pub action: PreviewAction,
-    pub source_table_uuid: Uuid,
-    pub source_uuid: Option<Uuid>,
+/// Operation-scoped view of the shared state while building a preview.
+pub struct PreviewContext<'a, I, R>
+where
+    I: ModuleImportRepository + Clone,
+    R: CustomTableRepository + Clone,
+{
+    pub import_repository: &'a I,
+    pub table_service: &'a CustomTableService<R>,
+    pub record_service: &'a CustomTableRecordService<R>,
+    pub latest_import_uuid: Option<Uuid>,
+    pub preview: &'a mut ModuleImportPreview,
+    pub table_indexes: HashMap<Uuid, usize>,
+    pub state: ImportContext,
+}
+
+impl<'a, I, R> PreviewContext<'a, I, R>
+where
+    I: ModuleImportRepository + Clone,
+    R: CustomTableRepository + Clone,
+{
+    pub fn new(
+        import_repository: &'a I,
+        table_service: &'a CustomTableService<R>,
+        record_service: &'a CustomTableRecordService<R>,
+        latest_import_uuid: Option<Uuid>,
+        preview: &'a mut ModuleImportPreview,
+    ) -> Self {
+        Self {
+            import_repository,
+            table_service,
+            record_service,
+            latest_import_uuid,
+            preview,
+            table_indexes: HashMap::new(),
+            state: ImportContext::new(),
+        }
+    }
+
+    pub fn table_index(&self, source_table_uuid: Uuid, index: usize) -> Result<usize, AppError> {
+        self.table_indexes.get(&source_table_uuid).copied().ok_or_else(|| {
+            super::procedure_error(index, "operation references a table that must be declared first")
+        })
+    }
+
+    pub fn table_action(&self, table_index: usize) -> PreviewAction {
+        self.preview.tables[table_index].action
+    }
 }
