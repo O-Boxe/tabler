@@ -58,3 +58,11 @@ pub struct ModuleImportPdfProjectionMappingDto {
     #[serde(default)]
     pub ignore: bool,
 }
+
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportRoleDto {
+    pub uuid: Uuid,
+    #[serde(flatten)]
+    pub role: CreateRoleRequest,
+}
