@@ -250,6 +250,7 @@ where
 pub struct TestContext<'a> {
     pub resolved_roles: HashMap<Uuid, Uuid>,
     pub resolved_fields: HashMap<Uuid, Uuid>,
+    pub resolved_portal_accesses: HashMap<Uuid, Uuid>,
     pub services: &'a dyn ImportTransactionServices,
     pub preview: &'a ModuleImportPreview,
     pub resolved_tables: HashMap<Uuid, Uuid>,
