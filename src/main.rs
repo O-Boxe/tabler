@@ -80,6 +80,7 @@ async fn main() {
         role_service.clone(),
         pdf_document_service.clone(),
         pdf_projection_mapping_service.clone(),
+        NavigationService::new(NavigationRepository::new(db.clone())),
     );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
