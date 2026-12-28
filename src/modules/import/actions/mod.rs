@@ -27,6 +27,6 @@ pub(super) fn field_matches(
         && existing.props == incoming.props.clone().unwrap_or_else(|| serde_json::json!({}))
 }
 
-pub(super) fn procedure_error(index: usize, message: &str) -> crate::error::AppError {
+pub(crate) fn procedure_error(index: usize, message: &str) -> crate::error::AppError {
     crate::error::AppError::Validation(format!("operation {}: {}", index + 1, message))
 }
