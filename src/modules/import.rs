@@ -306,7 +306,6 @@ where
             dashboard_row_service: &self.dashboard_row_service,
             dashboard_widget_service: &self.dashboard_widget_service,
             transaction: &transaction,
-            portal_access_service:&self.portal_access_service
         };
         let mut context = ExecuteContext {
             services: &services,
