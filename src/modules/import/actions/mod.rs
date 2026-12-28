@@ -6,42 +6,6 @@ pub use create_custom_table::CreateCustomTable;
 pub use create_custom_table_field::CreateCustomTableField;
 pub use create_custom_table_record::CreateCustomTableRecord;
 
-use crate::modules::dto::ModuleImportOperationDto;
-
-use super::{
-    action::ImportAction,
-    context::PreviewContext,
-};
-use crate::{
-    custom_tables::repository::CustomTableRepository,
-    error::AppError,
-    modules::import_repository::ModuleImportRepository,
-};
-
-/// Execute the preview behavior on the concrete operation type.
-/// This is the only dispatch point between the wire DTO and domain actions.
-pub async fn preview_operation<I, R>(
-    operation: &ModuleImportOperationDto,
-    context: &mut PreviewContext<'_, I, R>,
-    index: usize,
-) -> Result<(), AppError>
-where
-    I: ModuleImportRepository + Clone + Send + Sync,
-    R: CustomTableRepository + Clone + Send + Sync,
-{
-    match operation {
-        ModuleImportOperationDto::CreateCustomTable(data) => {
-            CreateCustomTable(data.clone()).preview(context, index).await
-        }
-        ModuleImportOperationDto::CreateCustomTableField(data) => {
-            CreateCustomTableField(data.clone()).preview(context, index).await
-        }
-        ModuleImportOperationDto::CreateCustomTableRecord(data) => {
-            CreateCustomTableRecord(data.clone()).preview(context, index).await
-        }
-    }
-}
-
 pub(super) fn table_matches(
     existing: &crate::custom_tables::dto::CustomTableResponse,
     incoming: &crate::custom_tables::dto::CreateCustomTableRequest,
@@ -63,6 +27,6 @@ pub(super) fn field_matches(
         && existing.props == incoming.props.clone().unwrap_or_else(|| serde_json::json!({}))
 }
 
-pub(super) fn procedure_error(index: usize, message: &str) -> AppError {
-    AppError::Validation(format!("operation {}: {}", index + 1, message))
+pub(super) fn procedure_error(index: usize, message: &str) -> crate::error::AppError {
+    crate::error::AppError::Validation(format!("operation {}: {}", index + 1, message))
 }
