@@ -13,6 +13,7 @@ use crate::{
 };
 use uuid::Uuid;
 use sea_orm::DatabaseTransaction;
+use sea_orm::DatabaseTransaction;
 use std::collections::HashMap;
 use serde_json::Value;
 use crate::{context::RequestContext, custom_tables::records::CustomTableRecordResponse};
@@ -75,6 +76,15 @@ impl DashboardWidgetService {
         p.calculation_scope = scope_for_widget_type(&p.widget_type)?.to_string();
         self.widgets.validate_config(&p.widget_type, &p.frequency, &p.name)?;
         Ok(self.repository.create_widget(row_id, p).await?)
+    }
+    pub async fn create_in_transaction(&self, row_id: Uuid, mut p: CreateWidget, transaction: &DatabaseTransaction) -> Result<crate::entities::dashboard_widgets::Model, AppError> {
+        let row = self.repository.find_row_in_transaction(row_id, transaction).await?
+            .ok_or_else(|| AppError::Validation(format!("dashboard row {row_id} not found")))?;
+        let widgets = self.repository.list_widgets_in_transaction(row_id, transaction).await?;
+        if widgets.len() >= row.columns_count as usize { return Err(AppError::Validation("this row has no available widget cell".into())); }
+        p.calculation_scope = scope_for_widget_type(&p.widget_type)?.to_string();
+        self.widgets.validate_config(&p.widget_type, &p.frequency, &p.name)?;
+        Ok(self.repository.create_widget_in_transaction(row_id, p, transaction).await?)
     }
     pub async fn update(
         &self,
