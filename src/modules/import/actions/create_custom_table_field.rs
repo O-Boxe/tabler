@@ -2,7 +2,7 @@ use async_trait::async_trait;
 
 use crate::{
     error::AppError,
-    modules::dto::{ModuleImportFieldDto, ModuleImportOperationDto},
+    modules::dto::ModuleImportFieldDto,
 };
 
 use super::{field_matches, procedure_error};
