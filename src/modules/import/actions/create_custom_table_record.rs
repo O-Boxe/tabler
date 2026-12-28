@@ -11,10 +11,10 @@ use crate::{
     },
 };
 
+use super::procedure_error;
 use super::super::{
     action::ImportAction,
     context::PreviewContext,
-    procedure_error,
     PreviewAction,
 };
 
