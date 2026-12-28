@@ -122,3 +122,33 @@ pub struct ModuleImportPortalAccessDto {
     #[serde(default)]
     pub ignore: bool,
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportDashboardSheetDto {
+    pub uuid: Uuid,
+    pub name: String,
+    #[serde(default)]
+    pub ignore: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportDashboardRowDto {
+    pub uuid: Uuid,
+    pub sheet_uuid: Uuid,
+    pub position: i32,
+    pub columns_count: i16,
+    #[serde(default)]
+    pub ignore: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportDashboardWidgetDto {
+    pub uuid: Uuid,
+    pub row_uuid: Uuid,
+    pub position: i16,
+    pub name: String,
+    pub widget_type: String,
+    pub frequency: String,
+    #[serde(default)]
+    pub ignore: bool,
+}
