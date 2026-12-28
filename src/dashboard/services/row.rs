@@ -4,6 +4,7 @@ use crate::{
     error::AppError,
 };
 use uuid::Uuid;
+use sea_orm::DatabaseTransaction;
 
 #[derive(Clone)]
 pub struct DashboardRowService {
