@@ -5,6 +5,7 @@ use crate::{
 };
 use uuid::Uuid;
 use sea_orm::DatabaseTransaction;
+use sea_orm::DatabaseTransaction;
 
 #[derive(Clone)]
 pub struct DashboardRowService {
@@ -45,6 +46,13 @@ impl DashboardRowService {
             .repository
             .create_row(sheet_id, p.position, p.columns_count)
             .await?)
+    }
+    pub async fn create_in_transaction(&self, sheet_id: Uuid, p: CreateRow, transaction: &DatabaseTransaction) -> Result<crate::entities::dashboard_rows::Model, AppError> {
+        if !(1..=4).contains(&p.columns_count) { return Err(AppError::Validation("columns_count must be between 1 and 4".into())); }
+        if self.repository.find_sheet_in_transaction(sheet_id, transaction).await?.is_none() {
+            return Err(AppError::Validation(format!("dashboard sheet {sheet_id} not found")));
+        }
+        Ok(self.repository.create_row_in_transaction(sheet_id, p.position, p.columns_count, transaction).await?)
     }
     pub async fn update(
         &self,
