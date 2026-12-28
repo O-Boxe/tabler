@@ -93,7 +93,7 @@ pub struct PreviewContext<'a> {
 impl PreviewContext<'_> {
     pub fn table_index(&self, source_table_uuid: Uuid, index: usize, message: &str) -> Result<usize, AppError> {
         self.table_indexes.get(&source_table_uuid).copied()
-            .ok_or_else(|| super::procedure_error(index, message))
+            .ok_or_else(|| super::actions::procedure_error(index, message))
     }
 
     pub fn table_action(&self, table_index: usize) -> PreviewAction {
@@ -183,7 +183,7 @@ impl TestContext<'_> {
         self.preview.tables.iter()
             .find(|table| table.original_table_uuid == source_uuid)
             .cloned()
-            .ok_or_else(|| super::procedure_error(index, message))
+            .ok_or_else(|| super::actions::procedure_error(index, message))
     }
 
     pub fn table_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
@@ -191,7 +191,7 @@ impl TestContext<'_> {
             .or_else(|| self.preview.tables.iter()
                 .find(|table| table.original_table_uuid == source_uuid)
                 .and_then(|table| table.target_table_uuid))
-            .ok_or_else(|| super::procedure_error(index, "target table was not created or resolved"))
+            .ok_or_else(|| super::actions::procedure_error(index, "target table was not created or resolved"))
     }
 }
 
@@ -208,7 +208,7 @@ impl ExecuteContext<'_> {
         self.preview.tables.iter()
             .find(|table| table.original_table_uuid == source_uuid)
             .cloned()
-            .ok_or_else(|| super::procedure_error(index, message))
+            .ok_or_else(|| super::actions::procedure_error(index, message))
     }
 
     pub fn table_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
@@ -216,6 +216,6 @@ impl ExecuteContext<'_> {
             .or_else(|| self.preview.tables.iter()
                 .find(|table| table.original_table_uuid == source_uuid)
                 .and_then(|table| table.target_table_uuid))
-            .ok_or_else(|| super::procedure_error(index, "target table was not created or resolved"))
+            .ok_or_else(|| super::actions::procedure_error(index, "target table was not created or resolved"))
     }
 }
