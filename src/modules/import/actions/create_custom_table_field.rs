@@ -49,7 +49,8 @@ impl ImportAction for CreateCustomTableField {
         match field_preview.action {
             PreviewAction::Ignored => Ok(PreviewAction::Ignored),
             PreviewAction::Create => {
-                context.services.create_field(target_table_uuid, data.field.clone()).await?;
+                let field = context.services.create_field(target_table_uuid, data.field.clone()).await?;
+                context.resolved_fields.insert(data.uuid, field.uuid);
                 Ok(PreviewAction::Create)
             }
             PreviewAction::Update => {
@@ -57,7 +58,8 @@ impl ImportAction for CreateCustomTableField {
                     .ok_or_else(|| procedure_error(index, "preview has no target field UUID"))?;
                 let mut field = data.clone();
                 field.uuid = target_field_uuid;
-                context.services.update_field(&field).await?;
+                let field = context.services.update_field(&field).await?;
+                context.resolved_fields.insert(data.uuid, field.uuid);
                 Ok(PreviewAction::Update)
             }
             PreviewAction::Unchanged => {
@@ -69,6 +71,8 @@ impl ImportAction for CreateCustomTableField {
                         return Err(procedure_error(index, "created table has no id field"));
                     }
                 }
+                let target_uuid = field_preview.target_field_uuid.ok_or_else(|| procedure_error(index, "preview has no target field UUID"))?;
+                context.resolved_fields.insert(data.uuid, target_uuid);
                 Ok(PreviewAction::Unchanged)
             }
         }
