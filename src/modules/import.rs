@@ -243,6 +243,7 @@ where
         let services = ImportTransactionServicesAdapter {
             table_service: &self.table_service,
             record_service: &self.record_service,
+            role_service: &self.role_service,
             transaction: &transaction,
         };
         let mut context = ExecuteContext {
