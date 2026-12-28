@@ -86,8 +86,6 @@ impl MigrationTrait for Migration {
 #[derive(DeriveIden)]
 enum ModuleImports { #[sea_orm(iden = "module_imports")] Table, Uuid }
 #[derive(DeriveIden)]
-enum ModuleImportCommon { ModuleImportUuid }
-#[derive(DeriveIden)]
 enum ModuleImportedRoles { #[sea_orm(iden = "module_imported_roles")] Table, Uuid, ModuleImportUuid, OriginalRoleUuid, CreatedRoleUuid }
 #[derive(DeriveIden)]
 enum ModuleImportedPdfs { #[sea_orm(iden = "module_imported_pdfs")] Table, Uuid, ModuleImportUuid, OriginalPdfUuid, CreatedPdfUuid }
