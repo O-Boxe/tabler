@@ -1,4 +1,4 @@
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter};
 
 use crate::{
     entities::{custom_table_fields, custom_tables},
@@ -39,7 +39,7 @@ where
         &self,
         payload: SavePortalAccessRequest,
     ) -> Result<PortalAccessResponse, AppError> {
-        self.validate_fields(&payload).await?;
+        self.validate_fields_on(&payload, self.repository.db()).await?;
 
         if self.repository.find_by_table_uuid(payload.table_uuid).await?.is_some() {
             return Err(AppError::Validation(
@@ -60,6 +60,22 @@ where
             .await
             .map(Into::into)
             .map_err(AppError::from)
+    }
+
+    pub async fn create_portal_access_in_transaction(
+        &self,
+        payload: SavePortalAccessRequest,
+        transaction: &DatabaseTransaction,
+    ) -> Result<PortalAccessResponse, AppError> {
+        self.validate_fields_on(&payload, transaction).await?;
+        if crate::entities::portal_access::Entity::find()
+            .filter(crate::entities::portal_access::Column::TableUuid.eq(payload.table_uuid))
+            .one(transaction).await?.is_some()
+        {
+            return Err(AppError::Validation("portal access is already configured for this table".to_string()));
+        }
+        self.repository.create_in_transaction(payload, transaction).await
+            .map(Into::into).map_err(AppError::from)
     }
 
     pub async fn update_portal_access(
@@ -104,9 +120,9 @@ where
         self.repository.delete(uuid).await.map_err(AppError::from)
     }
 
-    async fn validate_fields(&self, payload: &SavePortalAccessRequest) -> Result<(), AppError> {
+    async fn validate_fields_on<C: ConnectionTrait>(&self, payload: &SavePortalAccessRequest, connection: &C) -> Result<(), AppError> {
         custom_tables::Entity::find_by_id(payload.table_uuid)
-            .one(self.repository.db())
+            .one(connection)
             .await?
             .ok_or_else(|| AppError::Validation(format!("custom table {} not found", payload.table_uuid)))?;
 
@@ -121,7 +137,7 @@ where
 
         let fields = custom_table_fields::Entity::find()
             .filter(custom_table_fields::Column::TableUuid.eq(payload.table_uuid))
-            .all(self.repository.db())
+            .all(connection)
             .await?;
 
         let login = fields.iter().find(|field| field.uuid == payload.login_field_uuid)
