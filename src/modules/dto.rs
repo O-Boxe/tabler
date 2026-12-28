@@ -150,5 +150,9 @@ pub struct ModuleImportDashboardWidgetDto {
     pub widget_type: String,
     pub frequency: String,
     #[serde(default)]
+    pub searches: Vec<crate::dashboard::CreateSearch>,
+    #[serde(default)]
+    pub calculations: Vec<crate::dashboard::CreateCalculation>,
+    #[serde(default)]
     pub ignore: bool,
 }
