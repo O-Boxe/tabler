@@ -197,6 +197,33 @@ impl DashboardWidgetService {
         Ok(self.repository.create_widget_full(row_id, payload).await?)
     }
 
+    pub async fn create_full_in_transaction(&self, row_id: Uuid, mut payload: WidgetPayload, transaction: &DatabaseTransaction) -> Result<WidgetDetails, AppError> {
+        let row = self.repository.find_row_in_transaction(row_id, transaction).await?
+            .ok_or_else(|| AppError::Validation(format!("dashboard row {row_id} not found")))?;
+        let widgets = self.repository.list_widgets_in_transaction(row_id, transaction).await?;
+        if widgets.len() >= row.columns_count as usize { return Err(AppError::Validation("this row has no available widget cell".into())); }
+        payload.widget.calculation_scope = scope_for_widget_type(&payload.widget.widget_type)?.to_string();
+        self.widgets.validate_config(&payload.widget.widget_type, &payload.widget.frequency, &payload.widget.name)?;
+        for search in &payload.searches {
+            if search.name.trim().is_empty() { return Err(AppError::Validation("search name is required".into())); }
+            let table = crate::entities::custom_tables::Entity::find_by_id(search.table_uuid).one(transaction).await?
+                .ok_or_else(|| AppError::Validation(format!("custom table {} not found", search.table_uuid)))?;
+            let field = crate::entities::custom_table_fields::Entity::find_by_id(search.date_field_uuid).one(transaction).await?
+                .ok_or_else(|| AppError::Validation(format!("date field {} not found", search.date_field_uuid)))?;
+            if field.table_uuid != table.uuid { return Err(AppError::Validation("date field must belong to the selected custom table".into())); }
+            if payload.widget.frequency == "day" && field.r#type != "date_time" { return Err(AppError::Validation("daily dashboard searches require a date_time field".into())); }
+            if payload.widget.frequency != "day" && !matches!(field.r#type.as_str(), "date" | "date_time" | "created_at" | "updated_at") { return Err(AppError::Validation("dashboard date field must be a date or datetime field".into())); }
+        }
+        for calculation in &payload.calculations {
+            if let Some(field_uuid) = calculation.field_uuid {
+                if crate::entities::custom_table_fields::Entity::find_by_id(field_uuid).one(transaction).await?.is_none() {
+                    return Err(AppError::Validation(format!("calculation field {field_uuid} not found")));
+                }
+            }
+        }
+        self.repository.create_widget_full_in_transaction(row_id, payload, transaction).await.map_err(AppError::from)
+    }
+
     pub async fn update_full(&self, id: Uuid, mut payload: WidgetPayload) -> Result<WidgetDetails, AppError> {
         let current = self.get_model(id).await?;
         payload.widget.calculation_scope = scope_for_widget_type(&payload.widget.widget_type)?.to_string();
