@@ -192,6 +192,7 @@ where
             preview: &preview,
             resolved_tables: HashMap::new(),
             resolved_pdfs: HashMap::new(),
+            resolved_roles: HashMap::new(),
             attempted_action: None,
         };
         let mut results = Vec::with_capacity(definition.operations.len());
@@ -310,8 +311,7 @@ where
             import_uuid,
             definition.module_uuid,
             result_json,
-            &table_mappings,
-            &field_mappings,
+            &mappings,
         ).await {
             transaction.rollback().await.map_err(AppError::from)?;
             return Err(AppError::from(error));
