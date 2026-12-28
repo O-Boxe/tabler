@@ -20,7 +20,7 @@ impl ImportAction for CreateDashboardWidget {
         if !context.dashboard_row_indexes.contains_key(&self.0.row_uuid) { return Err(procedure_error(index, "dashboard widget references a row that must be declared first")); }
         if self.0.name.trim().is_empty() { return Err(procedure_error(index, "dashboard widget name is required")); }
         // Every source table/field referenced by nested widget configuration must be declared in this module.
-        for search in &self.searches {
+        for search in &self.0.searches {
             let table = context.table_index(search.table_uuid, index, "widget search references a table that is not declared in this module")?;
             if context.table_action(table) == PreviewAction::Ignored { return Err(procedure_error(index, "widget search references an ignored table")); }
             if !context.preview.tables[table].fields.iter().any(|f| f.original_field_uuid == search.date_field_uuid && f.action != PreviewAction::Ignored) {
@@ -28,7 +28,7 @@ impl ImportAction for CreateDashboardWidget {
             }
             validate_filter_fields(&search.filter, context, search.table_uuid, index)?;
         }
-        for calculation in &self.calculations {
+        for calculation in &self.0.calculations {
             if let Some(field_uuid) = calculation.field_uuid {
                 let found = context.preview.tables.iter().any(|table| table.action != PreviewAction::Ignored && table.fields.iter().any(|f| f.original_field_uuid == field_uuid && f.action != PreviewAction::Ignored));
                 if !found { return Err(procedure_error(index, "widget calculation field_uuid references a field that is not declared in this module")); }
@@ -62,13 +62,13 @@ impl ImportAction for CreateDashboardWidget {
 impl CreateDashboardWidget {
     fn build_payload<T, F>(&self, mut table: T, mut field: F, index: usize) -> Result<WidgetPayload, AppError>
     where T: FnMut(uuid::Uuid) -> Result<uuid::Uuid, AppError>, F: FnMut(uuid::Uuid) -> Result<uuid::Uuid, AppError> {
-        let mut searches = self.searches.clone();
+        let mut searches = self.0.searches.clone();
         for search in &mut searches {
             search.table_uuid = table(search.table_uuid)?;
             search.date_field_uuid = field(search.date_field_uuid)?;
             remap_filter_field_uuids(&mut search.filter, &mut field, index)?;
         }
-        let mut calculations = self.calculations.clone();
+        let mut calculations = self.0.calculations.clone();
         for calculation in &mut calculations {
             if let Some(id) = calculation.field_uuid { calculation.field_uuid = Some(field(id)?); }
         }
