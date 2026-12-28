@@ -64,7 +64,8 @@ pub struct ModuleImportPdfProjectionMappingDto {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleImportRoleDto {
-    pub uuid: Uuid,
+    #[serde(default)]
+    pub uuid: Option<Uuid>,
     #[serde(flatten)]
     pub role: CreateRoleRequest,
 }
