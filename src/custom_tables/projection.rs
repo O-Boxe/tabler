@@ -120,7 +120,7 @@ where
                     })?;
 
                 let relation_value = record.values.get(&relation_name).unwrap_or(&Value::Null);
-                let nested_configuration = strip_relation_prefix(relation_selector, &relation_name)?;
+                let nested_configuration = strip_relation_prefix(relation_selector, &relation_identifier)?;
 
                 match relation_type {
                     FieldType::Relation => {
