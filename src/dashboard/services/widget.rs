@@ -12,7 +12,7 @@ use crate::{
     error::AppError,
 };
 use uuid::Uuid;
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseTransaction, EntityTrait};
 use std::collections::HashMap;
 use serde_json::Value;
 use crate::{context::RequestContext, custom_tables::records::CustomTableRecordResponse};
