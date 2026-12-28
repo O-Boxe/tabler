@@ -9,11 +9,11 @@ use crate::{
         ModuleImportPreview,
         PreviewAction,
     },
-    roles::dto::CreateRoleRequest,
+    modules::dto::ModuleImportRoleDto,\n    roles::dto::CreateRoleRequest,
 };
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-pub struct CreateRole(pub CreateRoleRequest);
+pub struct CreateRole(pub ModuleImportRoleDto);
 
 #[typetag::serde(name = "create_role")]
 #[async_trait]
@@ -30,7 +30,7 @@ impl ImportAction for CreateRole {
         index: usize,
     ) -> Result<(), AppError> {
         validate_role_table_references(
-            &self.0,
+            &self.0.role,
             &context.table_indexes,
             index,
         )
@@ -42,11 +42,11 @@ impl ImportAction for CreateRole {
         index: usize,
     ) -> Result<PreviewAction, AppError> {
         let payload = resolve_role_tables(
-            self.0.clone(),
+            self.0.role.clone(),
             |source_uuid| context.table_uuid(source_uuid, index),
         )?;
         context.attempted_action = Some(PreviewAction::Create);
-        context.services.create_role(payload).await?;
+        let role = let role = context.services.create_role(payload).await?;\n        context.state.map_role(self.0.uuid, role.uuid);\n        context.resolved_roles.insert(self.0.uuid, role.uuid);
         Ok(PreviewAction::Create)
     }
 
