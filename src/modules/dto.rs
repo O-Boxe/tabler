@@ -7,6 +7,7 @@ use crate::{
     modules::import::action::ImportAction,
 };
 
+#[derive(Deserialize)]
 pub struct ModuleDefinitionDto {
     pub module_uuid: Uuid,
     pub operations: Vec<Box<dyn ImportAction>>,
