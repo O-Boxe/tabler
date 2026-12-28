@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -22,7 +22,7 @@ pub enum ModuleImportOperationDto {
     CreateCustomTableRecord(ModuleImportRecordDto),
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleImportTableDto {
     pub uuid: Uuid,
     #[serde(flatten)]
@@ -31,7 +31,7 @@ pub struct ModuleImportTableDto {
     pub ignore: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleImportFieldDto {
     pub uuid: Uuid,
     pub table_uuid: Uuid,
@@ -41,7 +41,7 @@ pub struct ModuleImportFieldDto {
     pub ignore: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleImportRecordDto {
     pub table_uuid: Uuid,
     pub values: Map<String, Value>,
