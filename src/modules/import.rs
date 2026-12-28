@@ -179,7 +179,8 @@ where
                 format!("SAVEPOINT {savepoint}"),
             )).await.map_err(AppError::from)?;
 
-            let attempted_action = operation.planned_action(&preview);
+            let planned_action = operation.planned_action(&preview);
+            context.attempted_action = None;
             let operation_result = operation.test(&mut context, index).await;
 
             match operation_result {
@@ -197,6 +198,7 @@ where
                     });
                 }
                 Err(error) => {
+                    let attempted_action = context.attempted_action.take().unwrap_or(planned_action);
                     eprintln!(
                         "[module-import] operation={} type={} action={:?} error={:#?}",
                         index + 1,
