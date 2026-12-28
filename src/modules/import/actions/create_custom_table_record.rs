@@ -9,7 +9,7 @@ use crate::{
 use super::procedure_error;
 use super::super::{action::ImportAction, context::PreviewContext, PreviewAction};
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct CreateCustomTableRecord(pub ModuleImportRecordDto);
 
 #[typetag::serde(name = "create_custom_table_record")]
