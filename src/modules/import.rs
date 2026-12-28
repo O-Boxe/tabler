@@ -169,6 +169,7 @@ where
             services: &services,
             preview: &preview,
             resolved_tables: HashMap::new(),
+            attempted_action: None,
         };
         let mut results = Vec::with_capacity(definition.operations.len());
 
