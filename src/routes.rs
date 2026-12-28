@@ -33,6 +33,10 @@ use crate::pdf::handler::{
     preview_pdf_document, render_pdf_document, list_pdf_documents, get_pdf_document,
     create_pdf_document, update_pdf_document, delete_pdf_document,
 };
+use crate::pdf::projection_mapping_handler::{
+    list_pdf_projection_mappings, get_pdf_projection_mapping, create_pdf_projection_mapping,
+    update_pdf_projection_mapping, delete_pdf_projection_mapping,
+};
 use crate::modules::handler::{execute_module_import, get_module_import, get_module_imports, preview_module_import, test_module_import};
 use crate::navigation::handler::{
     create_navigation_group, delete_navigation_group, hide_custom_table,
