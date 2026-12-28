@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
+use sea_orm::DatabaseTransaction;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     custom_tables::{
-        dto::{CustomFieldResponse, CustomTableResponse},
+        dto::{CustomFieldResponse, CustomTableResponse, CreateCustomFieldRequest, CreateCustomTableRequest, UpdateCustomTableRequest},
         records::{CustomTableRecordResponse, CustomTableRecordService},
         repository::CustomTableRepository,
         service::CustomTableService,
@@ -15,6 +17,7 @@ use crate::{
 };
 
 use super::{ModuleImportPreview, PreviewAction};
+use crate::modules::dto::ModuleImportFieldDto;
 
 #[async_trait]
 pub trait PreviewServices: Send + Sync {
@@ -95,5 +98,92 @@ impl PreviewContext<'_> {
 
     pub fn table_action(&self, table_index: usize) -> PreviewAction {
         self.preview.tables[table_index].action
+    }
+}
+
+
+#[async_trait]
+pub trait TestServices: Send + Sync {
+    async fn create_table(&self, payload: CreateCustomTableRequest) -> Result<CustomTableResponse, AppError>;
+    async fn update_table(&self, uuid: Uuid, payload: UpdateCustomTableRequest) -> Result<CustomTableResponse, AppError>;
+    async fn create_field(&self, table_uuid: Uuid, payload: CreateCustomFieldRequest) -> Result<CustomFieldResponse, AppError>;
+    async fn update_field(&self, field: &ModuleImportFieldDto) -> Result<CustomFieldResponse, AppError>;
+    async fn get_table(&self, uuid: Uuid) -> Result<CustomTableResponse, AppError>;
+    async fn find_record(&self, table_uuid: Uuid, record_id: &str) -> Result<Option<CustomTableRecordResponse>, AppError>;
+    async fn create_record(&self, table_uuid: Uuid, values: Value) -> Result<CustomTableRecordResponse, AppError>;
+    async fn update_record(&self, table_uuid: Uuid, record_id: String, values: Value) -> Result<CustomTableRecordResponse, AppError>;
+}
+
+pub struct TestServicesAdapter<'a, R> {
+    pub table_service: &'a CustomTableService<R>,
+    pub record_service: &'a CustomTableRecordService<R>,
+    pub transaction: &'a DatabaseTransaction,
+}
+
+#[async_trait]
+impl<R> TestServices for TestServicesAdapter<'_, R>
+where
+    R: CustomTableRepository + Clone + Send + Sync,
+{
+    async fn create_table(&self, payload: CreateCustomTableRequest) -> Result<CustomTableResponse, AppError> {
+        self.table_service.create_table_in_transaction(payload, self.transaction).await
+    }
+
+    async fn update_table(&self, uuid: Uuid, payload: UpdateCustomTableRequest) -> Result<CustomTableResponse, AppError> {
+        self.table_service.update_table_with_transaction(uuid, payload, Some(self.transaction)).await
+    }
+
+    async fn create_field(&self, table_uuid: Uuid, payload: CreateCustomFieldRequest) -> Result<CustomFieldResponse, AppError> {
+        self.table_service.create_field_in_transaction(table_uuid, payload, self.transaction).await
+    }
+
+    async fn update_field(&self, field: &ModuleImportFieldDto) -> Result<CustomFieldResponse, AppError> {
+        self.table_service.update_field_with_transaction(
+            field.uuid,
+            Some(field.field.name.clone()),
+            Some(field.field.field_type.clone()),
+            Some(field.field.is_unique.unwrap_or(false)),
+            Some(field.field.is_required.unwrap_or(false)),
+            Some(field.field.props.clone().unwrap_or_else(|| serde_json::json!({}))),
+            Some(self.transaction),
+        ).await
+    }
+
+    async fn get_table(&self, uuid: Uuid) -> Result<CustomTableResponse, AppError> {
+        self.table_service.get_table_with_fields_in_transaction(uuid, self.transaction).await
+    }
+
+    async fn find_record(&self, table_uuid: Uuid, record_id: &str) -> Result<Option<CustomTableRecordResponse>, AppError> {
+        self.record_service.find_record_in_transaction(table_uuid, record_id, self.transaction).await
+    }
+
+    async fn create_record(&self, table_uuid: Uuid, values: Value) -> Result<CustomTableRecordResponse, AppError> {
+        self.record_service.create_record_in_transaction(table_uuid, values, self.transaction).await
+    }
+
+    async fn update_record(&self, table_uuid: Uuid, record_id: String, values: Value) -> Result<CustomTableRecordResponse, AppError> {
+        self.record_service.update_record_in_transaction(table_uuid, record_id, values, self.transaction).await
+    }
+}
+
+pub struct TestContext<'a> {
+    pub services: &'a dyn TestServices,
+    pub preview: &'a ModuleImportPreview,
+    pub resolved_tables: HashMap<Uuid, Uuid>,
+}
+
+impl TestContext<'_> {
+    pub fn table_preview(&self, source_uuid: Uuid, index: usize, message: &str) -> Result<&super::TableImportPreview, AppError> {
+        self.preview.tables.iter()
+            .find(|table| table.original_table_uuid == source_uuid)
+            .ok_or_else(|| super::procedure_error(index, message))
+    }
+
+    pub fn table_uuid(&self, source_uuid: Uuid, index: usize) -> Result<Uuid, AppError> {
+        self.resolved_tables.get(&source_uuid).copied()
+            .or_else(|| self.preview.tables.iter()
+                .find(|table| table.original_table_uuid == source_uuid)
+                .and_then(|table| table.target_table_uuid))
+            .ok_or_else(|| super::procedure_error(index, "target table was not created or resolved"))
     }
 }
