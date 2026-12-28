@@ -96,9 +96,14 @@ where
         }
     }
 
-    pub fn table_index(&self, source_table_uuid: Uuid, index: usize) -> Result<usize, AppError> {
+    pub fn table_index(
+        &self,
+        source_table_uuid: Uuid,
+        index: usize,
+        message: &str,
+    ) -> Result<usize, AppError> {
         self.table_indexes.get(&source_table_uuid).copied().ok_or_else(|| {
-            super::procedure_error(index, "operation references a table that must be declared first")
+            super::procedure_error(index, message)
         })
     }
 
