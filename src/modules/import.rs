@@ -206,6 +206,7 @@ where
             resolved_navigation_groups: HashMap::new(),
             resolved_roles: HashMap::new(),
             resolved_fields: HashMap::new(),
+            resolved_portal_accesses: HashMap::new(),
             attempted_action: None,
         };
         let mut results = Vec::with_capacity(definition.operations.len());
