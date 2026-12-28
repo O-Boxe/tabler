@@ -14,6 +14,7 @@ use crate::{
     pdf::{document_service::PdfDocumentService, projection_mapping_service::PdfProjectionMappingService},
     navigation::service::NavigationService,
     portal_access::{repository::SeaOrmPortalAccessRepository, service::PortalAccessService},
+    dashboard::services::{sheet::DashboardSheetService, row::DashboardRowService, widget::DashboardWidgetService},
     error::AppError,
     modules::{
         dto::ModuleDefinitionDto,
@@ -100,6 +101,9 @@ pub struct ModuleImportService<I, R> {
     pdf_projection_mapping_service: PdfProjectionMappingService,
     navigation_service: NavigationService,
     portal_access_service: PortalAccessService<SeaOrmPortalAccessRepository>,
+    dashboard_sheet_service: DashboardSheetService,
+    dashboard_row_service: DashboardRowService,
+    dashboard_widget_service: DashboardWidgetService,
 }
 
 impl<I, R> ModuleImportService<I, R>
@@ -116,6 +120,9 @@ where
         pdf_projection_mapping_service: PdfProjectionMappingService,
         navigation_service: NavigationService,
         portal_access_service: PortalAccessService<SeaOrmPortalAccessRepository>,
+        dashboard_sheet_service: DashboardSheetService,
+        dashboard_row_service: DashboardRowService,
+        dashboard_widget_service: DashboardWidgetService,
     ) -> Self {
         Self {
             import_repository,
@@ -126,6 +133,9 @@ where
             pdf_projection_mapping_service,
             navigation_service,
             portal_access_service,
+            dashboard_sheet_service,
+            dashboard_row_service,
+            dashboard_widget_service,
         }
     }
 
@@ -169,6 +179,8 @@ where
             table_indexes: HashMap::new(),
             pdf_indexes: HashMap::new(),
             navigation_group_indexes: HashMap::new(),
+            dashboard_sheet_indexes: HashMap::new(),
+            dashboard_row_indexes: HashMap::new(),
             state: ImportContext::new(),
         };
 
@@ -196,6 +208,9 @@ where
             pdf_projection_mapping_service: &self.pdf_projection_mapping_service,
             navigation_service: &self.navigation_service,
             portal_access_service: &self.portal_access_service,
+            dashboard_sheet_service: &self.dashboard_sheet_service,
+            dashboard_row_service: &self.dashboard_row_service,
+            dashboard_widget_service: &self.dashboard_widget_service,
             transaction: &transaction,
         };
         let mut context = self::context::TestContext {
