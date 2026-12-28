@@ -3,7 +3,7 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set};
 use uuid::Uuid;
 
-use crate::entities::{module_imported_fields, module_imported_tables, module_imported_roles, module_imported_pdfs, module_imported_pdf_projection_mappings, module_imports};
+use crate::entities::{module_imported_fields, module_imported_tables, module_imported_roles, module_imported_pdfs, module_imported_pdf_projection_mappings, module_imported_navigation_assets, module_imports};
 use super::import::context::ImportMappings;
 
 #[async_trait]
@@ -145,6 +145,16 @@ impl ModuleImportRepository for SeaOrmModuleImportRepository {
             module_imported_pdf_projection_mappings::ActiveModel {
                 uuid: Set(Uuid::new_v4()), module_import_uuid: Set(import_uuid),
                 original_mapping_uuid: Set(*original_uuid), created_mapping_uuid: Set(*created_uuid),
+            }.insert(transaction).await?;
+        }
+
+        for (asset_type, original_uuid, created_uuid) in &mappings.navigation_assets {
+            module_imported_navigation_assets::ActiveModel {
+                uuid: Set(Uuid::new_v4()),
+                module_import_uuid: Set(import_uuid),
+                asset_type: Set(asset_type.clone()),
+                original_uuid: Set(*original_uuid),
+                created_uuid: Set(*created_uuid),
             }.insert(transaction).await?;
         }
 
