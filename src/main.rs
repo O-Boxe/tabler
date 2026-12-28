@@ -113,6 +113,7 @@ async fn main() {
 
     let state = AppState {
         pdf_document_service,
+        pdf_projection_mapping_service,
         navigation_service,
         pdf_service: pdf::service::PdfService::new(),
         module_import_service,
