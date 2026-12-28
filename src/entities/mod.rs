@@ -18,6 +18,7 @@ pub mod module_imported_roles;
 pub mod module_imported_pdfs;
 pub mod module_imported_pdf_projection_mappings;
 pub mod module_imported_navigation_assets;
+pub mod module_imported_portal_accesses;
 pub mod module_imported_tables;
 pub mod module_imports;
 pub mod navigation_group_custom_tables;
