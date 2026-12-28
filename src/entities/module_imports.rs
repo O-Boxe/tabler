@@ -26,22 +26,15 @@ pub enum Relation {
     ModuleImportedPdfs,
     #[sea_orm(has_many = "super::module_imported_pdf_projection_mappings::Entity")]
     ModuleImportedPdfProjectionMappings,
+    #[sea_orm(has_many = "super::module_imported_navigation_assets::Entity")]
+    ModuleImportedNavigationAssets,
 }
 
-impl Related<super::module_imported_fields::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ModuleImportedFields.def()
-    }
-}
-
-impl Related<super::module_imported_tables::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::ModuleImportedTables.def()
-    }
-}
-
+impl Related<super::module_imported_fields::Entity> for Entity { fn to() -> RelationDef { Relation::ModuleImportedFields.def() } }
+impl Related<super::module_imported_tables::Entity> for Entity { fn to() -> RelationDef { Relation::ModuleImportedTables.def() } }
 impl Related<super::module_imported_roles::Entity> for Entity { fn to() -> RelationDef { Relation::ModuleImportedRoles.def() } }
 impl Related<super::module_imported_pdfs::Entity> for Entity { fn to() -> RelationDef { Relation::ModuleImportedPdfs.def() } }
 impl Related<super::module_imported_pdf_projection_mappings::Entity> for Entity { fn to() -> RelationDef { Relation::ModuleImportedPdfProjectionMappings.def() } }
+impl Related<super::module_imported_navigation_assets::Entity> for Entity { fn to() -> RelationDef { Relation::ModuleImportedNavigationAssets.def() } }
 
 impl ActiveModelBehavior for ActiveModel {}
