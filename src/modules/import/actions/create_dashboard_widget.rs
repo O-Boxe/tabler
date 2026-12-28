@@ -16,10 +16,15 @@ impl ImportAction for CreateDashboardWidget {
 
     async fn preview(&self, context: &mut PreviewContext<'_>, index: usize) -> Result<(), AppError> {
         if self.0.ignore { return Ok(()); }
+        if context.dashboard_widget_indexes.contains_key(&self.0.uuid) {
+            return Err(procedure_error(index, "dashboard widget is declared more than once"));
+        }
         if !context.dashboard_row_indexes.contains_key(&self.0.row_uuid) {
             return Err(procedure_error(index, "dashboard widget references a row that must be declared first"));
         }
         if self.0.name.trim().is_empty() { return Err(procedure_error(index, "dashboard widget name is required")); }
+        let position = context.dashboard_widget_indexes.len();
+        context.dashboard_widget_indexes.insert(self.0.uuid, position);
         Ok(())
     }
 
