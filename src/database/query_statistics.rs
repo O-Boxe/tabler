@@ -149,7 +149,25 @@ impl QueryStatisticsService {
 
         let duration_us = measurement.started_at.elapsed().as_micros().min(i64::MAX as u128) as i64;
         let returned_rows = returned_rows.min(i64::MAX as u64) as i64;
-        let fields = serde_json::to_value(measurement.fields.into_iter().collect::<Vec<_>>())
+        // Always acquire conflicting row locks in the same order across concurrent
+        // measurements. HashSet iteration order is intentionally unspecified.
+        let mut usages = measurement.fields.into_iter().collect::<Vec<_>>();
+        usages.sort_by(|a, b| {
+            (
+                a.query_table_uuid,
+                a.field_uuid,
+                &a.filter_type,
+                a.depth,
+            )
+                .cmp(&(
+                    b.query_table_uuid,
+                    b.field_uuid,
+                    &b.filter_type,
+                    b.depth,
+                ))
+        });
+
+        let fields = serde_json::to_value(usages)
             .map_err(|error| DbErr::Custom(format!("failed to serialize query statistics: {error}")))?;
 
         let statement = Statement::from_sql_and_values(
@@ -190,6 +208,11 @@ impl QueryStatisticsService {
                 filter_type TEXT,
                 depth INTEGER
             )
+            ORDER BY
+                usage.query_table_uuid,
+                usage.field_uuid,
+                usage.filter_type,
+                usage.depth
             ON CONFLICT (query_table_uuid, field_uuid, filter_type, depth)
             DO UPDATE SET
                 execution_count = query_field_statistics.execution_count + 1,
