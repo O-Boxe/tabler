@@ -602,7 +602,7 @@ where
             ))
             .await
             .map_err(AppError::from)?;
-        let affected_rows = result.rows_affected;
+        let affected_rows = result.rows_affected();
         transaction.commit().await.map_err(AppError::from)?;
         if let Err(error) = self.write_statistics_service.end(measurement, affected_rows).await {
             eprintln!("failed to persist write statistics: {error}");
@@ -661,7 +661,7 @@ where
             ))
             .await
             .map_err(AppError::from)?;
-        let affected_rows = result.rows_affected;
+        let affected_rows = result.rows_affected();
         if field_type == FieldType::RelationMultiple {
             delete_relation_multiple_links_for_fields(
                 &transaction,
