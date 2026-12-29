@@ -602,16 +602,16 @@ mod tests {
 
     #[test]
     fn literal_default_values_are_validated_using_the_field_type() {
-        assert!(FieldType::Text.validate_props(&serde_json::json!({
+        assert!(FieldType::Text.validate_default_value_props(&serde_json::json!({
             "default_value": "hello"
         })).is_ok());
-        assert!(FieldType::Number.validate_props(&serde_json::json!({
+        assert!(FieldType::Number.validate_default_value_props(&serde_json::json!({
             "default_value": 12
         })).is_ok());
-        assert!(FieldType::Boolean.validate_props(&serde_json::json!({
+        assert!(FieldType::Boolean.validate_default_value_props(&serde_json::json!({
             "default_value": false
         })).is_ok());
-        assert!(FieldType::Number.validate_props(&serde_json::json!({
+        assert!(FieldType::Number.validate_default_value_props(&serde_json::json!({
             "default_value": "12"
         })).is_err());
     }
@@ -622,27 +622,27 @@ mod tests {
             "default_value": "hello",
             "constant_default_value": "550e8400-e29b-41d4-a716-446655440000"
         });
-        assert!(FieldType::Text.validate_props(&props).is_err());
+        assert!(FieldType::Text.validate_default_value_props(&props).is_err());
     }
 
     #[test]
     fn constant_default_value_must_be_a_valid_uuid() {
-        assert!(FieldType::Text.validate_props(&serde_json::json!({
+        assert!(FieldType::Text.validate_default_value_props(&serde_json::json!({
             "constant_default_value": "550e8400-e29b-41d4-a716-446655440000"
         })).is_ok());
-        assert!(FieldType::Text.validate_props(&serde_json::json!({
+        assert!(FieldType::Text.validate_default_value_props(&serde_json::json!({
             "constant_default_value": "not-a-uuid"
         })).is_err());
     }
 
     #[test]
     fn generated_fields_reject_default_values() {
-        assert!(FieldType::Id.validate_props(&serde_json::json!({
+        assert!(FieldType::Id.validate_default_value_props(&serde_json::json!({
             "default_value": 42
         })).is_err());
-        assert!(FieldType::CreatedAt.validate_props(&serde_json::json!({
+        assert!(FieldType::CreatedAt.validate_default_value_props(&serde_json::json!({
             "constant_default_value": "550e8400-e29b-41d4-a716-446655440000"
-        })).is_ok());
+        })).is_err());
     }
 
     #[test]
