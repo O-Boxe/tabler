@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::FieldTypeDefinition;
-use crate::custom_tables::field_type::{FieldFilterOperator, FieldTypeError};
+use crate::custom_tables::field_type::{FieldType, FieldFilterOperator, FieldTypeError};
 
 #[derive(Debug, Default)]
 pub struct RelationFieldType;
@@ -50,6 +50,8 @@ impl FieldTypeDefinition for RelationFieldType {
                 "relation table_uuid must be a string".to_string(),
             ));
         }
+
+        FieldType::Relation.validate_default_value_props(props)?;
 
         Ok(())
     }
