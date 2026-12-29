@@ -2,6 +2,7 @@ use sea_orm::DatabaseConnection;
 use crate::pdf::service::PdfService;
 
 use crate::database::query_statistics::QueryStatisticsService;
+use crate::database::write_statistics::WriteStatisticsService;
 
 use crate::modules::{import::ModuleImportService, import_repository::SeaOrmModuleImportRepository};
 use crate::navigation::{repository::NavigationRepository, service::NavigationService};
@@ -35,6 +36,7 @@ pub struct AppState {
     pub module_import_service: ModuleImportService<SeaOrmModuleImportRepository, SeaOrmCustomTableRepository>,
     pub db: DatabaseConnection,
     pub query_statistics_service: QueryStatisticsService,
+    pub write_statistics_service: WriteStatisticsService,
     pub constant_service: ConstantService,
     pub auth: AuthService<SeaOrmAuthRepository>,
     pub portal_auth_service: PortalAuthService<SeaOrmAuthRepository>,
