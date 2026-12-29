@@ -5,6 +5,6 @@ use crate::custom_tables::field_type::FieldType;
 
 pub fn validate_props(config: &Value, fields: &[custom_table_fields::Model]) -> Result<(), AppError> {
     validate_object(config, "kanban")?;
-    validate_optional_field(config, "field_uuid", &[FieldType::Select], fields)?;
+    validate_optional_field(config, "select_field", &[FieldType::Select], fields)?;
     Ok(())
 }
