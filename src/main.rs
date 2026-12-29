@@ -59,6 +59,7 @@ async fn main() {
     println!("✅ Connected to PostgreSQL");
 
     let query_statistics_service = QueryStatisticsService::new(db.clone());
+    let write_statistics_service = WriteStatisticsService::new(db.clone());
 
     let user_repository = SeaOrmUserRepository::new(db.clone());
     let user_service = UserService::new(user_repository);
@@ -127,6 +128,7 @@ async fn main() {
         constant_service: constants::service::ConstantService::new(constants::repository::ConstantRepository::new(db.clone())),
         db,
         query_statistics_service,
+        write_statistics_service,
         auth,
         portal_auth_service,
         user_service,
