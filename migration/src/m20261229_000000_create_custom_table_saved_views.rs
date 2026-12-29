@@ -35,6 +35,17 @@ impl MigrationTrait for Migration {
                 .table(CustomTableSavedViews::Table)
                 .col(CustomTableSavedViews::TableUuid)
                 .to_owned(),
+        ).await?;
+
+        manager.create_index(
+            Index::create()
+                .if_not_exists()
+                .name("uq_custom_table_saved_views_table_name")
+                .table(CustomTableSavedViews::Table)
+                .col(CustomTableSavedViews::TableUuid)
+                .col(CustomTableSavedViews::Name)
+                .unique()
+                .to_owned(),
         ).await
     }
 
