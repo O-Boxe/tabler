@@ -1878,6 +1878,11 @@ fn add_all_field_usage(
     operation: &str,
 ) {
     for field in fields {
+        // L'identifiant est généré par la base et n'est jamais modifié par ces opérations.
+        // Il peut servir de prédicat, mais ne doit pas être comptabilisé comme une écriture.
+        if field.normalized_name == "id" {
+            continue;
+        }
         measurement.add_field(table_uuid, field.uuid, operation, "written");
     }
 }
