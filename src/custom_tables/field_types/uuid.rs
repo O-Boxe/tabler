@@ -2,7 +2,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::FieldTypeDefinition;
-use crate::custom_tables::field_type::{FieldFilterOperator, FieldTypeError};
+use crate::custom_tables::field_type::{FieldType, FieldFilterOperator, FieldTypeError};
 
 #[derive(Debug, Default)]
 pub struct UuidFieldType;
@@ -16,7 +16,9 @@ impl FieldTypeDefinition for UuidFieldType {
         uuid::Uuid::parse_str(raw.trim()).map(|id| Value::String(id.to_string())).map_err(|_| FieldTypeError::InvalidProps(format!("'{}' is not a valid UUID", raw)))
     }
 
-    fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {
+    fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
+        FieldType::Uuid.validate_default_value_props(props)?;
+
         Ok(())
     }
 
