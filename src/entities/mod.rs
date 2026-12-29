@@ -6,6 +6,7 @@ pub mod constant_groups;
 pub mod constants;
 pub mod custom_table_fields;
 pub mod custom_table_views;
+pub mod custom_table_saved_views;
 pub mod custom_tables;
 pub mod dashboard_calculations;
 pub mod dashboard_rows;
