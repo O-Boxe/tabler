@@ -589,16 +589,22 @@ where
             .repository
             .list_fields_by_table_uuid(table_uuid)
             .await?;
+        let mut measurement = self.write_statistics_service.start();
+        add_all_field_usage(&mut measurement, table_uuid, &fields, "delete");
         let transaction = self.repository.db().begin().await?;
         delete_relation_multiple_links_for_fields(&transaction, &fields, None).await?;
-        transaction
+        let result = transaction
             .execute(Statement::from_string(
                 DatabaseBackend::Postgres,
                 format!("DELETE FROM {safe_table_name}"),
             ))
             .await
             .map_err(AppError::from)?;
+        let affected_rows = result.rows_affected;
         transaction.commit().await.map_err(AppError::from)?;
+        if let Err(error) = self.write_statistics_service.end(measurement, affected_rows).await {
+            eprintln!("failed to persist write statistics: {error}");
+        }
 
         Ok(())
     }
@@ -643,14 +649,17 @@ where
 
         let safe_table_name = sanitize_sql_identifier(&format!("custom_table_{}", table.slug));
         let safe_column_name = sanitize_sql_identifier(&field.normalized_name);
+        let mut measurement = self.write_statistics_service.start();
+        measurement.add_field(table_uuid, field.uuid, "update", "written");
         let transaction = self.repository.db().begin().await?;
-        transaction
+        let result = transaction
             .execute(Statement::from_string(
                 DatabaseBackend::Postgres,
                 format!("UPDATE {safe_table_name} SET {safe_column_name} = NULL"),
             ))
             .await
             .map_err(AppError::from)?;
+        let affected_rows = result.rows_affected;
         if field_type == FieldType::RelationMultiple {
             delete_relation_multiple_links_for_fields(
                 &transaction,
@@ -660,6 +669,9 @@ where
             .await?;
         }
         transaction.commit().await.map_err(AppError::from)?;
+        if let Err(error) = self.write_statistics_service.end(measurement, affected_rows).await {
+            eprintln!("failed to persist write statistics: {error}");
+        }
 
         Ok(())
     }
@@ -1686,6 +1698,7 @@ where
     ) -> Result<(), AppError> {
         let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
         let mut measurement = self.write_statistics_service.start();
+        add_all_field_usage(&mut measurement, table_uuid, &fields, "delete");
         add_id_predicate_field(&mut measurement, table_uuid, &fields, "delete");
         let transaction = self.repository.db().begin().await?;
         let result: Result<(), AppError> = async {
@@ -1853,6 +1866,17 @@ fn add_payload_write_fields(
         if values.contains_key(&field.normalized_name) || values.contains_key(&field.name) {
             measurement.add_field(table_uuid, field.uuid, operation, "written");
         }
+    }
+}
+
+fn add_all_field_usage(
+    measurement: &mut WriteMeasurement,
+    table_uuid: Uuid,
+    fields: &[custom_table_fields::Model],
+    operation: &str,
+) {
+    for field in fields {
+        measurement.add_field(table_uuid, field.uuid, operation, "written");
     }
 }
 
