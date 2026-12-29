@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::FieldTypeDefinition;
-use crate::custom_tables::field_type::FieldTypeError;
+use crate::custom_tables::field_type::{FieldType, FieldTypeError};
 
 #[derive(Debug, Default)]
 pub struct JsonFieldType;
