@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::FieldTypeDefinition;
-use crate::custom_tables::field_type::{FieldFilterOperator, FieldTypeError};
+use crate::custom_tables::field_type::{FieldType, FieldFilterOperator, FieldTypeError};
 
 #[derive(Debug, Default)]
 pub struct TextFieldType;
@@ -71,6 +71,8 @@ impl FieldTypeDefinition for TextFieldType {
                 ));
             }
         }
+
+        FieldType::Text.validate_default_value_props(props)?;
 
         Ok(())
     }
