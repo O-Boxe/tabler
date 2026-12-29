@@ -301,7 +301,67 @@ impl FieldType {
     }
 
     pub fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
-        definition_for(*self).validate_props(props)
+        let definition = definition_for(*self);
+        definition.validate_props(props)?;
+
+        let default_value = props.get("default_value").filter(|value| !value.is_null());
+        let constant_default_value = props
+            .get("constant_default_value")
+            .filter(|value| !value.is_null());
+
+        if default_value.is_some() && constant_default_value.is_some() {
+            return Err(FieldTypeError::InvalidProps(
+                "default_value and constant_default_value are mutually exclusive".to_string(),
+            ));
+        }
+
+        if let Some(constant_uuid) = constant_default_value {
+            let constant_uuid = constant_uuid.as_str().ok_or_else(|| {
+                FieldTypeError::InvalidProps(
+                    "constant_default_value must be a UUID string".to_string(),
+                )
+            })?;
+            Uuid::parse_str(constant_uuid).map_err(|_| {
+                FieldTypeError::InvalidProps(
+                    "constant_default_value must be a valid UUID".to_string(),
+                )
+            })?;
+        }
+
+        if let Some(default_value) = default_value {
+            if !self.supports_default_value() {
+                return Err(FieldTypeError::InvalidProps(format!(
+                    "field type '{}' does not support default values",
+                    self.as_str()
+                )));
+            }
+
+            definition.validate_value(default_value, props).map_err(|error| {
+                FieldTypeError::InvalidProps(format!("invalid default_value: {error}"))
+            })?;
+        }
+
+        Ok(())
+    }
+
+    /// Whether this field type accepts a literal or constant-backed default.
+    pub fn supports_default_value(&self) -> bool {
+        matches!(
+            self,
+            Self::Text
+                | Self::Number
+                | Self::Decimal
+                | Self::Boolean
+                | Self::Date
+                | Self::DateTime
+                | Self::Select
+                | Self::MultiSelect
+                | Self::Json
+                | Self::Relation
+                | Self::RelationMultiple
+                | Self::Uuid
+                | Self::Role
+        )
     }
 
     pub fn validate_value(&self, value: &Value, props: &Value) -> Result<(), FieldTypeError> {
@@ -496,7 +556,7 @@ impl FieldTypeLifecycle for FieldType {
     }
 
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
-        self.validate_props(props)
+        FieldType::validate_props(self, props)
     }
 }
 
@@ -524,6 +584,51 @@ impl std::error::Error for FieldTypeError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn literal_default_values_are_validated_using_the_field_type() {
+        assert!(FieldType::Text.validate_props(&serde_json::json!({
+            "default_value": "hello"
+        })).is_ok());
+        assert!(FieldType::Number.validate_props(&serde_json::json!({
+            "default_value": 12
+        })).is_ok());
+        assert!(FieldType::Boolean.validate_props(&serde_json::json!({
+            "default_value": false
+        })).is_ok());
+        assert!(FieldType::Number.validate_props(&serde_json::json!({
+            "default_value": "12"
+        })).is_err());
+    }
+
+    #[test]
+    fn default_value_and_constant_default_value_are_mutually_exclusive() {
+        let props = serde_json::json!({
+            "default_value": "hello",
+            "constant_default_value": "550e8400-e29b-41d4-a716-446655440000"
+        });
+        assert!(FieldType::Text.validate_props(&props).is_err());
+    }
+
+    #[test]
+    fn constant_default_value_must_be_a_valid_uuid() {
+        assert!(FieldType::Text.validate_props(&serde_json::json!({
+            "constant_default_value": "550e8400-e29b-41d4-a716-446655440000"
+        })).is_ok());
+        assert!(FieldType::Text.validate_props(&serde_json::json!({
+            "constant_default_value": "not-a-uuid"
+        })).is_err());
+    }
+
+    #[test]
+    fn generated_fields_reject_default_values() {
+        assert!(FieldType::Id.validate_props(&serde_json::json!({
+            "default_value": 42
+        })).is_err());
+        assert!(FieldType::CreatedAt.validate_props(&serde_json::json!({
+            "constant_default_value": "550e8400-e29b-41d4-a716-446655440000"
+        })).is_ok());
+    }
 
     #[test]
     fn id_field_type_is_registered_as_bigint() {
