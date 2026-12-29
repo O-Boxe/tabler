@@ -28,6 +28,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
     database::query_statistics::QueryStatisticsService,
+    database::write_statistics::WriteStatisticsService,
     modules::{import::ModuleImportService, import_repository::SeaOrmModuleImportRepository},
     navigation::{repository::NavigationRepository, service::NavigationService},
     auth::{repository::SeaOrmAuthRepository, service::AuthService, token::TokenService},
