@@ -1,7 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
     str::FromStr,
-    time::Instant,
 };
 
 use sea_orm::{
@@ -16,7 +15,10 @@ use crate::{
         field_types::resolve_field_definition,
         repository::CustomTableRepository,
     },
-    database::{query_statistics::QueryStatisticsService, write_statistics::{WriteMeasurement, WriteStatisticsService}},
+    database::{
+        query_statistics::QueryStatisticsService,
+        write_statistics::{WriteMeasurement, WriteStatisticsService},
+    },
     entities::{constants, custom_table_fields},
     error::AppError,
 };
