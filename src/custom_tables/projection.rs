@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
+    constants::service::ConstantService,
     custom_tables::{
         field_type::FieldType,
         records::CustomTableRecordService,
@@ -25,14 +26,19 @@ use crate::{
 pub struct RecordProjectionService<R> {
     repository: R,
     records: CustomTableRecordService<R>,
+    constants: ConstantService,
 }
 
 impl<R> RecordProjectionService<R>
 where
     R: CustomTableRepository + Clone + Sync,
 {
-    pub fn new(repository: R, records: CustomTableRecordService<R>) -> Self {
-        Self { repository, records }
+    pub fn new(
+        repository: R,
+        records: CustomTableRecordService<R>,
+        constants: ConstantService,
+    ) -> Self {
+        Self { repository, records, constants }
     }
 
     pub async fn project(
@@ -201,6 +207,12 @@ where
                 ));
             }
 
+            // Constant bindings are terminal selectors and must be resolved by
+            // ConstantService, never interpreted as custom-table field paths.
+            if let Some(identifier) = path.strip_prefix("bind:") {
+                return self.constants.resolve_binding(identifier).await;
+            }
+
             let (identifier, remainder) = path.split_once('.')
                 .map(|(first, rest)| (first, Some(rest)))
                 .unwrap_or((path, None));
@@ -281,7 +293,8 @@ fn resolve_field_identifier<'a>(
 fn first_relation_segment(configuration: &Value) -> Result<String, AppError> {
     fn find(value: &Value) -> Option<String> {
         match value {
-            Value::String(path) => path.split_once('.').map(|(first, _)| first.to_string()),
+            Value::String(path) if !path.starts_with("bind:") => path.split_once('.').map(|(first, _)| first.to_string()),
+            Value::String(_) => None,
             Value::Object(object) => object.values().find_map(find),
             _ => None,
         }
@@ -296,6 +309,7 @@ fn first_relation_segment(configuration: &Value) -> Result<String, AppError> {
 
 fn strip_relation_prefix(configuration: &Value, prefix: &str) -> Result<Value, AppError> {
     match configuration {
+        Value::String(path) if path.starts_with("bind:") => Ok(Value::String(path.clone())),
         Value::String(path) => {
             let (relation, remainder) = path.split_once('.').ok_or_else(|| {
                 AppError::Validation(format!(
