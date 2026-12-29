@@ -446,7 +446,11 @@ pub async fn project_custom_table_record(
         repository.clone(),
         state.query_statistics_service.clone(),
     );
-    let projection_service = RecordProjectionService::new(repository, records);
+    let projection_service = RecordProjectionService::new(
+        repository,
+        records,
+        state.constant_service.clone(),
+    );
 
     let projected = projection_service
         .project(table_uuid, record_id, payload.configuration, role_filter)
