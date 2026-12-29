@@ -4,7 +4,7 @@ use uuid::Uuid;
 use crate::{entities::custom_table_saved_views, error::AppError, state::AppState};
 
 #[derive(Deserialize)]
-pub struct CreateSavedViewRequest { pub view_type: String, pub name: String, #[serde(default)] pub config: serde_json::Value }
+pub struct CreateSavedViewRequest { pub view_type: String, pub name: String, pub config: serde_json::Value }
 
 #[derive(Deserialize, Default)]
 pub struct UpdateSavedViewRequest { pub view_type: Option<String>, pub name: Option<String>, pub config: Option<serde_json::Value> }
