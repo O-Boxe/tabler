@@ -27,7 +27,9 @@ impl FieldTypeDefinition for JsonFieldType {
         })
     }
 
-    fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {
+    fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
+        FieldType::Json.validate_default_value_props(props)?;
+
         Ok(())
     }
 
