@@ -7,6 +7,7 @@ use crate::constants::handler::{
     create_constant, create_group, delete_constant, delete_group, get_constants, get_groups,
     set_values, update_props,
 };
+use crate::custom_tables::saved_views_handler::{list_saved_views, get_saved_view, create_saved_view, update_saved_view, delete_saved_view};
 use crate::custom_tables::handler::{
     clear_custom_field_values, clear_custom_table_records, create_custom_field, duplicate_custom_table,
     get_custom_table_filter_statistics,
@@ -160,6 +161,14 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route(
             "/custom-tables/{uuid}/relation-metadata",
             put(update_custom_table_relation_metadata),
+        )
+        .route(
+            "/custom-tables/{table_uuid}/saved-views",
+            get(list_saved_views).post(create_saved_view),
+        )
+        .route(
+            "/custom-tables/{table_uuid}/saved-views/{uuid}",
+            get(get_saved_view).put(update_saved_view).delete(delete_saved_view),
         )
         .route(
             "/custom-tables/{table_uuid}/views",
