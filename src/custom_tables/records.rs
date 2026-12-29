@@ -33,10 +33,11 @@ where
     R: CustomTableRepository,
 {
     pub fn new(repository: R, query_statistics_service: QueryStatisticsService) -> Self {
+        let write_statistics_service = WriteStatisticsService::new(repository.db().clone());
         Self {
             repository,
-            write_statistics_service: WriteStatisticsService::new(repository.db().clone()),
             query_statistics_service,
+            write_statistics_service,
         }
     }
 
@@ -1075,6 +1076,9 @@ where
         payload: serde_json::Value,
         role_filter: Option<Value>,
     ) -> Result<CustomTableRecordResponse, AppError> {
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let mut measurement = self.write_statistics_service.start();
+        add_payload_write_fields(&mut measurement, table_uuid, &fields, &payload, "insert");
         let transaction = self.repository.db().begin().await?;
         let result: Result<CustomTableRecordResponse, AppError> = async {
             let record = self
@@ -1096,6 +1100,9 @@ where
         match result {
             Ok(record) => {
                 transaction.commit().await.map_err(AppError::from)?;
+                if let Err(error) = self.write_statistics_service.end(measurement, 1).await {
+                    eprintln!("failed to persist write statistics: {error}");
+                }
                 Ok(record)
             }
             Err(error) => {
@@ -1420,6 +1427,10 @@ where
         payload: serde_json::Value,
         role_filter: Option<Value>,
     ) -> Result<CustomTableRecordResponse, AppError> {
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let mut measurement = self.write_statistics_service.start();
+        add_payload_write_fields(&mut measurement, table_uuid, &fields, &payload, "update");
+        add_id_predicate_field(&mut measurement, table_uuid, &fields, "update");
         let transaction = self.repository.db().begin().await?;
         let result: Result<CustomTableRecordResponse, AppError> = async {
             self.ensure_record_matches_filter(
@@ -1451,6 +1462,9 @@ where
         match result {
             Ok(record) => {
                 transaction.commit().await.map_err(AppError::from)?;
+                if let Err(error) = self.write_statistics_service.end(measurement, 1).await {
+                    eprintln!("failed to persist write statistics: {error}");
+                }
                 Ok(record)
             }
             Err(error) => {
@@ -1670,6 +1684,9 @@ where
         record_id: String,
         role_filter: Option<Value>,
     ) -> Result<(), AppError> {
+        let fields = self.repository.list_fields_by_table_uuid(table_uuid).await?;
+        let mut measurement = self.write_statistics_service.start();
+        add_id_predicate_field(&mut measurement, table_uuid, &fields, "delete");
         let transaction = self.repository.db().begin().await?;
         let result: Result<(), AppError> = async {
             self.ensure_record_matches_filter(
@@ -1694,6 +1711,9 @@ where
         match result {
             Ok(()) => {
                 transaction.commit().await.map_err(AppError::from)?;
+                if let Err(error) = self.write_statistics_service.end(measurement, 1).await {
+                    eprintln!("failed to persist write statistics: {error}");
+                }
                 Ok(())
             }
             Err(error) => {
@@ -1812,6 +1832,38 @@ where
         }
 
         Ok(())
+    }
+}
+
+fn add_payload_write_fields(
+    measurement: &mut WriteMeasurement,
+    table_uuid: Uuid,
+    fields: &[custom_table_fields::Model],
+    payload: &Value,
+    operation: &str,
+) {
+    let Some(values) = payload.as_object() else {
+        return;
+    };
+
+    for field in fields {
+        if field.normalized_name == "id" {
+            continue;
+        }
+        if values.contains_key(&field.normalized_name) || values.contains_key(&field.name) {
+            measurement.add_field(table_uuid, field.uuid, operation, "written");
+        }
+    }
+}
+
+fn add_id_predicate_field(
+    measurement: &mut WriteMeasurement,
+    table_uuid: Uuid,
+    fields: &[custom_table_fields::Model],
+    operation: &str,
+) {
+    if let Some(field) = fields.iter().find(|field| field.normalized_name == "id") {
+        measurement.add_field(table_uuid, field.uuid, operation, "predicate");
     }
 }
 
