@@ -161,6 +161,10 @@ impl WriteStatisticsService {
             LEFT JOIN custom_table_fields AS fields
                 ON fields.uuid = statistics.field_uuid
             WHERE statistics.table_uuid = $1
+              AND NOT (
+                  fields.normalized_name = 'id'
+                  AND statistics.usage_type = 'written'
+              )
             ORDER BY statistics.execution_count DESC, statistics.total_duration_us DESC
             "#,
             [table_uuid.into()],
