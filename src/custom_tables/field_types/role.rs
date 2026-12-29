@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::FieldTypeDefinition;
-use crate::custom_tables::field_type::{FieldFilterOperator, FieldTypeError};
+use crate::custom_tables::field_type::{FieldType, FieldFilterOperator, FieldTypeError};
 
 #[derive(Debug, Default)]
 pub struct RoleFieldType;
@@ -17,7 +17,9 @@ impl FieldTypeDefinition for RoleFieldType {
         Ok(Value::String(raw.trim().to_string()))
     }
 
-    fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {
+    fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
+        FieldType::Role.validate_default_value_props(props)?;
+
         Ok(())
     }
 
