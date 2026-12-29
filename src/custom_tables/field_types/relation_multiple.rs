@@ -4,7 +4,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::FieldTypeDefinition;
-use crate::custom_tables::field_type::{FieldFilterOperator, FieldTypeError};
+use crate::custom_tables::field_type::{FieldType, FieldFilterOperator, FieldTypeError};
 
 #[derive(Debug, Default)]
 pub struct RelationMultipleFieldType;
@@ -169,6 +169,8 @@ impl FieldTypeDefinition for RelationMultipleFieldType {
                 }
             }
         }
+
+        FieldType::RelationMultiple.validate_default_value_props(props)?;
 
         Ok(())
     }
