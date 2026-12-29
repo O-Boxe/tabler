@@ -24,6 +24,7 @@ Installez les outils suivants :
 
 - **Rust** et Cargo (toolchain stable ; Rust 1.85 ou supérieur est requis par
   le projet de migrations).
+- **SeaORM CLI** pour exécuter les migrations.
 - **Docker** avec le plugin **Docker Compose**.
 - **Git**.
 
@@ -34,6 +35,13 @@ rustc --version
 cargo --version
 docker --version
 docker compose version
+sea-orm-cli --version
+```
+
+Si SeaORM CLI n'est pas encore installé :
+
+```bash
+cargo install sea-orm-cli
 ```
 
 ### 1. Cloner le dépôt
@@ -95,20 +103,27 @@ Le fichier `.env` est ignoré par Git : ne commitez jamais vos secrets.
 
 ### 4. Appliquer les migrations
 
-Depuis la racine du dépôt, exécutez les migrations SeaORM :
+Depuis la racine du dépôt, avec le fichier `.env` configuré, exécutez :
 
 ```bash
-cargo run --manifest-path migration/Cargo.toml -- up
+sea-orm-cli migrate up
 ```
 
-Cette commande crée ou met à jour le schéma commun utilisé par l'API. Elle doit
-être exécutée avant le premier lancement du serveur, puis à nouveau après avoir
-récupéré des changements qui ajoutent des migrations.
+SeaORM CLI utilise le projet de migrations situé dans `./migration` et applique
+les migrations en attente à la base indiquée par `DATABASE_URL`. Cette commande
+doit être exécutée avant le premier lancement du serveur, puis à nouveau après
+avoir récupéré des changements qui ajoutent des migrations.
 
 Pour consulter l'état des migrations :
 
 ```bash
-cargo run --manifest-path migration/Cargo.toml -- status
+sea-orm-cli migrate status
+```
+
+Pour créer une nouvelle migration :
+
+```bash
+sea-orm-cli migrate generate nom_de_la_migration
 ```
 
 ### 5. Lancer l'API Rust
