@@ -40,6 +40,7 @@ use crate::{
         repository::SeaOrmCustomTableRepository,
         service::CustomTableService,
         views::CustomTableViewService,
+        saved_views::CustomTableSavedViewService,
     },
     portal_access::{repository::SeaOrmPortalAccessRepository, service::PortalAccessService},
     roles::{repository::SeaOrmRoleRepository, service::RoleService},
@@ -108,6 +109,8 @@ async fn main() {
     let export_service = ExportService::new(custom_table_repository.clone(), custom_table_record_service.clone());
     let custom_table_view_service =
         CustomTableViewService::new(custom_table_repository.clone());
+    let custom_table_saved_view_service =
+        CustomTableSavedViewService::new(custom_table_repository.clone());
 
     let repository = SeaOrmAuthRepository::new(db.clone());
     let jwt_secret = std::env::var("JWT_SECRET").expect("JWT_SECRET must be set");
@@ -133,6 +136,7 @@ async fn main() {
         import_service,
         export_service,
         custom_table_view_service,
+        custom_table_saved_view_service,
         dashboard_sheet_service,
         dashboard_row_service,
         dashboard_search_service,
