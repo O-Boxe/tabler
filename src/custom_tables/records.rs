@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     str::FromStr,
+    time::Instant,
 };
 
 use sea_orm::{
@@ -15,7 +16,7 @@ use crate::{
         field_types::resolve_field_definition,
         repository::CustomTableRepository,
     },
-    database::query_statistics::QueryStatisticsService,
+    database::{query_statistics::QueryStatisticsService, write_statistics::{WriteMeasurement, WriteStatisticsService}},
     entities::{constants, custom_table_fields},
     error::AppError,
 };
@@ -24,6 +25,7 @@ use crate::{
 pub struct CustomTableRecordService<R> {
     repository: R,
     query_statistics_service: QueryStatisticsService,
+    write_statistics_service: WriteStatisticsService,
 }
 
 impl<R> CustomTableRecordService<R>
@@ -33,6 +35,7 @@ where
     pub fn new(repository: R, query_statistics_service: QueryStatisticsService) -> Self {
         Self {
             repository,
+            write_statistics_service: WriteStatisticsService::new(repository.db().clone()),
             query_statistics_service,
         }
     }
