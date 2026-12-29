@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::FieldTypeDefinition;
-use crate::custom_tables::field_type::{FieldFilterOperator, FieldTypeError};
+use crate::custom_tables::field_type::{FieldType, FieldFilterOperator, FieldTypeError};
 
 #[derive(Debug, Default)]
 pub struct MultiSelectFieldType;
@@ -58,6 +58,8 @@ impl FieldTypeDefinition for MultiSelectFieldType {
                 ));
             }
         }
+
+        FieldType::MultiSelect.validate_default_value_props(props)?;
 
         Ok(())
     }
