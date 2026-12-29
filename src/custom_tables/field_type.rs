@@ -301,13 +301,27 @@ impl FieldType {
     }
 
     pub fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
-        let definition = definition_for(*self);
-        definition.validate_props(props)?;
+        definition_for(*self).validate_props(props)
+    }
 
+    /// Validates optional literal or constant-backed defaults for field types that opt in.
+    /// Call this from the field type's own validate_props implementation.
+    pub fn validate_default_value_props(&self, props: &Value) -> Result<(), FieldTypeError> {
         let default_value = props.get("default_value").filter(|value| !value.is_null());
         let constant_default_value = props
             .get("constant_default_value")
             .filter(|value| !value.is_null());
+
+        if default_value.is_none() && constant_default_value.is_none() {
+            return Ok(());
+        }
+
+        if !self.supports_default_value() {
+            return Err(FieldTypeError::InvalidProps(format!(
+                "field type '{}' does not support default values",
+                self.as_str()
+            )));
+        }
 
         if default_value.is_some() && constant_default_value.is_some() {
             return Err(FieldTypeError::InvalidProps(
@@ -329,16 +343,17 @@ impl FieldType {
         }
 
         if let Some(default_value) = default_value {
-            if !self.supports_default_value() {
-                return Err(FieldTypeError::InvalidProps(format!(
-                    "field type '{}' does not support default values",
-                    self.as_str()
-                )));
+            // Avoid re-entering this method through validate_value -> validate_props.
+            let mut value_props = props.clone();
+            if let Some(object) = value_props.as_object_mut() {
+                object.remove("default_value");
+                object.remove("constant_default_value");
             }
-
-            definition.validate_value(default_value, props).map_err(|error| {
-                FieldTypeError::InvalidProps(format!("invalid default_value: {error}"))
-            })?;
+            definition_for(*self)
+                .validate_value(default_value, &value_props)
+                .map_err(|error| {
+                    FieldTypeError::InvalidProps(format!("invalid default_value: {error}"))
+                })?;
         }
 
         Ok(())
