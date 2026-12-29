@@ -23,6 +23,16 @@ use crate::{
     state::AppState,
 };
 
+pub async fn get_custom_table_write_statistics(
+    State(state): State<AppState>,
+    Extension(_context): Extension<RequestContext>,
+    Path(table_uuid): Path<Uuid>,
+) -> Result<Json<Vec<crate::database::write_statistics::WriteFieldStatisticsResponse>>, AppError> {
+    state.custom_table_service.get_table(table_uuid).await?;
+    let statistics = state.write_statistics_service.list_by_table(table_uuid).await?;
+    Ok(Json(statistics))
+}
+
 pub async fn get_custom_table_filter_statistics(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
