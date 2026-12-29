@@ -67,6 +67,15 @@ impl ConstantRepository {
     pub async fn get(&self, uuid: Uuid) -> Result<Option<constants::Model>, sea_orm::DbErr> {
         constants::Entity::find_by_id(uuid).one(&self.db).await
     }
+    pub async fn find_by_normalized_name(
+        &self,
+        normalized_name: &str,
+    ) -> Result<Vec<constants::Model>, sea_orm::DbErr> {
+        constants::Entity::find()
+            .filter(constants::Column::NormalizedName.eq(normalized_name))
+            .all(&self.db)
+            .await
+    }
     pub async fn update_props(
         &self,
         model: constants::Model,
