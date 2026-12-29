@@ -30,6 +30,33 @@ impl ConstantService {
     pub async fn list_constants(&self) -> Result<Vec<crate::entities::constants::Model>, AppError> {
         Ok(self.repository.list_constants().await?)
     }
+    /// Resolves a projection binding (`bind:<uuid>` or `bind:<normalized_name>`)
+    /// and returns the constant's current value.
+    pub async fn resolve_binding(&self, identifier: &str) -> Result<Value, AppError> {
+        let identifier = identifier.trim();
+        if identifier.is_empty() {
+            return Err(AppError::Validation("constant binding identifier cannot be empty".into()));
+        }
+
+        let constant = if let Ok(uuid) = Uuid::parse_str(identifier) {
+            self.repository.get(uuid).await?
+        } else {
+            let matches = self.repository.find_by_normalized_name(identifier).await?;
+            match matches.len() {
+                0 => None,
+                1 => matches.into_iter().next(),
+                _ => {
+                    return Err(AppError::Validation(format!(
+                        "constant binding '{identifier}' is ambiguous; use its UUID instead"
+                    )));
+                }
+            }
+        }
+        .ok_or_else(|| AppError::Validation(format!("constant not found: {identifier}")))?;
+
+        Ok(constant.value.unwrap_or(Value::Null))
+    }
+
     pub async fn create_group(
         &self,
         name: String,
