@@ -57,13 +57,13 @@ Le fichier `compose.yml` fourni démarre PostgreSQL 18 et expose le port
 `5432` sur la machine hôte.
 
 ```bash
-docker compose -f compose.yml up -d
+docker compose up -d
 ```
 
 Vérifiez que le conteneur est démarré :
 
 ```bash
-docker compose -f compose.yml ps
+docker compose ps
 ```
 
 La configuration Docker par défaut est la suivante :
@@ -144,22 +144,31 @@ http://127.0.0.1:3000
 Le serveur doit notamment afficher les messages de connexion à PostgreSQL et
 de démarrage de l'API.
 
-### 6. Arrêter les services
+### 6. Gérer le conteneur PostgreSQL
 
-Pour arrêter PostgreSQL sans supprimer les données persistées :
-
-```bash
-docker compose -f compose.yml down
-```
-
-Pour supprimer également le volume PostgreSQL et donc les données locales :
+Pour arrêter le conteneur sans supprimer les données :
 
 ```bash
-docker compose -f compose.yml down -v
+docker compose stop
 ```
 
-> **Attention :** la commande avec `-v` supprime définitivement les données
-> PostgreSQL stockées dans le volume Docker.
+Pour le redémarrer après un `stop` :
+
+```bash
+docker compose start
+```
+
+Pour vérifier son état :
+
+```bash
+docker compose ps
+```
+
+`docker compose up -d` reste la commande à utiliser au premier démarrage : elle
+crée le conteneur si nécessaire puis le démarre. `start` ne fait que démarrer un
+conteneur déjà créé. Pour supprimer les conteneurs et le réseau Compose, utilisez
+`docker compose down` ; ajoutez `-v` uniquement si vous souhaitez aussi supprimer
+le volume PostgreSQL et toutes les données locales.
 
 ## Documentation des custom tables
 
