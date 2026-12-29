@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::FieldTypeDefinition;
-use crate::custom_tables::field_type::{FieldFilterOperator, FieldTypeError};
+use crate::custom_tables::field_type::{FieldType, FieldFilterOperator, FieldTypeError};
 
 #[derive(Debug, Default)]
 pub struct BooleanFieldType;
@@ -17,7 +17,9 @@ impl FieldTypeDefinition for BooleanFieldType {
         match raw.trim().to_ascii_lowercase().as_str() { "true" | "1" | "yes" | "oui" => Ok(Value::Bool(true)), "false" | "0" | "no" | "non" => Ok(Value::Bool(false)), _ => Err(FieldTypeError::InvalidProps(format!("'{}' is not a valid boolean", raw))) }
     }
 
-    fn validate_props(&self, _props: &Value) -> Result<(), FieldTypeError> {
+    fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
+        FieldType::Boolean.validate_default_value_props(props)?;
+
         Ok(())
     }
 
