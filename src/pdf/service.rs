@@ -157,6 +157,8 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
 
 fn inline_text_styles(style: &serde_json::Map<String, Value>) -> String {
     let mut declarations = Vec::new();
+    // Apply the ratio to each span so its line box follows its own font size.
+    declarations.push("line-height:1.2".into());
 
     if let Some(value) = style.get("fontWeight").and_then(css_string) {
         let weight = if value == "bold" { "700".to_string() } else { value };
