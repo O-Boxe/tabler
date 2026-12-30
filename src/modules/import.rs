@@ -9,6 +9,7 @@ use crate::{
         records::CustomTableRecordService,
         repository::CustomTableRepository,
         service::CustomTableService,
+        saved_views::CustomTableSavedViewService,
     },
     roles::{repository::SeaOrmRoleRepository, service::RoleService},
     pdf::{document_service::PdfDocumentService, projection_mapping_service::PdfProjectionMappingService},
@@ -104,6 +105,7 @@ pub struct ModuleImportService<I, R> {
     dashboard_sheet_service: DashboardSheetService,
     dashboard_row_service: DashboardRowService,
     dashboard_widget_service: DashboardWidgetService,
+    saved_view_service: CustomTableSavedViewService<R>,
 }
 
 impl<I, R> ModuleImportService<I, R>
@@ -123,6 +125,7 @@ where
         dashboard_sheet_service: DashboardSheetService,
         dashboard_row_service: DashboardRowService,
         dashboard_widget_service: DashboardWidgetService,
+        saved_view_service: CustomTableSavedViewService<R>,
     ) -> Self {
         Self {
             import_repository,
@@ -136,6 +139,7 @@ where
             dashboard_sheet_service,
             dashboard_row_service,
             dashboard_widget_service,
+            saved_view_service,
         }
     }
 
@@ -212,6 +216,7 @@ where
             dashboard_sheet_service: &self.dashboard_sheet_service,
             dashboard_row_service: &self.dashboard_row_service,
             dashboard_widget_service: &self.dashboard_widget_service,
+            saved_view_service: &self.saved_view_service,
             transaction: &transaction,
         };
         let mut context = self::context::TestContext {
