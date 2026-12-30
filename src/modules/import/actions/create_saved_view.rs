@@ -33,7 +33,12 @@ impl ImportAction for CreateSavedView {
         let data = &self.0;
         if data.ignore { return Ok(()); }
         if data.name.trim().is_empty() { return Err(procedure_error(index, "saved view name is required")); }
-        if data.view_type.trim().is_empty() { return Err(procedure_error(index, "saved view type is required")); }
+        if !matches!(data.view_type.as_str(), "database-table" | "kanban" | "calendar" | "planning") {
+            return Err(procedure_error(index, "saved view type is not supported"));
+        }
+        if !data.config.is_object() {
+            return Err(procedure_error(index, "saved view config must be a JSON object"));
+        }
 
         let table_index = context.table_index(data.table_uuid, index, "saved view references a table that must be declared first")?;
         if context.table_action(table_index) == PreviewAction::Ignored {
