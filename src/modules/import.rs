@@ -310,6 +310,7 @@ where
             dashboard_sheet_service: &self.dashboard_sheet_service,
             dashboard_row_service: &self.dashboard_row_service,
             dashboard_widget_service: &self.dashboard_widget_service,
+            saved_view_service: &self.saved_view_service,
             transaction: &transaction,
         };
         let mut context = ExecuteContext {
