@@ -1,0 +1,6 @@
+Noto Serif is distributed under the SIL Open Font License, Version 1.1.
+
+The complete license text must be copied from the official upstream distribution before redistributing the font binaries:
+https://github.com/google/fonts/tree/main/ofl/notoserif
+
+Upstream project: https://github.com/notofonts/latin-greek-cyrillic
