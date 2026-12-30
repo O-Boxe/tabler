@@ -185,6 +185,9 @@ fn inline_text_styles(style: &serde_json::Map<String, Value>) -> String {
     if let Some(value) = style.get("fontSize").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0) {
         declarations.push(format!("font-size:{value}px"));
     }
+    if let Some(value) = style.get("lineHeight").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0) {
+        declarations.push(format!("line-height:{value}px"));
+    }
     if let Some(value) = style.get("fontFamily").and_then(css_font_family) {
         declarations.push(format!("font-family:{value}"));
     }
