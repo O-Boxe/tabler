@@ -109,7 +109,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
             "font-style:normal".into(),
             "font-synthesis:none".into(),
             "font-kerning:normal".into(),
-            "line-height:1.2".into(),
+            format!("line-height:{}px", base_font_size),
             "letter-spacing:0px".into(),
             "white-space:pre-wrap".into(),
             "overflow-wrap:anywhere".into(),
