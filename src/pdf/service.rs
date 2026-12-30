@@ -94,7 +94,13 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
 
     fn render_text(&self, component: &PdfComponent, output: &mut String) {
         let p = &component.props;
-        let base_font_size = 14.0_f64;
+        let segments = p.get("textSegments").and_then(Value::as_array);
+        let base_font_size = segments
+            .into_iter()
+            .flatten()
+            .filter_map(|segment| segment.get("style")?.get("fontSize")?.as_f64())
+            .filter(|size| size.is_finite() && *size > 0.0)
+            .fold(14.0_f64, f64::max);
 
         let mut styles = vec![
             "font-family:Arial, Helvetica, sans-serif".into(),
@@ -103,6 +109,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
             "font-style:normal".into(),
             "font-synthesis:none".into(),
             "font-kerning:normal".into(),
+            format!("line-height:{}px", base_font_size),
             "letter-spacing:0px".into(),
             "white-space:pre-wrap".into(),
             "overflow-wrap:anywhere".into(),
@@ -110,10 +117,9 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
             format!("color:{}", safe_color(p, "color", "#111827")),
         ];
         styles.extend(box_model_styles(p, false));
-        output.push_str(&format!("<div class='pdf-text' style='{}'>", styles.join(";")));
 
-        let mut line_html = String::new();
-        let mut line_height = 0.0_f64;
+        output.push_str(&format!("<p class='pdf-text' style='{}'>", styles.join(";")));
+
         if let Some(segments) = p.get("textSegments").and_then(Value::as_array) {
             for segment in segments {
                 let segment_type = segment.get("type").and_then(Value::as_str);
@@ -121,63 +127,40 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
                     continue;
                 }
                 let content = segment.get("content").and_then(Value::as_str).unwrap_or_default();
+                if content.is_empty() {
+                    continue;
+                }
                 let style = segment.get("style").and_then(Value::as_object);
-                let segment_line_height = style
-                    .and_then(|style| effective_text_line_height(style, base_font_size))
-                    .unwrap_or(base_font_size);
                 let inline_styles = style.map(inline_text_styles).unwrap_or_default();
                 let link = style
                     .and_then(|style| style.get("link"))
                     .and_then(Value::as_str)
                     .filter(|url| is_safe_link(url));
 
-                // A logical line gets one shared line-height: the maximum
-                // effective height of all segments on that line. This mirrors
-                // the editor and avoids overlapping baselines in the PDF.
-                let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
-                let parts: Vec<&str> = normalized.split('\n').collect();
-                for (index, part) in parts.iter().enumerate() {
-                    line_height = line_height.max(segment_line_height);
-                    if !part.is_empty() {
-                        let escaped = escape_html(part);
-                        let span = if inline_styles.is_empty() {
-                            escaped
-                        } else {
-                            format!("<span style=\"{}\">{}</span>", inline_styles, escaped)
-                        };
-                        if let Some(url) = link {
-                            line_html.push_str(&format!("<a href=\"{}\">{}</a>", escape_html_attribute(url), span));
-                        } else {
-                            line_html.push_str(&span);
-                        }
-                    }
-                    if index + 1 < parts.len() {
-                        append_pdf_text_line(output, &mut line_html, &mut line_height, base_font_size);
-                    }
+                if let Some(url) = link {
+                    output.push_str(&format!(
+                        "<a href=\"{}\" style=\"{}\">{}</a>",
+                        escape_html_attribute(url),
+                        inline_styles,
+                        escape_html_with_line_breaks(content)
+                    ));
+                } else if !inline_styles.is_empty() {
+                    output.push_str(&format!(
+                        "<span style=\"{}\">{}</span>",
+                        inline_styles,
+                        escape_html_with_line_breaks(content)
+                    ));
+                } else {
+                    output.push_str(&escape_html_with_line_breaks(content));
                 }
             }
         } else {
-            let content = string(p, "content", "Texte");
-            let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
-            let parts: Vec<&str> = normalized.split('\n').collect();
-            for (index, part) in parts.iter().enumerate() {
-                line_height = base_font_size;
-                line_html.push_str(&escape_html(part));
-                if index + 1 < parts.len() {
-                    append_pdf_text_line(output, &mut line_html, &mut line_height, base_font_size);
-                }
-            }
+            // Backward compatibility with documents created before rich text segments.
+            output.push_str(&escape_html_with_line_breaks(&string(p, "content", "Texte")));
         }
-        append_pdf_text_line(output, &mut line_html, &mut line_height, base_font_size);
-        output.push_str("</div>");
-    }
-}
 
-fn effective_text_line_height(style: &serde_json::Map<String, Value>, default_line_height: f64) -> Option<f64> {
-    style.get("lineHeight").and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0)
-        .or_else(|| style.get("fontSize").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0))
-        .or(Some(default_line_height))
+        output.push_str("</p>");
+    }
 }
 
 fn inline_text_styles(style: &serde_json::Map<String, Value>) -> String {
@@ -210,13 +193,8 @@ fn inline_text_styles(style: &serde_json::Map<String, Value>) -> String {
             declarations.push(format!("{property}:{value}"));
         }
     }
-    declarations.join(";")
-}
 
-fn append_pdf_text_line(output: &mut String, line_html: &mut String, line_height: &mut f64, fallback: f64) {
-    let height = if *line_height > 0.0 { *line_height } else { fallback };
-    output.push_str(&format!("<div class='pdf-text-line' style='line-height:{height}px'>{}</div>", std::mem::take(line_html)));
-    *line_height = 0.0;
+    declarations.join(";")
 }
 
 fn css_string(value: &Value) -> Option<String> {
