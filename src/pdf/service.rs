@@ -94,8 +94,15 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
 
     fn render_text(&self, component: &PdfComponent, output: &mut String) {
         let p = &component.props;
+        // The text component may define a default family; individual rich-text
+        // segments can override it through their own style.fontFamily.
+        let font_family = p
+            .get("fontFamily")
+            .or_else(|| p.get("font_family"))
+            .and_then(css_font_family)
+            .unwrap_or_else(|| "Arial, Helvetica, sans-serif".into());
         let mut styles = vec![
-            "font-family:Arial, Helvetica, sans-serif".into(),
+            format!("font-family:{font_family}"),
             "font-size:14px".into(),
             "font-weight:400".into(),
             "font-style:normal".into(),
