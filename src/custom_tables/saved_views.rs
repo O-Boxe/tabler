@@ -1,5 +1,5 @@
 use chrono::Utc;
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -42,6 +42,24 @@ impl<R: CustomTableRepository> CustomTableSavedViewService<R> {
             uuid: Set(Uuid::new_v4()), table_uuid: Set(table_uuid), view_type: Set(view_type),
             name: Set(name), config: Set(config), created_at: Set(now), updated_at: Set(now),
         }.insert(self.repository.db()).await.map_err(AppError::from)
+    }
+
+    pub async fn create_in_transaction(&self, transaction: &DatabaseTransaction, table_uuid: Uuid, view_type: String, name: String, config: Value) -> Result<custom_table_saved_views::Model, AppError> {
+        let table = self.repository.find_table_by_uuid_in_tx(transaction, table_uuid).await.map_err(AppError::from)?;
+        if table.is_none() { return Err(AppError::Validation(format!("table {table_uuid} not found"))); }
+        let name = validate_name(name)?;
+        let duplicate = custom_table_saved_views::Entity::find()
+            .filter(custom_table_saved_views::Column::TableUuid.eq(table_uuid))
+            .filter(custom_table_saved_views::Column::Name.eq(&name))
+            .one(transaction).await.map_err(AppError::from)?;
+        if duplicate.is_some() { return Err(AppError::Validation(format!("a view named '{name}' already exists in this table"))); }
+        let fields = self.repository.list_fields_by_table_uuid_in_tx(transaction, table_uuid).await.map_err(AppError::from)?;
+        validate_view_config(&view_type, &config, &fields)?;
+        let now = Utc::now().fixed_offset();
+        custom_table_saved_views::ActiveModel {
+            uuid: Set(Uuid::new_v4()), table_uuid: Set(table_uuid), view_type: Set(view_type),
+            name: Set(name), config: Set(config), created_at: Set(now), updated_at: Set(now),
+        }.insert(transaction).await.map_err(AppError::from)
     }
 
     pub async fn update(&self, table_uuid: Uuid, uuid: Uuid, view_type: Option<String>, name: Option<String>, config: Option<Value>) -> Result<custom_table_saved_views::Model, AppError> {
