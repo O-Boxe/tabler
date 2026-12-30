@@ -42,6 +42,18 @@ pub struct ModuleImportRecordDto {
 }
 
 
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ModuleImportSavedViewDto {
+    pub uuid: Uuid,
+    pub table_uuid: Uuid,
+    pub view_type: String,
+    pub name: String,
+    pub config: Value,
+    #[serde(default)]
+    pub ignore: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleImportPdfDto {
     pub uuid: Uuid,
