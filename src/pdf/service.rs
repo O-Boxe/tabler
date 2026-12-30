@@ -94,22 +94,14 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
 
     fn render_text(&self, component: &PdfComponent, output: &mut String) {
         let p = &component.props;
-        let segments = p.get("textSegments").and_then(Value::as_array);
-        let base_font_size = segments
-            .into_iter()
-            .flatten()
-            .filter_map(|segment| segment.get("style")?.get("fontSize")?.as_f64())
-            .filter(|size| size.is_finite() && *size > 0.0)
-            .fold(14.0_f64, f64::max);
-
         let mut styles = vec![
             "font-family:Arial, Helvetica, sans-serif".into(),
-            format!("font-size:{}px", base_font_size),
+            "font-size:14px".into(),
             "font-weight:400".into(),
             "font-style:normal".into(),
             "font-synthesis:none".into(),
             "font-kerning:normal".into(),
-            format!("line-height:{}px", base_font_size),
+            "line-height:1.2".into(),
             "letter-spacing:0px".into(),
             "white-space:pre-wrap".into(),
             "overflow-wrap:anywhere".into(),
