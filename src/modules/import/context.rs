@@ -11,6 +11,7 @@ use crate::{
         records::{CustomTableRecordResponse, CustomTableRecordService},
         repository::CustomTableRepository,
         service::CustomTableService,
+        saved_views::CustomTableSavedViewService,
     },
     error::AppError,
     modules::import_repository::ModuleImportRepository,
@@ -167,6 +168,7 @@ pub trait ImportTransactionServices: Send + Sync {
     async fn link_navigation_sheet(&self, sheet_uuid: Uuid, group_uuid: Uuid, position: i32) -> Result<crate::navigation::dto::NavigationGroupDashboardSheetResponse, AppError>;
     async fn hide_navigation_table(&self, table_uuid: Uuid) -> Result<(), AppError>;
     async fn create_portal_access(&self, payload: SavePortalAccessRequest) -> Result<PortalAccessResponse, AppError>;
+    async fn create_saved_view(&self, table_uuid: Uuid, view_type: String, name: String, config: Value) -> Result<crate::entities::custom_table_saved_views::Model, AppError>;
     async fn create_dashboard_sheet(&self, payload: CreateSheet) -> Result<crate::entities::dashboard_sheets::Model, AppError>;
     async fn create_dashboard_row(&self, sheet_uuid: Uuid, payload: CreateRow) -> Result<crate::entities::dashboard_rows::Model, AppError>;
     async fn create_dashboard_widget(&self, row_uuid: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError>;
@@ -183,6 +185,7 @@ pub struct ImportTransactionServicesAdapter<'a, R> {
     pub dashboard_sheet_service: &'a DashboardSheetService,
     pub dashboard_row_service: &'a DashboardRowService,
     pub dashboard_widget_service: &'a DashboardWidgetService,
+    pub saved_view_service: &'a CustomTableSavedViewService<R>,
     pub transaction: &'a DatabaseTransaction,
 }
 
@@ -263,6 +266,10 @@ where
     async fn create_portal_access(&self, payload: SavePortalAccessRequest) -> Result<PortalAccessResponse, AppError> {
         self.portal_access_service.create_portal_access_in_transaction(payload, self.transaction).await
     }
+    async fn create_saved_view(&self, table_uuid: Uuid, view_type: String, name: String, config: Value) -> Result<crate::entities::custom_table_saved_views::Model, AppError> {
+        self.saved_view_service.create_in_transaction(self.transaction, table_uuid, view_type, name, config).await
+    }
+
     async fn create_dashboard_sheet(&self, payload: CreateSheet) -> Result<crate::entities::dashboard_sheets::Model, AppError> { self.dashboard_sheet_service.create_in_transaction(payload, self.transaction).await }
     async fn create_dashboard_row(&self, sheet_uuid: Uuid, payload: CreateRow) -> Result<crate::entities::dashboard_rows::Model, AppError> { self.dashboard_row_service.create_in_transaction(sheet_uuid, payload, self.transaction).await }
     async fn create_dashboard_widget(&self, row_uuid: Uuid, payload: WidgetPayload) -> Result<WidgetDetails, AppError> { self.dashboard_widget_service.create_full_in_transaction(row_uuid, payload, self.transaction).await }
