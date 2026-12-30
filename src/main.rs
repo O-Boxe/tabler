@@ -102,6 +102,7 @@ async fn main() {
         dashboard_sheet_service.clone(),
         dashboard_row_service.clone(),
         dashboard_widget_service.clone(),
+        CustomTableSavedViewService::new(custom_table_repository.clone()),
     );
     let custom_table_service = CustomTableService::new(custom_table_repository.clone());
     let custom_table_record_service =
