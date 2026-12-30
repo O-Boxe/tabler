@@ -131,7 +131,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
                     continue;
                 }
                 let style = segment.get("style").and_then(Value::as_object);
-                let inline_styles = style.map(inline_text_styles).unwrap_or_default();
+                let inline_styles = style.map(|style| inline_text_styles(style, base_font_size)).unwrap_or_else(|| format!("line-height:{}px", base_font_size));
                 let link = style
                     .and_then(|style| style.get("link"))
                     .and_then(Value::as_str)
@@ -163,7 +163,7 @@ body {{ background: #fff; color: #111827; font-family: Arial, Helvetica, sans-se
     }
 }
 
-fn inline_text_styles(style: &serde_json::Map<String, Value>) -> String {
+fn inline_text_styles(style: &serde_json::Map<String, Value>, default_line_height: f64) -> String {
     let mut declarations = Vec::new();
 
     if let Some(value) = style.get("fontWeight").and_then(css_string) {
@@ -185,9 +185,11 @@ fn inline_text_styles(style: &serde_json::Map<String, Value>) -> String {
     if let Some(value) = style.get("fontSize").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0) {
         declarations.push(format!("font-size:{value}px"));
     }
-    if let Some(value) = style.get("lineHeight").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0) {
-        declarations.push(format!("line-height:{value}px"));
-    }
+    let line_height = style.get("lineHeight").and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0)
+        .or_else(|| style.get("fontSize").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0))
+        .unwrap_or(default_line_height);
+    declarations.push(format!("line-height:{line_height}px"));
     if let Some(value) = style.get("fontFamily").and_then(css_font_family) {
         declarations.push(format!("font-family:{value}"));
     }
