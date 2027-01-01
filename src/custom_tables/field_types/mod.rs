@@ -25,6 +25,7 @@ pub mod text;
 pub mod timestamps;
 pub mod uuid;
 pub mod role;
+pub mod file;
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FieldTransformationDefinition {
@@ -228,6 +229,7 @@ pub fn all_field_types() -> &'static [FieldType] {
         FieldType::Uuid,
         FieldType::Id,
         FieldType::Role,
+        FieldType::File,
     ]
 }
 
@@ -270,6 +272,7 @@ pub fn ensure_default_registry() {
         registry.insert("uuid".to_string(), Arc::new(uuid::UuidFieldType));
         registry.insert("id".to_string(), Arc::new(id::IdFieldType));
         registry.insert("role".to_string(), Arc::new(role::RoleFieldType));
+        registry.insert("file".to_string(), Arc::new(file::FileFieldType));
     }
 }
 
