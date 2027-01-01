@@ -863,7 +863,7 @@ where
             }
         }
 
-        if target_required && !field.is_required {
+        if target_required && !field.is_required && next_type != FieldType::File {
             self.ensure_required_field_is_safe_for_table_with_transaction(
                 field.table_uuid,
                 &next_normalized
@@ -1027,30 +1027,17 @@ where
             && FieldType::from_str(&previous.r#type)
                 .map_err(|err| AppError::Validation(err.to_string()))? != FieldType::File;
 
-        if was_required != should_be_required {
-            if should_be_required {
-                self.repository
-                    .db()
-                    .execute(Statement::from_string(
-                        DatabaseBackend::Postgres,
-                        format!(
-                            "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} SET NOT NULL;"
-                        ),
-                    ))
-                    .await
-                    .map_err(AppError::from)?;
+        if next_type == FieldType::File || was_required != should_be_required {
+            let nullability_sql = if should_be_required {
+                format!("ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} SET NOT NULL;")
             } else {
-                self.repository
-                    .db()
-                    .execute(Statement::from_string(
-                        DatabaseBackend::Postgres,
-                        format!(
-                            "ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} DROP NOT NULL;"
-                        ),
-                    ))
-                    .await
-                    .map_err(AppError::from)?;
-            }
+                format!("ALTER TABLE {safe_table_name} ALTER COLUMN {next_name} DROP NOT NULL;")
+            };
+            self.repository
+                .db()
+                .execute(Statement::from_string(DatabaseBackend::Postgres, nullability_sql))
+                .await
+                .map_err(AppError::from)?;
         }
 
         if previous.is_unique != response.is_unique {
