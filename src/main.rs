@@ -214,6 +214,7 @@ async fn main() {
             HeaderName::from_static("x-requested-with"),
             HeaderName::from_static("cache-control"),
             HeaderName::from_static("last-event-id"),
+            HeaderName::from_static("user-agent"),
         ]);
 
     let app = routes::create_routes(state.clone())
