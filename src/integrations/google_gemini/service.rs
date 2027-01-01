@@ -537,7 +537,7 @@ impl GoogleGeminiService {
                         (json!({"error": message}), AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: None, status: "failed".into(), error: Some(message) })
                     }
                 };
-                on_event(json!({"type":"tool_result","name":name,"arguments":arguments.clone(),"result":tool_result.clone(),"status":call_record.status.clone(),"error":call_record.error.clone()}));
+                on_event(json!({"type":"tool_result","name":name,"arguments":arguments.clone(),"result":call_record.result.clone(),"status":call_record.status.clone(),"error":call_record.error.clone()}));
                 executed_tool_calls.push(call_record);
                 function_responses.push(json!({"functionResponse":{"name":name,"response":tool_result.clone()}}));
             }
