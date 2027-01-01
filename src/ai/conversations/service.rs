@@ -1,11 +1,16 @@
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::Arc, time::Instant};
-use tokio::sync::{watch, Mutex};
+use std::{collections::HashMap, sync::{Arc, Mutex}, time::Instant};
+use tokio::sync::watch;
 use crate::ai::{provider::AiProvider, registry::{AiProviderRegistry, AiToolRegistry}, types::{AiMessage, AiRequest}};
 use uuid::Uuid;
 
 use crate::{context::RequestContext, entities::{ai_conversations, ai_messages}, error::AppError};
 use super::{dto::{CreateConversationRequest, CreateMessageRequest, MessagePagination, UpdateConversationRequest}, repository::AiConversationRepository};
+
+struct ActiveGenerationGuard { active_generations: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>>, conversation_uuid: Uuid }
+impl Drop for ActiveGenerationGuard {
+    fn drop(&mut self) { if let Ok(mut active) = self.active_generations.lock() { active.remove(&self.conversation_uuid); } }
+}
 
 #[derive(Clone)]
 pub struct AiConversationService { repository: AiConversationRepository, providers: AiProviderRegistry, tools: AiToolRegistry, active_generations: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>> }
@@ -54,7 +59,7 @@ impl AiConversationService {
 
     pub async fn cancel_generation(&self, context: &RequestContext, uuid: Uuid) -> Result<bool, AppError> {
         self.get(context, uuid).await?;
-        let active = self.active_generations.lock().await;
+        let active = self.active_generations.lock().map_err(|_| AppError::Validation("État d’annulation indisponible.".into()))?;
         if let Some(token) = active.get(&uuid) { token.send_replace(true); Ok(true) } else { Ok(false) }
     }
 
@@ -89,10 +94,6 @@ impl AiConversationService {
             .ok_or_else(|| AppError::Validation("Aucun modèle IA sélectionné pour cette discussion.".into()))?;
         let provider = self.providers.get(&provider_id)
             .ok_or_else(|| AppError::Validation(format!("Fournisseur IA indisponible : {provider_id}")))?;
-        if self.active_generations.lock().await.contains_key(&uuid) {
-            return Err(AppError::Validation("Une génération est déjà en cours dans cette discussion.".into()));
-        }
-
         let (user_message, history_cutoff) = if let Some(target_uuid) = request.regenerate_message_uuid {
             let target = self.repository.find_message(uuid, target_uuid).await?.ok_or_else(|| AppError::Validation("Message à régénérer introuvable.".into()))?;
             if target.role != "assistant" { return Err(AppError::Validation("Seul un message assistant peut être régénéré.".into())); }
@@ -132,15 +133,16 @@ impl AiConversationService {
         };
 
         let mut cancellation_receiver = {
-            let mut active = self.active_generations.lock().await;
+            let mut active = self.active_generations.lock().map_err(|_| AppError::Validation("État d’annulation indisponible.".into()))?;
             if active.contains_key(&uuid) { return Err(AppError::Validation("Une génération est déjà en cours dans cette discussion.".into())); }
             let (cancellation_sender, cancellation_receiver) = watch::channel(false);
             active.insert(uuid, cancellation_sender);
             cancellation_receiver
         };
+        let generation_guard = ActiveGenerationGuard { active_generations: self.active_generations.clone(), conversation_uuid: uuid };
         let mut on_delta = |delta: String| { if let Some(sender) = &stream { let _ = sender.send(json!({"type":"delta","text":delta})); } };
         let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_delta) => Some(result), _ = cancellation_receiver.changed() => None };
-        self.active_generations.lock().await.remove(&uuid);
+        drop(generation_guard);
         match generation_result {
             Some(Ok(response)) => {
                 let response_content = response.messages.last()
