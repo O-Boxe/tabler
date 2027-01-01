@@ -38,6 +38,15 @@ pub struct AiUsage {
     pub total_tokens: Option<u64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AiToolCall {
+    pub name: String,
+    pub arguments: Value,
+    pub result: Option<Value>,
+    pub status: String,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiResponse {
     pub messages: Vec<AiMessage>,
@@ -46,4 +55,6 @@ pub struct AiResponse {
     pub usage: Option<AiUsage>,
     /// Original provider response retained for diagnostics and advanced clients.
     pub provider_response: Value,
+    #[serde(default)]
+    pub tool_calls: Vec<AiToolCall>,
 }
