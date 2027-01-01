@@ -164,8 +164,11 @@ impl AiConversationService {
                         *parts = json!([{"text": citation_rules}]);
                     }
                 }
-                Value::Null => instruction = json!({"parts":[{"text":citation_rules}]}),
-                _ => instruction = json!({"parts":[{"text":instruction.to_string()},{"text":citation_rules}]}),
+                Value::Null => *instruction = json!({"parts":[{"text":citation_rules}]}),
+                _ => {
+                    let previous = instruction.to_string();
+                    *instruction = json!({"parts":[{"text":previous},{"text":citation_rules}]});
+                }
             }
             Some(instruction)
         };
