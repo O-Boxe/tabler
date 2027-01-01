@@ -528,7 +528,7 @@ impl GoogleGeminiService {
             for call in function_calls {
                 let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
                 let arguments = call.get("args").cloned().unwrap_or_else(|| json!({}));
-                on_event(json!({"type":"tool_call","name":name,"arguments":arguments,"status":"running"}));
+                on_event(json!({"type":"tool_call","name":name,"arguments":arguments.clone(),"status":"running"}));
                 let (tool_result, call_record) = match tools.execute(&self.db, context, name, &arguments).await {
                     Ok(result) => (json!({"result": result}), AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: Some(result.clone()), status: "completed".into(), error: None }),
                     Err(error) => {
@@ -536,9 +536,9 @@ impl GoogleGeminiService {
                         (json!({"error": message}), AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: None, status: "failed".into(), error: Some(message) })
                     }
                 };
-                on_event(json!({"type":"tool_result","name":name,"arguments":arguments,"result":tool_result,"status":call_record.status,"error":call_record.error}));
+                on_event(json!({"type":"tool_result","name":name,"arguments":arguments.clone(),"result":tool_result.clone(),"status":call_record.status.clone(),"error":call_record.error.clone()}));
                 executed_tool_calls.push(call_record);
-                function_responses.push(json!({"functionResponse":{"name":name,"response":tool_result}}));
+                function_responses.push(json!({"functionResponse":{"name":name,"response":tool_result.clone()}}));
             }
             conversation.push(json!({"role":"user","parts":function_responses}));
         }
