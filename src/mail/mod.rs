@@ -1,6 +1,8 @@
 //! Provider-independent email capabilities for Tabler.
 pub mod accounts;
 pub mod accounts_handler;
+pub mod oauth;
+pub mod oauth_handler;
 pub mod provider;
 pub mod registry;
 pub mod service;

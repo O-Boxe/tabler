@@ -127,6 +127,7 @@ async fn main() {
     let mail_provider_registry = mail::MailProviderRegistry::default();
     let mail_service = mail::MailService::new(mail_provider_registry.clone());
     let mail_account_service = mail::MailAccountService::new(db.clone());
+    let mail_oauth_service = mail::oauth::MailOAuthService::new(db.clone(), mail_account_service.clone());
     let mail_index_service = mail::indexing::MailIndexService::new(db.clone());
     let mail_sync_service = mail::indexing::MailSyncService::new(db.clone(), mail_provider_registry, mail_index_service.clone());
     let mail_search_service = mail::indexing::MailSearchService::new(db.clone());
@@ -143,6 +144,7 @@ async fn main() {
     let state = AppState {
         mail_service,
         mail_account_service,
+        mail_oauth_service,
         mail_index_service,
         mail_search_service,
         mail_sync_service,

@@ -59,6 +59,11 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/users", post(create_user));
 
     let private_routes = Router::new()
+        .route("/mail/oauth/google/start", get(crate::mail::oauth_handler::start_google))
+        .route("/mail/oauth/google/callback", get(crate::mail::oauth_handler::complete_google))
+        .route("/mail/accounts", get(crate::mail::accounts_handler::list_accounts).post(crate::mail::accounts_handler::create_account))
+        .route("/mail/accounts/{uuid}", get(crate::mail::accounts_handler::get_account).delete(crate::mail::accounts_handler::delete_account))
+        .route("/mail/accounts/{uuid}/credentials", put(crate::mail::accounts_handler::update_credentials))
         .route("/ai/tools", get(ai_conversations::list_tools))
         .route("/ai/providers", get(ai_conversations::list_providers))
         .route("/ai/providers/{provider_id}/models", get(ai_conversations::list_provider_models))
