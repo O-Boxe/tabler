@@ -10,7 +10,7 @@ use super::registry::AiToolDefinition;
 
 pub fn definitions() -> Vec<AiToolDefinition> {
     let mut tools = tables::definitions();
-    tools.extend(fields::definitions());
+    tools.extend(fields::definitions());\n    tools.extend(records::definitions());
     tools
 }
 
@@ -22,7 +22,7 @@ pub async fn execute(
 ) -> Result<Value, AppError> {
     match name {
         "list_tables" | "get_table_schema" => tables::execute(db, context, name, arguments).await,
-        "list_fields" => fields::execute(db, context, arguments).await,
+        "list_fields" => fields::execute(db, context, arguments).await,\n        "list_records" | "get_record" | "create_record" | "update_record" | "delete_record" => records::execute(db, context, name, arguments).await,
         _ => Err(AppError::Validation(format!("Unknown AI tool: {name}"))),
     }
 }
