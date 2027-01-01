@@ -1,4 +1,7 @@
-use axum::{extract::{Extension, Path, Query, State}, Json};
+use axum::{extract::{Extension, Path, Query, State}, response::{sse::{Event, KeepAlive}, Sse}, Json};
+use futures_util::StreamExt;
+use std::convert::Infallible;
+use tokio_stream::wrappers::UnboundedReceiverStream;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -30,6 +33,24 @@ pub async fn list_messages(State(state): State<AppState>, Extension(context): Ex
 }
 pub async fn create_message(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>, Json(request): Json<CreateMessageRequest>) -> Result<Json<serde_json::Value>, AppError> {
     Ok(Json(serde_json::to_value(state.ai_conversation_service.send_message(&context, uuid, request).await?).unwrap_or_default()))
+}
+
+pub async fn stream_message(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>, Json(request): Json<CreateMessageRequest>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+    let service = state.ai_conversation_service.clone();
+    let context = context.clone();
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    tokio::spawn(async move {
+        match service.send_message_stream(&context, uuid, request, sender.clone()).await {
+            Ok(data) => { let _ = sender.send(serde_json::json!({"type":"done","data":data})); }
+            Err(error) => { let _ = sender.send(serde_json::json!({"type":"error","message":error.to_string()})); }
+        }
+    });
+    let stream = UnboundedReceiverStream::new(receiver).map(|payload| {
+        let event_name = payload.get("type").and_then(serde_json::Value::as_str).unwrap_or("message");
+        let data = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
+        Ok(Event::default().event(event_name).data(data))
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
 pub async fn regenerate_message(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path((uuid, message_uuid)): Path<(Uuid, Uuid)>, Json(mut request): Json<CreateMessageRequest>) -> Result<Json<serde_json::Value>, AppError> {
