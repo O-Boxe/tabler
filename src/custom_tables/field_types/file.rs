@@ -24,6 +24,11 @@ impl FieldTypeDefinition for FileFieldType {
     }
 
     fn validate_value(&self, value: &Value, _props: &Value) -> Result<(), FieldTypeError> {
+        // Removing a file stores SQL NULL in the custom table column.
+        if value.is_null() {
+            return Ok(());
+        }
+
         let text = value.as_str().ok_or_else(|| {
             FieldTypeError::InvalidProps("file value must be a UUID string".to_string())
         })?;
@@ -82,6 +87,9 @@ impl FieldTypeDefinition for FileFieldType {
         operator: FieldFilterOperator,
         expected: &Value,
     ) -> Result<bool, FieldTypeError> {
+        if value.is_null() {
+            return Ok(false);
+        }
         let parse = |value: &Value| -> Result<Uuid, FieldTypeError> {
             value.as_str()
                 .and_then(|text| Uuid::parse_str(text).ok())
