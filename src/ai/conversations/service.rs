@@ -149,7 +149,7 @@ impl AiConversationService {
                 let response_content = response.messages.last()
                     .map(|message| message.content.clone())
                     .unwrap_or_else(|| json!({"parts":[]}));
-                self.repository.update_message(assistant_message.clone(), response_content.clone(), "completed".into()).await?;
+                self.repository.update_message(assistant_message.clone(), response_content.clone(), "completed".into(), json!({"tool_calls":response.tool_calls,"generation":{"uuid":generation_uuid,"provider_id":provider_id,"model_id":response.model,"usage":response.usage,"duration_ms":started.elapsed().as_millis(),"finish_reason":response.finish_reason}})).await?;
                 for call in &response.tool_calls {
                     self.repository.create_tool_call(generation_uuid, assistant_message.uuid, call).await?;
                 }
@@ -196,7 +196,7 @@ impl AiConversationService {
             Some(Err(error)) => {
                 let message = error.to_string();
                 self.repository.update_message(
-                    assistant_message.clone(), json!({"error": message.clone()}), "failed".into()
+                    assistant_message.clone(), json!({"error": message.clone()}), "failed".into(), json!({"error":message.clone()})
                 ).await?;
                 self.repository.complete_generation(
                     generation.clone(), assistant_message.uuid, "failed".into(), None,
@@ -208,7 +208,7 @@ impl AiConversationService {
             }
             None => {
                 let message = "Génération annulée par l’utilisateur.".to_string();
-                self.repository.update_message(assistant_message.clone(), json!({"error": message.clone()}), "cancelled".into()).await?;
+                self.repository.update_message(assistant_message.clone(), json!({"error": message.clone()}), "cancelled".into(), json!({"error":message.clone()})).await?;
                 self.repository.complete_generation(generation, assistant_message.uuid, "cancelled".into(), None, started.elapsed().as_millis().min(i64::MAX as u128) as i64, Some("CANCELLED".into()), None, Some(message.clone())).await?;
                 self.repository.update(conversation, None, None, None, None, None, None, None).await?;
                 Ok(json!({"assistant_message": {"uuid": assistant_message.uuid, "status": "cancelled", "content": {"error": message}}, "generation": {"uuid": generation_uuid, "status": "cancelled"}}))
