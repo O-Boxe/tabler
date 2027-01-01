@@ -1020,8 +1020,15 @@ where
                 .map_err(AppError::from)?;
         }
 
-        if previous.is_required != response.is_required {
-            if response.is_required {
+        let next_type = FieldType::from_str(&response.field_type)
+            .map_err(|err| AppError::Validation(err.to_string()))?;
+        let should_be_required = response.is_required && next_type != FieldType::File;
+        let was_required = previous.is_required
+            && FieldType::from_str(&previous.r#type)
+                .map_err(|err| AppError::Validation(err.to_string()))? != FieldType::File;
+
+        if was_required != should_be_required {
+            if should_be_required {
                 self.repository
                     .db()
                     .execute(Statement::from_string(
@@ -1181,7 +1188,9 @@ where
             .map_err(|err| AppError::Validation(err.to_string()))?
             .map(|default| format!(" DEFAULT {default}"))
             .unwrap_or_default();
-        let nullability = if field.is_required {
+        // File fields must remain nullable so a user can remove an attachment,
+        // even when the field metadata is marked as required.
+        let nullability = if field.is_required && field_type != FieldType::File {
             "NOT NULL"
         } else {
             "NULL"
