@@ -2,7 +2,7 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set};
 use uuid::Uuid;
 
-use crate::entities::{ai_conversations, ai_messages};
+use crate::entities::{ai_conversations, ai_messages, ai_generations};
 
 #[derive(Clone)]
 pub struct AiConversationRepository {
@@ -71,6 +71,40 @@ impl AiConversationRepository {
             provider_id: Set(provider_id), model_id: Set(model_id), metadata: Set(metadata),
             created_at: Set(now), updated_at: Set(now),
         }.insert(&self.db).await
+    }
+
+    pub async fn create_generation(&self, conversation_uuid: Uuid, provider_id: String, model_id: String) -> Result<ai_generations::Model, sea_orm::DbErr> {
+        ai_generations::ActiveModel {
+            uuid: Set(Uuid::new_v4()), conversation_uuid: Set(conversation_uuid),
+            assistant_message_uuid: Set(None), provider_id: Set(provider_id), model_id: Set(model_id),
+            status: Set("running".into()), input_tokens: Set(None), output_tokens: Set(None),
+            total_tokens: Set(None), duration_ms: Set(None), finish_reason: Set(None),
+            provider_response: Set(None), error: Set(None), created_at: Set(Utc::now().into()),
+            completed_at: Set(None),
+        }.insert(&self.db).await
+    }
+
+    pub async fn complete_generation(&self, model: ai_generations::Model, assistant_message_uuid: Uuid, status: String, usage: Option<crate::ai::types::AiUsage>, duration_ms: i64, finish_reason: Option<String>, provider_response: Option<serde_json::Value>, error: Option<String>) -> Result<ai_generations::Model, sea_orm::DbErr> {
+        let mut active: ai_generations::ActiveModel = model.into();
+        active.assistant_message_uuid = Set(Some(assistant_message_uuid));
+        active.status = Set(status);
+        active.input_tokens = Set(usage.as_ref().and_then(|u| u.input_tokens).and_then(|v| i64::try_from(v).ok()));
+        active.output_tokens = Set(usage.as_ref().and_then(|u| u.output_tokens).and_then(|v| i64::try_from(v).ok()));
+        active.total_tokens = Set(usage.as_ref().and_then(|u| u.total_tokens).and_then(|v| i64::try_from(v).ok()));
+        active.duration_ms = Set(Some(duration_ms));
+        active.finish_reason = Set(finish_reason);
+        active.provider_response = Set(provider_response);
+        active.error = Set(error);
+        active.completed_at = Set(Some(Utc::now().into()));
+        active.update(&self.db).await
+    }
+
+    pub async fn update_message(&self, model: ai_messages::Model, content: serde_json::Value, status: String) -> Result<ai_messages::Model, sea_orm::DbErr> {
+        let mut active: ai_messages::ActiveModel = model.into();
+        active.content = Set(content);
+        active.status = Set(status);
+        active.updated_at = Set(Utc::now().into());
+        active.update(&self.db).await
     }
 
     pub async fn next_sequence(&self, conversation_uuid: Uuid) -> Result<i64, sea_orm::DbErr> {
