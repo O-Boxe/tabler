@@ -5,6 +5,7 @@ pub mod prelude;
 pub mod constant_groups;
 pub mod constants;
 pub mod integration_settings;
+pub mod ai_provider_connections;
 pub mod ai_conversations;
 pub mod ai_messages;
 pub mod ai_generations;
