@@ -19,8 +19,16 @@ impl MailService {
     }
 
     fn provider(&self, account: &MailAccountRef) -> Result<std::sync::Arc<dyn super::provider::MailProvider>, AppError> {
-        self.providers.get(&account.provider_id)
-            .ok_or_else(|| AppError::Integration(format!("Mail provider unavailable: {}", account.provider_id)))
+        let provider = self.providers.get(&account.provider_id)
+            .ok_or_else(|| AppError::Integration(format!("Mail provider unavailable: {}", account.provider_id)))?;
+        if !provider.supports_account(account) {
+            return Err(AppError::Validation("Mail account does not belong to this provider.".into()));
+        }
+        Ok(provider)
+    }
+
+    pub fn capabilities(&self, account: &MailAccountRef) -> Result<MailCapabilities, AppError> {
+        Ok(self.provider(account)?.capabilities())
     }
 
     pub async fn test_connection(&self, account: &MailAccountRef, context: &RequestContext) -> Result<MailConnectionTest, AppError> {
