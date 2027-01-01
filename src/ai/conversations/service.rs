@@ -55,7 +55,7 @@ impl AiConversationService {
     pub async fn cancel_generation(&self, context: &RequestContext, uuid: Uuid) -> Result<bool, AppError> {
         self.get(context, uuid).await?;
         let active = self.active_generations.lock().await;
-        if let Some(token) = active.get(&uuid) { let _ = token.send(true); Ok(true) } else { Ok(false) }
+        if let Some(token) = active.get(&uuid) { token.send_replace(true); Ok(true) } else { Ok(false) }
     }
 
     pub async fn messages(&self, context: &RequestContext, uuid: Uuid, pagination: MessagePagination) -> Result<Vec<ai_messages::Model>, AppError> {
