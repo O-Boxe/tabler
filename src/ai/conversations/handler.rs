@@ -81,6 +81,10 @@ pub async fn cancel_generation(State(state): State<AppState>, Extension(context)
     Ok(Json(serde_json::json!({"cancelled": cancelled})))
 }
 
+pub async fn list_tools() -> Json<serde_json::Value> {
+    Json(serde_json::to_value(crate::ai::tools::definitions()).unwrap_or_default())
+}
+
 pub async fn list_providers(State(state): State<AppState>) -> Result<Json<Vec<String>>, AppError> {
     let mut configured = Vec::new();
     for provider_id in state.ai_provider_registry.ids() {
