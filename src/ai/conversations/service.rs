@@ -94,6 +94,15 @@ impl AiConversationService {
             .ok_or_else(|| AppError::Validation("Aucun modèle IA sélectionné pour cette discussion.".into()))?;
         let provider = self.providers.get(&provider_id)
             .ok_or_else(|| AppError::Validation(format!("Fournisseur IA indisponible : {provider_id}")))?;
+        let mut cancellation_receiver = {
+            let mut active = self.active_generations.lock().map_err(|_| AppError::Validation("État d’annulation indisponible.".into()))?;
+            if active.contains_key(&uuid) { return Err(AppError::Validation("Une génération est déjà en cours dans cette discussion.".into())); }
+            let (cancellation_sender, cancellation_receiver) = watch::channel(false);
+            active.insert(uuid, cancellation_sender);
+            cancellation_receiver
+        };
+        let generation_guard = ActiveGenerationGuard { active_generations: self.active_generations.clone(), conversation_uuid: uuid };
+
         let (user_message, history_cutoff) = if let Some(target_uuid) = request.regenerate_message_uuid {
             let target = self.repository.find_message(uuid, target_uuid).await?.ok_or_else(|| AppError::Validation("Message à régénérer introuvable.".into()))?;
             if target.role != "assistant" { return Err(AppError::Validation("Seul un message assistant peut être régénéré.".into())); }
@@ -132,14 +141,6 @@ impl AiConversationService {
             provider_options: json!({}),
         };
 
-        let mut cancellation_receiver = {
-            let mut active = self.active_generations.lock().map_err(|_| AppError::Validation("État d’annulation indisponible.".into()))?;
-            if active.contains_key(&uuid) { return Err(AppError::Validation("Une génération est déjà en cours dans cette discussion.".into())); }
-            let (cancellation_sender, cancellation_receiver) = watch::channel(false);
-            active.insert(uuid, cancellation_sender);
-            cancellation_receiver
-        };
-        let generation_guard = ActiveGenerationGuard { active_generations: self.active_generations.clone(), conversation_uuid: uuid };
         let mut on_delta = |delta: String| { if let Some(sender) = &stream { let _ = sender.send(json!({"type":"delta","text":delta})); } };
         let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_delta) => Some(result), _ = cancellation_receiver.changed() => None };
         drop(generation_guard);
