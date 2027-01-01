@@ -63,7 +63,7 @@ pub async fn stream_regenerate_message(State(state): State<AppState>, Extension(
             Err(error) => { let _ = sender.send(serde_json::json!({"type":"error","message":error.to_string()})); }
         }
     });
-    let stream = UnboundedReceiverStream::new(receiver).map(|payload| {
+    let stream = futures_util::stream::unfold(receiver, |mut receiver| async move { receiver.recv().await.map(|payload| (payload, receiver)) }).map(|payload| {
         let event_name = payload.get("type").and_then(serde_json::Value::as_str).unwrap_or("message");
         let data = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
         Ok(Event::default().event(event_name).data(data))
