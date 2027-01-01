@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Extension, Path, State},
+    extract::{Extension, Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -8,7 +8,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{context::RequestContext, error::AppError, state::AppState};
-use super::accounts::{CreateMailAccount, MailAccountSummary};
+use super::{accounts::{CreateMailAccount, MailAccountSummary}, types::MailMessageQuery};
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateMailCredentialsRequest {
@@ -103,4 +103,18 @@ pub async fn sync_account(
         "has_more": report.has_more,
         "next_cursor": report.next_cursor,
     })))
+}
+
+
+/// Lists/searches messages from the local PostgreSQL index. Account ownership is
+/// checked before any indexed data is returned.
+pub async fn list_account_messages(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(uuid): Path<Uuid>,
+    Query(query): Query<MailMessageQuery>,
+) -> Result<Json<crate::mail::MailMessagePage>, AppError> {
+    state.mail_account_service.get(uuid, &context).await?;
+    let page = state.mail_search_service.search(uuid, query).await?;
+    Ok(Json(page))
 }
