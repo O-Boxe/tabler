@@ -52,3 +52,5 @@ pub mod mail_sync_states;
 pub mod mail_message_folders;
 
 pub mod mail_oauth_states;
+
+pub mod files;
