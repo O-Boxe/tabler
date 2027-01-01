@@ -84,6 +84,7 @@ pub struct MailMessageSummary {
     pub received_at: Option<String>,
     pub snippet: Option<String>,
     pub is_read: bool,
+    pub is_starred: bool,
     pub has_attachments: bool,
 }
 
