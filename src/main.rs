@@ -10,6 +10,7 @@ mod entities;
 mod error;
 mod middleware;
 mod mail;
+mod files;
 mod integrations;
 mod modules;
 mod navigation;
@@ -124,6 +125,8 @@ async fn main() {
     let auth = AuthService::new(repository, token_service, user_service.clone(), db.clone());
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
 
+    let file_service = files::FileService::new(db.clone());
+
     let mail_account_service = mail::MailAccountService::new(db.clone());
     let mail_oauth_service = mail::oauth::MailOAuthService::new(db.clone(), mail_account_service.clone());
     let mut mail_provider_registry = mail::MailProviderRegistry::default();
@@ -143,6 +146,7 @@ async fn main() {
     );
 
     let state = AppState {
+        file_service,
         mail_service,
         mail_account_service,
         mail_oauth_service,
