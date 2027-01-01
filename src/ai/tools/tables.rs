@@ -1,5 +1,5 @@
 //! AI tools for discovering and inspecting custom tables.
-use sea_orm::{EntityTrait, QueryOrder};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -107,5 +107,3 @@ pub(super) async fn execute(
         _ => Err(AppError::Validation(format!("Unknown table tool: {name}"))),
     }
 }
-
-use sea_orm::ColumnTrait;
