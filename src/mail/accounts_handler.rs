@@ -182,6 +182,7 @@ pub async fn get_account_message(
         received_at: row.received_at.as_ref().map(|date| date.to_rfc3339()),
         snippet: row.snippet,
         is_read: row.is_read,
+        is_starred: row.is_starred,
         has_attachments: row.has_attachments,
     };
 
