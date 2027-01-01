@@ -1,27 +1,57 @@
 use axum::{extract::State, Json};
-use serde::Serialize;
+use serde::Deserialize;
+use serde_json::Value;
 
-use crate::state::AppState;
+use crate::{error::AppError, state::AppState};
 
-#[derive(Serialize)]
-pub struct IntegrationStatus {
-    integration: &'static str,
-    available: bool,
-    tables_count: usize,
-    constants_count: usize,
+#[derive(Debug, Deserialize)]
+pub struct SaveApiKeyRequest {
+    /// An empty or omitted key keeps the credential already stored.
+    #[serde(default)]
+    api_key: String,
+    model: Option<String>,
 }
 
-/// Small integration endpoint demonstrating access to shared Tabler services.
-/// Integration handlers can call custom_table_service, constant_service,
-/// custom_table_record_service, etc. from AppState in exactly the same way.
-pub async fn status(State(state): State<AppState>) -> Result<Json<IntegrationStatus>, crate::error::AppError> {
-    let tables = state.custom_table_service.list_tables().await?;
-    let constants = state.constant_service.list_constants().await?;
+pub async fn get_config(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(state.google_gemini_service.config().await?))
+}
 
-    Ok(Json(IntegrationStatus {
-        integration: "google-gemini",
-        available: true,
-        tables_count: tables.len(),
-        constants_count: constants.len(),
-    }))
+pub async fn save_api_key(
+    State(state): State<AppState>,
+    Json(payload): Json<SaveApiKeyRequest>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(
+        state
+            .google_gemini_service
+            .save_api_key(&payload.api_key, payload.model.as_deref())
+            .await?,
+    ))
+}
+
+pub async fn list_models(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::integrations::google_gemini::service::GeminiModel>>, AppError> {
+    Ok(Json(state.google_gemini_service.list_models().await?))
+}
+
+pub async fn test_connection(
+    State(state): State<AppState>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(state.google_gemini_service.test_connection().await?))
+}
+
+pub async fn generate_content(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(state.google_gemini_service.generate_content(payload).await?))
+}
+
+pub async fn delete_api_key(
+    State(state): State<AppState>,
+) -> Result<axum::http::StatusCode, AppError> {
+    state.google_gemini_service.delete_api_key().await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
