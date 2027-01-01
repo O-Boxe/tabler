@@ -59,7 +59,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/users", post(create_user));
 
     let private_routes = Router::new()
-        .route("/files", post(crate::files::handler::upload_file))
+        .route("/files", post(crate::files::handler::upload_file).layer(axum::extract::DefaultBodyLimit::max(26 * 1024 * 1024)))
         .route("/files/{uuid}", get(crate::files::handler::get_file).delete(crate::files::handler::delete_file))
         .route("/files/{uuid}/download", get(crate::files::handler::download_file))
         .route("/mail/oauth/google/start", get(crate::mail::oauth_handler::start_google))
