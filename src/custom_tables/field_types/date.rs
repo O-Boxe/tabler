@@ -9,7 +9,7 @@ pub struct DateFieldType;
 pub static DATE_FIELD_TYPE: DateFieldType = DateFieldType;
 
 use super::{FieldTransformationDefinition, TransformationArgumentDefinition};
-fn chrono_format(format: &str) -> String {
+pub(super) fn chrono_format(format: &str) -> String {
     let mut result = format.to_string();
     for (from, to) in [("yyyy", "%Y"), ("yy", "%y"), ("mm", "%m"), ("dd", "%d")] { result = result.replace(from, to); }
     result
