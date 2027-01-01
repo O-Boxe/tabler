@@ -438,8 +438,11 @@ impl GoogleGeminiService {
                                 }
                             }
                             if let Some(call) = part.get("functionCall") {
-                                let value = json!({"functionCall": call});
-                                response_parts.push(value);
+                                // Keep the complete streamed part: Gemini attaches the
+                                // thoughtSignature to the part containing functionCall.
+                                // Rebuilding it from functionCall alone makes the next
+                                // request fail with "missing a thought_signature".
+                                response_parts.push(part.clone());
                                 function_calls.push(call.clone());
                             }
                         }
@@ -462,7 +465,9 @@ impl GoogleGeminiService {
                                         if !text.is_empty() { on_delta(text.to_string()); response_parts.push(json!({"text": text})); }
                                     }
                                     if let Some(call) = part.get("functionCall") {
-                                        response_parts.push(json!({"functionCall": call}));
+                                        // Preserve thoughtSignature and any other provider
+                                        // metadata on the original streamed part.
+                                        response_parts.push(part.clone());
                                         function_calls.push(call.clone());
                                     }
                                 }
