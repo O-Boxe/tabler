@@ -8,3 +8,5 @@ pub use provider::MailProvider;
 pub use registry::MailProviderRegistry;
 pub use service::MailService;
 pub use types::*;
+
+pub mod indexing;
