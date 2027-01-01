@@ -39,6 +39,10 @@ mod m20261228_030000_create_module_imported_portal_accesses;
 mod m20261229_000000_create_custom_table_saved_views;
 mod m20261229_010000_create_write_field_statistics;
 mod m20270101_000001_create_integration_settings;
+mod m20270101_010000_create_ai_conversations;
+mod m20270101_010100_create_ai_messages;
+mod m20270101_010200_create_ai_generations;
+mod m20270101_010300_create_ai_tool_calls;
 
 pub struct Migrator;
 
@@ -85,6 +89,10 @@ impl MigratorTrait for Migrator {
             Box::new(m20261229_000000_create_custom_table_saved_views::Migration),
             Box::new(m20261229_010000_create_write_field_statistics::Migration),
             Box::new(m20270101_000001_create_integration_settings::Migration),
+            Box::new(m20270101_010000_create_ai_conversations::Migration),
+            Box::new(m20270101_010100_create_ai_messages::Migration),
+            Box::new(m20270101_010200_create_ai_generations::Migration),
+            Box::new(m20270101_010300_create_ai_tool_calls::Migration),
         ]
     }
 }
