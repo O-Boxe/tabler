@@ -9,7 +9,6 @@ pub struct SaveApiKeyRequest {
     /// An empty or omitted key keeps the credential already stored.
     #[serde(default)]
     api_key: String,
-    model: Option<String>,
 }
 
 pub async fn get_config(
@@ -25,7 +24,7 @@ pub async fn save_api_key(
     Ok(Json(
         state
             .google_gemini_service
-            .save_api_key(&payload.api_key, payload.model.as_deref())
+            .save_api_key(&payload.api_key)
             .await?,
     ))
 }
