@@ -150,7 +150,7 @@ impl AiConversationService {
                     .map(|message| message.content.clone())
                     .unwrap_or_else(|| json!({"parts":[]}));
                 let resolved_model = response.model.clone().unwrap_or_else(|| model_id.clone());
-                self.repository.update_message(assistant_message.clone(), response_content.clone(), "completed".into(), json!({"tool_calls":response.tool_calls.clone(),"generation":{"uuid":generation_uuid,"provider_id":provider_id,"model_id":resolved_model,"usage":response.usage.clone(),"duration_ms":started.elapsed().as_millis(),"finish_reason":response.finish_reason.clone()}})).await?;
+                self.repository.update_message(assistant_message.clone(), response_content.clone(), "completed".into(), json!({"tool_calls":response.tool_calls.clone(),"generation":{"uuid":generation_uuid,"provider_id":provider_id,"model_id":resolved_model.clone(),"usage":response.usage.clone(),"duration_ms":started.elapsed().as_millis(),"finish_reason":response.finish_reason.clone()}})).await?;
                 for call in &response.tool_calls {
                     self.repository.create_tool_call(generation_uuid, assistant_message.uuid, call).await?;
                 }
