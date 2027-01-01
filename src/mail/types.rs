@@ -105,6 +105,7 @@ pub struct MailMessage {
 pub struct MailMessageQuery {
     pub folder_id: Option<String>,
     pub search: Option<String>,
+    #[serde(default)]
     pub unread_only: bool,
     pub page_token: Option<String>,
     pub limit: Option<u16>,
@@ -115,7 +116,9 @@ pub struct MailMessageQuery {
     pub from: Option<String>,
     pub to: Option<String>,
     pub has_attachments: Option<bool>,
+    #[serde(default)]
     pub starred_only: bool,
+    #[serde(default)]
     pub important_only: bool,
 }
 
