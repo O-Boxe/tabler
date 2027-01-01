@@ -642,7 +642,7 @@ where
                 "the id field cannot be cleared".to_string(),
             ));
         }
-        if field.is_required {
+        if field.is_required && field_type != FieldType::File {
             return Err(AppError::Validation(format!(
                 "required field '{}' cannot be cleared",
                 field.name
@@ -1201,7 +1201,7 @@ where
                 if field.is_required
                     && !matches!(
                         field_type,
-                        FieldType::Id | FieldType::CreatedAt | FieldType::UpdatedAt
+                        FieldType::Id | FieldType::CreatedAt | FieldType::UpdatedAt | FieldType::File
                     )
                 {
                     return Err(AppError::Validation(format!(
@@ -2940,7 +2940,7 @@ fn validate_record_against_fields(
         let value = obj.get(&name).or_else(|| obj.get(&field.name));
 
         if let Some(value) = value {
-            if field.is_required && value.is_null() {
+            if field.is_required && value.is_null() && field_type != FieldType::File {
                 return Err(AppError::Validation(format!(
                     "field '{}' cannot be null",
                     field.name
@@ -2952,7 +2952,7 @@ fn validate_record_against_fields(
                 .map_err(|err| AppError::Validation(err.to_string()))?;
         } else if field.is_required
             && require_all_fields
-            && !matches!(field_type, FieldType::CreatedAt | FieldType::UpdatedAt)
+            && !matches!(field_type, FieldType::CreatedAt | FieldType::UpdatedAt | FieldType::File)
         {
             return Err(AppError::Validation(format!(
                 "missing required field '{}' for table record",
