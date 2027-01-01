@@ -546,7 +546,28 @@ impl MailProvider for GmailProvider {
                 let page_token = if parts.first() == Some(&"history-page") { parts.get(2).copied() } else { None };
                 let mut params = vec![("startHistoryId", history_id.to_owned()), ("maxResults", limit.to_string()), ("historyTypes", "messageAdded".into()), ("historyTypes", "labelAdded".into()), ("historyTypes", "labelRemoved".into())];
                 if let Some(page) = page_token { params.push(("pageToken", page.to_owned())); }
-                let response = self.get_json("/history", &token, &params).await?;
+                let response = match self.get_json("/history", &token, &params).await {
+                    Ok(response) => response,
+                    // Gmail expires history IDs after a period of inactivity. Restart
+                    // with a full listing instead of leaving the account permanently stuck.
+                    Err(AppError::Integration(message)) if message.contains("404") => {
+                        let profile = self.get_profile(&token).await?;
+                        let current_history = profile.get("historyId").and_then(Value::as_str).unwrap_or_default().to_owned();
+                        let full_params = vec![("maxResults", limit.to_string())];
+                        let full_response = self.get_json("/messages", &token, &full_params).await?;
+                        let ids = full_response.get("messages").and_then(Value::as_array).into_iter().flatten()
+                            .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_owned))
+                            .collect::<Vec<_>>();
+                        let next_page = full_response.get("nextPageToken").and_then(Value::as_str);
+                        let next_cursor = if let Some(page) = next_page {
+                            Some(format!("page|{current_history}|{page}"))
+                        } else {
+                            Some(format!("history|{current_history}"))
+                        };
+                        return self.fetch_message_batch(ids, next_cursor, next_page.is_some(), &token).await;
+                    }
+                    Err(error) => return Err(error),
+                };
                 let mut ids = HashSet::new();
                 for entry in response.get("history").and_then(Value::as_array).into_iter().flatten() {
                     for collection in ["messagesAdded", "labelsAdded", "labelsRemoved"] {
