@@ -1,7 +1,7 @@
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use serde_json::Value;
 
-use super::FieldTypeDefinition;
+use super::{FieldTypeDefinition, FieldTransformationDefinition, TransformationArgumentDefinition};
 use crate::custom_tables::field_type::{FieldFilterOperator, FieldType, FieldTypeError};
 
 #[derive(Debug, Default)]
@@ -10,6 +10,19 @@ pub struct DateTimeFieldType;
 pub static DATETIME_FIELD_TYPE: DateTimeFieldType = DateTimeFieldType;
 
 impl FieldTypeDefinition for DateTimeFieldType {
+    fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
+        vec![FieldTransformationDefinition { name: "date-format", label: "Format de date", description: "Formate une date et heure.", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true }] }]
+    }
+    fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
+        if value.is_null() { return Ok(value); }
+        let (name, format) = expression.split_once(':').unwrap_or((expression, ""));
+        if name.trim() != "date-format" || format.trim().is_empty() { return Err(FieldTypeError::InvalidProps("date-format attend un format".into())); }
+        let raw = value.as_str().ok_or_else(|| FieldTypeError::InvalidProps("date-format attend une date texte".into()))?;
+        let fmt = super::date::chrono_format(format.trim());
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) { return Ok(Value::String(dt.format(&fmt).to_string())); }
+        if let Ok(dt) = NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S") { return Ok(Value::String(dt.format(&fmt).to_string())); }
+        Err(FieldTypeError::InvalidProps(format!("date/heure invalide: {raw}")))
+    }
     fn name(&self) -> &'static str {
         "date_time"
     }
