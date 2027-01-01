@@ -4,7 +4,6 @@ use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
     QueryFilter, TransactionTrait,
 };
-use serde_json::json;
 use uuid::Uuid;
 
 use crate::entities::{
@@ -57,8 +56,8 @@ impl MailIndexService {
                 compact.chars().take(240).collect()
             })
         });
-        let received_at = message.received_at;
-        let sent_at = message.sent_at;
+        let received_at = message.received_at.clone();
+        let sent_at = message.sent_at.clone();
 
         let active = mail_messages::ActiveModel {
             uuid: Set(message_uuid),
