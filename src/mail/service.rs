@@ -55,6 +55,10 @@ impl MailService {
         self.provider(account)?.set_read(account, message_id, is_read, context).await
     }
 
+    pub async fn set_starred(&self, account: &MailAccountRef, message_id: &str, is_starred: bool, context: &RequestContext) -> Result<(), AppError> {
+        self.provider(account)?.set_starred(account, message_id, is_starred, context).await
+    }
+
     pub async fn move_message(&self, account: &MailAccountRef, message_id: &str, destination_folder_id: &str, context: &RequestContext) -> Result<(), AppError> {
         self.provider(account)?.move_message(account, message_id, destination_folder_id, context).await
     }

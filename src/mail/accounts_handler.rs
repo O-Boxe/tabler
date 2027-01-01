@@ -4,13 +4,13 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{context::RequestContext, error::AppError, state::AppState};
 use super::{accounts::{CreateMailAccount, MailAccountSummary}, types::{MailAddress, MailAttachment, MailMessage, MailMessageQuery}};
-use crate::entities::{mail_attachments, mail_messages, mail_participants};
+use crate::entities::{mail_attachments, mail_folders, mail_message_folders, mail_messages, mail_participants};
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateMailCredentialsRequest {
@@ -192,4 +192,120 @@ pub async fn get_account_message(
         headers: Some(row.headers),
         attachments,
     }))
+}
+
+
+#[derive(Debug, Deserialize)]
+pub struct SetMailMessageFlagRequest {
+    pub value: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MoveMailMessageRequest {
+    pub folder_id: String,
+}
+
+async fn owned_message(
+    state: &AppState,
+    account_uuid: Uuid,
+    message_id: &str,
+    context: &RequestContext,
+) -> Result<mail_messages::Model, AppError> {
+    state.mail_account_service.get(account_uuid, context).await?;
+    mail_messages::Entity::find()
+        .filter(mail_messages::Column::AccountUuid.eq(account_uuid))
+        .filter(mail_messages::Column::ProviderMessageId.eq(message_id))
+        .one(&state.db)
+        .await?
+        .ok_or(AppError::RecordRestricted)
+}
+
+fn mail_account_ref(account: MailAccountSummary) -> crate::mail::MailAccountRef {
+    crate::mail::MailAccountRef { uuid: account.uuid, provider_id: account.provider_id }
+}
+
+pub async fn set_account_message_read(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, message_id)): Path<(Uuid, String)>,
+    Json(payload): Json<SetMailMessageFlagRequest>,
+) -> Result<StatusCode, AppError> {
+    let row = owned_message(&state, account_uuid, &message_id, &context).await?;
+    let account = state.mail_account_service.get(account_uuid, &context).await?;
+    state.mail_service.set_read(&mail_account_ref(account), &message_id, payload.value, &context).await?;
+    let mut active: mail_messages::ActiveModel = row.into();
+    active.is_read = Set(payload.value);
+    active.updated_at = Set(chrono::Utc::now().fixed_offset());
+    active.update(&state.db).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn set_account_message_starred(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, message_id)): Path<(Uuid, String)>,
+    Json(payload): Json<SetMailMessageFlagRequest>,
+) -> Result<StatusCode, AppError> {
+    let row = owned_message(&state, account_uuid, &message_id, &context).await?;
+    let account = state.mail_account_service.get(account_uuid, &context).await?;
+    state.mail_service.set_starred(&mail_account_ref(account), &message_id, payload.value, &context).await?;
+    let mut active: mail_messages::ActiveModel = row.into();
+    active.is_starred = Set(payload.value);
+    active.updated_at = Set(chrono::Utc::now().fixed_offset());
+    active.update(&state.db).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn move_account_message(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, message_id)): Path<(Uuid, String)>,
+    Json(payload): Json<MoveMailMessageRequest>,
+) -> Result<StatusCode, AppError> {
+    let row = owned_message(&state, account_uuid, &message_id, &context).await?;
+    let destination = mail_folders::Entity::find()
+        .filter(mail_folders::Column::AccountUuid.eq(account_uuid))
+        .filter(mail_folders::Column::ProviderFolderId.eq(payload.folder_id.clone()))
+        .one(&state.db).await?
+        .ok_or(AppError::RecordRestricted)?;
+    let account = state.mail_account_service.get(account_uuid, &context).await?;
+    state.mail_service.move_message(&mail_account_ref(account), &message_id, &payload.folder_id, &context).await?;
+
+    let txn = state.db.begin().await?;
+    mail_message_folders::Entity::delete_many()
+        .filter(mail_message_folders::Column::MessageUuid.eq(row.uuid))
+        .exec(&txn).await?;
+    mail_message_folders::ActiveModel {
+        message_uuid: Set(row.uuid),
+        folder_uuid: Set(destination.uuid),
+    }.insert(&txn).await?;
+    txn.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn trash_account_message(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, message_id)): Path<(Uuid, String)>,
+) -> Result<StatusCode, AppError> {
+    let row = owned_message(&state, account_uuid, &message_id, &context).await?;
+    let account = state.mail_account_service.get(account_uuid, &context).await?;
+    state.mail_service.delete_message(&mail_account_ref(account), &message_id, &context).await?;
+
+    let trash = mail_folders::Entity::find()
+        .filter(mail_folders::Column::AccountUuid.eq(account_uuid))
+        .filter(mail_folders::Column::ProviderFolderId.eq("TRASH"))
+        .one(&state.db).await?;
+    let txn = state.db.begin().await?;
+    mail_message_folders::Entity::delete_many()
+        .filter(mail_message_folders::Column::MessageUuid.eq(row.uuid))
+        .exec(&txn).await?;
+    if let Some(folder) = trash {
+        mail_message_folders::ActiveModel {
+            message_uuid: Set(row.uuid),
+            folder_uuid: Set(folder.uuid),
+        }.insert(&txn).await?;
+    }
+    txn.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }

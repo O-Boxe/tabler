@@ -68,6 +68,16 @@ pub trait MailProvider: Send + Sync {
         context: &RequestContext,
     ) -> Result<(), AppError>;
 
+    async fn set_starred(
+        &self,
+        _account: &MailAccountRef,
+        _message_id: &str,
+        _is_starred: bool,
+        _context: &RequestContext,
+    ) -> Result<(), AppError> {
+        Err(AppError::Integration("This mail provider does not support starring messages.".into()))
+    }
+
     async fn move_message(
         &self,
         account: &MailAccountRef,

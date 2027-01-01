@@ -385,6 +385,12 @@ impl MailProvider for GmailProvider {
         self.post_json(&format!("/messages/{}/modify", Self::path_component(message_id)), &token, json!({"addLabelIds": add, "removeLabelIds": remove})).await
     }
 
+    async fn set_starred(&self, account: &MailAccountRef, message_id: &str, is_starred: bool, context: &RequestContext) -> Result<(), AppError> {
+        let token = self.access_token(account, context).await?;
+        let (add, remove) = if is_starred { (vec!["STARRED"], Vec::<&str>::new()) } else { (Vec::<&str>::new(), vec!["STARRED"]) };
+        self.post_json(&format!("/messages/{}/modify", Self::path_component(message_id)), &token, json!({"addLabelIds": add, "removeLabelIds": remove})).await
+    }
+
     async fn move_message(&self, account: &MailAccountRef, message_id: &str, destination_folder_id: &str, context: &RequestContext) -> Result<(), AppError> {
         let token = self.access_token(account, context).await?;
         self.post_json(&format!("/messages/{}/modify", Self::path_component(message_id)), &token, json!({"addLabelIds": [destination_folder_id], "removeLabelIds": ["INBOX"]})).await
