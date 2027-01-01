@@ -38,6 +38,7 @@ mod m20261228_020000_create_module_imported_navigation_assets;
 mod m20261228_030000_create_module_imported_portal_accesses;
 mod m20261229_000000_create_custom_table_saved_views;
 mod m20261229_010000_create_write_field_statistics;
+mod m20270101_000001_create_integration_settings;
 
 pub struct Migrator;
 
@@ -83,6 +84,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261228_030000_create_module_imported_portal_accesses::Migration),
             Box::new(m20261229_000000_create_custom_table_saved_views::Migration),
             Box::new(m20261229_010000_create_write_field_statistics::Migration),
+            Box::new(m20270101_000001_create_integration_settings::Migration),
         ]
     }
 }
