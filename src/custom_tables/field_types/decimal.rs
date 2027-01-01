@@ -11,7 +11,7 @@ pub static DECIMAL_FIELD_TYPE: DecimalFieldType = DecimalFieldType;
 use super::{FieldTransformationDefinition, TransformationArgumentDefinition};
 impl FieldTypeDefinition for DecimalFieldType {
     fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
-        vec![{ name: "number-format", label: "Format numérique", description: "Affiche un nombre avec un nombre fixe de décimales.", arguments: vec![TransformationArgumentDefinition { name: "decimals", label: "Décimales", required: true }] }]
+        vec![FieldTransformationDefinition { name: "number-format", label: "Format numérique", description: "Affiche un nombre avec un nombre fixe de décimales.", arguments: vec![TransformationArgumentDefinition { name: "decimals", label: "Décimales", required: true }] }]
     }
     fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
         if value.is_null() { return Ok(value); }

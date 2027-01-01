@@ -242,7 +242,7 @@ where
                             field.r#type
                         )));
                     }
-                    return field_type.apply_transformation(value, expression).map_err(AppError::Validation);
+                    return field_type.apply_transformation(value, expression).map_err(|error| AppError::Validation(error.to_string()));
                 }
                 return Ok(value);
             };
