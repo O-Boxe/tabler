@@ -262,8 +262,11 @@ impl GmailProvider {
         } else if let Some(data) = body.get("data").and_then(Value::as_str) {
             if let Some(decoded) = Self::decode_body(data) {
                 if let Ok(value) = String::from_utf8(decoded) {
-                    if mime == "text/plain" && text.is_none() { *text = Some(value); }
-                    if mime == "text/html" && html.is_none() { *html = Some(value); }
+                    if mime == "text/plain" && text.is_none() {
+                        *text = Some(value);
+                    } else if mime == "text/html" && html.is_none() {
+                        *html = Some(value);
+                    }
                 }
             }
         }
@@ -316,7 +319,7 @@ impl GmailProvider {
 
     fn to_message(normalized: NormalizedMailMessage) -> MailMessage {
         let id = normalized.provider_message_id.clone();
-        let attachments = normalized.attachments.iter().enumerate().map(|(index, item)| MailAttachment {
+        let attachments: Vec<MailAttachment> = normalized.attachments.iter().enumerate().map(|(index, item)| MailAttachment {
             id: item.provider_attachment_id.clone().unwrap_or_else(|| format!("attachment-{index}")),
             filename: item.filename.clone(),
             content_type: item.mime_type.clone(),
