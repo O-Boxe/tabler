@@ -141,8 +141,8 @@ impl AiConversationService {
             provider_options: json!({}),
         };
 
-        let mut on_delta = |delta: String| { if let Some(sender) = &stream { let _ = sender.send(json!({"type":"delta","text":delta})); } };
-        let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_delta) => Some(result), _ = cancellation_receiver.changed() => None };
+        let mut on_event = |event: Value| { if let Some(sender) = &stream { let _ = sender.send(event); } };
+        let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_event) => Some(result), _ = cancellation_receiver.changed() => None };
         drop(generation_guard);
         match generation_result {
             Some(Ok(response)) => {
@@ -188,6 +188,8 @@ impl AiConversationService {
                         "usage": response.usage,
                         "duration_ms": started.elapsed().as_millis(),
                         "finish_reason": response.finish_reason,
+                        "model": response.model,
+                        "tool_calls": response.tool_calls,
                     }
                 }))
             }
