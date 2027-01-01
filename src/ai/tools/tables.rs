@@ -79,7 +79,7 @@ pub(super) async fn execute(
 
             let fields = crate::entities::custom_table_fields::Entity::find()
                 .filter(crate::entities::custom_table_fields::Column::TableUuid.eq(table_uuid))
-                .order_by_asc(crate::entities::custom_table_fields::Column::created_at)
+                .order_by_asc(crate::entities::custom_table_fields::Column::CreatedAt)
                 .all(db)
                 .await?;
 
