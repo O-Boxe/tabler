@@ -58,10 +58,10 @@ pub(super) fn definitions() -> Vec<AiToolDefinition> {
     vec![
         AiToolDefinition {
             name: "list_records".into(),
-            description: "Lists records from a custom table. Supports the Tabler JSON filter syntax and pagination. Use get_table_schema first to discover field names.".into(),
+            description: "Lists and searches records in a custom table. Use list_fields or get_table_schema first to discover the exact normalized field names, field types, and relation fields; never guess them. The filters argument accepts the native Tabler advanced-filter JSON expression: combine conditions with $and / $or arrays and $not, use nested objects to filter through relation fields, and use field operators such as eq, ne, gt, gte, lt, lte, contains, starts_with, ends_with, and in. A field condition can be a direct value (equality) or an object of operators. Dynamic filter keys using the supported bind: and insert: prefixes are also resolved by the filter engine. Preserve this JSON structure when calling the tool. Omit filters to retrieve records without an additional filter. Pagination defaults to 25 records and is capped at 100.".into(),
             parameters: json!({"type":"object","properties":{
                 "table_uuid":{"type":"string","description":"UUID of the custom table"},
-                "filters":{"type":"object","description":"Optional Tabler record filter JSON"},
+                "filters":{"type":"object","description":"Optional native Tabler filter expression. Examples: {\"status\":\"paid\"} for equality; {\"$and\":[{\"amount\":{\"gte\":100}},{\"customer\":{\"name\":{\"contains\":\"Martin\"}}}]} for combined and nested relation conditions; {\"$or\":[{\"status\":\"paid\"},{\"status\":\"pending\"}]} for alternatives; {\"$not\":{\"archived\":true}} for negation. Supported field operators: eq, ne, gt, gte, lt, lte, contains, starts_with, ends_with, in (prefixing an operator with $ is also accepted). Relation fields accept nested field conditions; relation_multiple supports contains and in. The $filters wrapper is accepted. Dynamic keys with bind: and insert: are supported; keep their native syntax. Use normalized field names discovered with list_fields/get_table_schema."},
                 "offset":{"type":"integer","minimum":0},
                 "limit":{"type":"integer","minimum":1,"maximum":100}
             },"required":["table_uuid"]}),
