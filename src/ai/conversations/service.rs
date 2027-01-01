@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::{Arc, Mutex}, time::Instant};
 use tokio::sync::watch;
-use crate::ai::{provider::AiProvider, registry::{AiProviderRegistry, AiToolRegistry}, types::{AiMessage, AiRequest}};
+use crate::ai::{provider::AiProvider, registry::{AiProviderRegistry, AiToolRegistry, ToolApprovalBroker}, types::{AiMessage, AiRequest}};
 use uuid::Uuid;
 
 use crate::{context::RequestContext, entities::{ai_conversations, ai_messages}, error::AppError};
@@ -13,10 +13,10 @@ impl Drop for ActiveGenerationGuard {
 }
 
 #[derive(Clone)]
-pub struct AiConversationService { repository: AiConversationRepository, providers: AiProviderRegistry, tools: AiToolRegistry, active_generations: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>> }
+pub struct AiConversationService { repository: AiConversationRepository, providers: AiProviderRegistry, tools: AiToolRegistry, approval_broker: Arc<ToolApprovalBroker>, active_generations: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>> }
 
 impl AiConversationService {
-    pub fn new(repository: AiConversationRepository, providers: AiProviderRegistry) -> Self { Self { repository, providers, tools: AiToolRegistry::default(), active_generations: Arc::new(Mutex::new(HashMap::new())) } }
+    pub fn new(repository: AiConversationRepository, providers: AiProviderRegistry) -> Self { Self { repository, providers, tools: AiToolRegistry::default(), approval_broker: Arc::new(ToolApprovalBroker::default()), active_generations: Arc::new(Mutex::new(HashMap::new())) } }
 
     fn user_id(context: &RequestContext) -> Result<i32, AppError> {
         let id = context.user_session.as_ref().map(|session| session.user.id).ok_or(AppError::AccessRestricted)?;
@@ -141,9 +141,9 @@ impl AiConversationService {
             provider_options: json!({}),
         };
 
-        let mut on_event = |event: Value| { if let Some(sender) = &stream { let _ = sender.send(event); } };
+        let tools = if let Some(events) = stream.clone() {\n            self.tools.with_approval(self.approval_broker.clone(), Self::user_id(context)?, uuid, events)\n        } else {\n            AiToolRegistry::default()\n        };\n        let mut on_event = |event: Value| { if let Some(sender) = &stream { let _ = sender.send(event); } };
         on_event(json!({"type":"status","phase":"starting"}));
-        let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_event) => Some(result), _ = cancellation_receiver.changed() => None };
+        let generation_result = tokio::select! { result = provider.generate_stream(request, context, &tools, &mut on_event) => Some(result), _ = cancellation_receiver.changed() => None };
         drop(generation_guard);
         match generation_result {
             Some(Ok(response)) => {
