@@ -179,7 +179,7 @@ impl MailOAuthService {
             "scope": token.scope.unwrap_or_default(),
         });
 
-        self.accounts.create(CreateMailAccount {
+        self.accounts.connect_oauth(CreateMailAccount {
             provider_id: "gmail".into(),
             name: user.name.unwrap_or_else(|| user.email.clone()),
             email: user.email,
