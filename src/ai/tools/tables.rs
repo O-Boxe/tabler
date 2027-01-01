@@ -35,8 +35,10 @@ pub(super) async fn execute(
     match name {
         "list_tables" => {
             let tables = custom_tables::Entity::find()
-                .order_by_asc(custom_tables::Column::plural_name)
-                .all(db).await?;
+                .order_by_asc(custom_tables::Column::PluralName)
+                .all(db)
+                .await?;
+
             let visible = tables.into_iter()
                 .filter(|table| can_read_table(context, table.uuid))
                 .map(|table| json!({ "uuid": table.uuid, "name": table.plural_name, "singular_name": table.singular_name, "slug": table.slug, "symbol": table.symbol }))
