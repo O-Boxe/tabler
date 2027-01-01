@@ -73,6 +73,14 @@ impl AiConversationRepository {
         }.insert(&self.db).await
     }
 
+
+    pub async fn list_generations(&self, conversation_uuid: Uuid, limit: u64) -> Result<Vec<ai_generations::Model>, sea_orm::DbErr> {
+        ai_generations::Entity::find()
+            .filter(ai_generations::Column::ConversationUuid.eq(conversation_uuid))
+            .order_by_desc(ai_generations::Column::CreatedAt)
+            .limit(limit).all(&self.db).await
+    }
+
     pub async fn create_generation(&self, conversation_uuid: Uuid, provider_id: String, model_id: String) -> Result<ai_generations::Model, sea_orm::DbErr> {
         ai_generations::ActiveModel {
             uuid: Set(Uuid::new_v4()), conversation_uuid: Set(conversation_uuid),
