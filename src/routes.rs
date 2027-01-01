@@ -59,6 +59,8 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/users", post(create_user));
 
     let private_routes = Router::new()
+        .route("/ai/providers", get(ai_conversations::list_providers))
+        .route("/ai/providers/{provider_id}/models", get(ai_conversations::list_provider_models))
         .route("/ai/conversations", get(ai_conversations::list).post(ai_conversations::create))
         .route("/ai/conversations/{uuid}", get(ai_conversations::get).patch(ai_conversations::update).delete(ai_conversations::delete))
         .route("/ai/conversations/{uuid}/messages", get(ai_conversations::list_messages).post(ai_conversations::create_message))
