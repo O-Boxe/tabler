@@ -1,7 +1,6 @@
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Arc, time::Instant};
-use tokio::sync::Mutex;
-use tokio_util::sync::CancellationToken;
+use tokio::sync::{watch, Mutex};
 use crate::ai::{provider::AiProvider, registry::{AiProviderRegistry, AiToolRegistry}, types::{AiMessage, AiRequest}};
 use uuid::Uuid;
 
@@ -9,7 +8,7 @@ use crate::{context::RequestContext, entities::{ai_conversations, ai_messages}, 
 use super::{dto::{CreateConversationRequest, CreateMessageRequest, MessagePagination, UpdateConversationRequest}, repository::AiConversationRepository};
 
 #[derive(Clone)]
-pub struct AiConversationService { repository: AiConversationRepository, providers: AiProviderRegistry, tools: AiToolRegistry, active_generations: Arc<Mutex<HashMap<Uuid, CancellationToken>>> }
+pub struct AiConversationService { repository: AiConversationRepository, providers: AiProviderRegistry, tools: AiToolRegistry, active_generations: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>> }
 
 impl AiConversationService {
     pub fn new(repository: AiConversationRepository, providers: AiProviderRegistry) -> Self { Self { repository, providers, tools: AiToolRegistry::default(), active_generations: Arc::new(Mutex::new(HashMap::new())) } }
@@ -56,7 +55,7 @@ impl AiConversationService {
     pub async fn cancel_generation(&self, context: &RequestContext, uuid: Uuid) -> Result<bool, AppError> {
         self.get(context, uuid).await?;
         let active = self.active_generations.lock().await;
-        if let Some(token) = active.get(&uuid) { token.cancel(); Ok(true) } else { Ok(false) }
+        if let Some(token) = active.get(&uuid) { let _ = token.send(true); Ok(true) } else { Ok(false) }
     }
 
     pub async fn messages(&self, context: &RequestContext, uuid: Uuid, pagination: MessagePagination) -> Result<Vec<ai_messages::Model>, AppError> {
@@ -135,11 +134,13 @@ impl AiConversationService {
         {
             let mut active = self.active_generations.lock().await;
             if active.contains_key(&uuid) { return Err(AppError::Validation("Une génération est déjà en cours dans cette discussion.".into())); }
-            active.insert(uuid, CancellationToken::new());
+            let (cancellation_sender, _cancellation_receiver) = watch::channel(false);
+            active.insert(uuid, cancellation_sender);
         }
         let cancellation = self.active_generations.lock().await.get(&uuid).cloned().ok_or_else(|| AppError::Validation("Impossible d’initialiser l’annulation.".into()))?;
+        let mut cancellation_receiver = cancellation.subscribe();
         let mut on_delta = |delta: String| { if let Some(sender) = &stream { let _ = sender.send(json!({"type":"delta","text":delta})); } };
-        let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_delta) => Some(result), _ = cancellation.cancelled() => None };
+        let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_delta) => Some(result), _ = cancellation_receiver.changed() => None };
         self.active_generations.lock().await.remove(&uuid);
         match generation_result {
             Some(Ok(response)) => {
