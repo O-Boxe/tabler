@@ -76,7 +76,7 @@ pub(super) fn definitions() -> Vec<AiToolDefinition> {
         },
         AiToolDefinition {
             name: "create_record".into(),
-            description: "Creates a record in a custom table. Requires explicit user approval before execution. Provide field values as a JSON object using normalized field names.".into(),
+            description: "Creates a record in a custom table. Provide field values as a JSON object using normalized field names.".into(),
             parameters: json!({"type":"object","properties":{
                 "table_uuid":{"type":"string"},
                 "values":{"type":"object","description":"Record field values"}
@@ -84,7 +84,7 @@ pub(super) fn definitions() -> Vec<AiToolDefinition> {
         },
         AiToolDefinition {
             name: "update_record".into(),
-            description: "Updates fields of an existing record. Requires explicit user approval before execution. Only supplied fields are changed; use normalized field names.".into(),
+            description: "Updates fields of an existing record. Only supplied fields are changed; use normalized field names.".into(),
             parameters: json!({"type":"object","properties":{
                 "table_uuid":{"type":"string"},
                 "record_id":{"type":"string"},
@@ -93,7 +93,7 @@ pub(super) fn definitions() -> Vec<AiToolDefinition> {
         },
         AiToolDefinition {
             name: "delete_record".into(),
-            description: "Permanently deletes one record from a custom table. Always requires explicit user approval before execution.".into(),
+            description: "Permanently deletes one record from a custom table.".into(),
             parameters: json!({"type":"object","properties":{
                 "table_uuid":{"type":"string"},
                 "record_id":{"type":"string"}
