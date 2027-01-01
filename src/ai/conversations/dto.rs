@@ -32,6 +32,7 @@ pub struct CreateMessageRequest {
     pub model_id: Option<String>,
     pub status: Option<String>,
     pub metadata: Option<Value>,
+    pub regenerate_message_uuid: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize)]
