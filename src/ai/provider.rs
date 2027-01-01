@@ -23,8 +23,8 @@ pub trait AiProvider: Send + Sync {
         tools: &AiToolRegistry,
     ) -> Result<AiResponse, AppError>;
 
-    /// Generate a response while forwarding text deltas as they become available.
-    /// Providers without native streaming inherit a single final delta fallback.
+    /// Generate a response while forwarding provider-neutral generation events.
+    /// Providers without native streaming inherit a single final text-delta fallback.
     async fn generate_stream(
         &self,
         request: AiRequest,
