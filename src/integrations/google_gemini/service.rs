@@ -88,13 +88,19 @@ impl GoogleGeminiService {
 
     pub async fn save_api_key(&self, api_key: &str, model: Option<&str>) -> Result<Value, AppError> {
         let api_key = api_key.trim();
-        if api_key.is_empty() { return Err(AppError::Validation("API key cannot be empty".into())); }
         let model = model.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(DEFAULT_MODEL);
         if model.contains('/') || model.contains(':') { return Err(AppError::Validation("invalid Gemini model name".into())); }
-        // Validate the credential before persisting it.
-        self.fetch_models_with_key(api_key).await?;
-        let encrypted_secret = Self::encrypt_secret(api_key)?;
-        if let Some(existing) = self.setting().await? {
+        let existing = self.setting().await?;
+        // An empty key means keep the previously saved credential (model-only update).
+        let encrypted_secret = if api_key.is_empty() {
+            existing.as_ref().and_then(|row| row.encrypted_secret.clone())
+                .ok_or_else(|| AppError::Validation("API key is required for the first configuration".into()))?
+        } else {
+            // Validate the credential before persisting it.
+            self.fetch_models_with_key(api_key).await?;
+            Self::encrypt_secret(api_key)?
+        };
+        if let Some(existing) = existing {
             let mut active: integration_settings::ActiveModel = existing.into();
             active.encrypted_secret = Set(Some(encrypted_secret));
             active.config = Set(json!({"model": model}));
