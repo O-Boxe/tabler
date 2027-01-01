@@ -63,6 +63,12 @@ impl AiConversationRepository {
         query.order_by_desc(ai_messages::Column::Sequence).limit(limit).all(&self.db).await
     }
 
+    pub async fn find_message(&self, conversation_uuid: Uuid, message_uuid: Uuid) -> Result<Option<ai_messages::Model>, sea_orm::DbErr> {
+        ai_messages::Entity::find_by_id(message_uuid)
+            .filter(ai_messages::Column::ConversationUuid.eq(conversation_uuid))
+            .one(&self.db).await
+    }
+
     pub async fn create_message(&self, conversation_uuid: Uuid, sequence: i64, role: String, content: serde_json::Value, parent_message_uuid: Option<Uuid>, provider_id: Option<String>, model_id: Option<String>, status: String, metadata: serde_json::Value) -> Result<ai_messages::Model, sea_orm::DbErr> {
         let now = Utc::now().into();
         ai_messages::ActiveModel {
