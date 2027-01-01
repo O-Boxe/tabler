@@ -45,6 +45,7 @@ pub struct TransformationArgumentDefinition {
 pub struct TransformationArgumentOption {
     pub label: &'static str,
     pub value: &'static str,
+}
 
 pub trait FieldTypeDefinition: Send + Sync {
     fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> { Vec::new() }
