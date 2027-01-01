@@ -32,6 +32,16 @@ pub async fn create_message(State(state): State<AppState>, Extension(context): E
     Ok(Json(serde_json::to_value(state.ai_conversation_service.send_message(&context, uuid, request).await?).unwrap_or_default()))
 }
 
+pub async fn regenerate_message(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path((uuid, message_uuid)): Path<(Uuid, Uuid)>, Json(mut request): Json<CreateMessageRequest>) -> Result<Json<serde_json::Value>, AppError> {
+    request.regenerate_message_uuid = Some(message_uuid);
+    Ok(Json(serde_json::to_value(state.ai_conversation_service.send_message(&context, uuid, request).await?).unwrap_or_default()))
+}
+
+pub async fn cancel_generation(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>) -> Result<Json<serde_json::Value>, AppError> {
+    let cancelled = state.ai_conversation_service.cancel_generation(&context, uuid).await?;
+    Ok(Json(serde_json::json!({"cancelled": cancelled})))
+}
+
 pub async fn list_providers(State(state): State<AppState>) -> Json<Vec<String>> {
     Json(state.ai_provider_registry.ids())
 }
