@@ -262,7 +262,8 @@ impl GoogleGeminiService {
         let requested_model = payload
             .get("model")
             .and_then(Value::as_str)
-            .unwrap_or(configured_model);
+            .unwrap_or(configured_model)
+            .to_owned();
         // Never trust a model identifier supplied by the client: verify it against
         // the models exposed by Google's API for this configured credential.
         let available_models = self.fetch_models_with_key(&key).await?;
