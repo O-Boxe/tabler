@@ -23,10 +23,10 @@ mod roles;
 
 use std::net::SocketAddr;
 
-use axum::http::{header, HeaderName, HeaderValue, Method};
+use axum::http::HeaderValue;
 use sea_orm::Database;
 use state::AppState;
-use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 use crate::{
     database::query_statistics::QueryStatisticsService,
@@ -164,26 +164,41 @@ async fn main() {
         portal_access_service,
     };
 
+    // Keep production origins explicit while allowing any localhost port in development.
+    // Configure additional origins with CORS_ALLOWED_ORIGINS, separated by commas.
+    let mut allowed_origins = vec![
+        "http://localhost:4040".parse::<HeaderValue>().unwrap(),
+        "http://127.0.0.1:4040".parse::<HeaderValue>().unwrap(),
+    ];
+    if let Ok(origins) = std::env::var("CORS_ALLOWED_ORIGINS") {
+        allowed_origins.extend(
+            origins
+                .split(',')
+                .filter_map(|origin| HeaderValue::from_str(origin.trim()).ok()),
+        );
+    }
+
     let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::list([
-            "http://localhost:4040".parse::<HeaderValue>().unwrap(),
-            "http://127.0.0.1:4040".parse().unwrap(),
-        ]))
+        .allow_origin(AllowOrigin::predicate(move |origin, _| {
+            allowed_origins.iter().any(|allowed| allowed == origin)
+                || origin.to_str().ok().is_some_and(|value| {
+                    [
+                        "http://localhost:",
+                        "http://127.0.0.1:",
+                        "https://localhost:",
+                        "https://127.0.0.1:",
+                    ]
+                    .iter()
+                    .any(|prefix| {
+                        value.strip_prefix(prefix).is_some_and(|port| {
+                            !port.is_empty() && port.chars().all(|character| character.is_ascii_digit())
+                        })
+                    })
+                })
+        }))
         .allow_credentials(true)
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::PATCH,
-            Method::DELETE,
-            Method::OPTIONS,
-        ])
-        .allow_headers([
-            header::CONTENT_TYPE,
-            header::ACCEPT,
-            header::AUTHORIZATION,
-            HeaderName::from_static("x-portal-context"),
-        ]);
+        .allow_methods(Any)
+        .allow_headers(Any);
 
     let app = routes::create_routes(state.clone())
         .with_state(state)
