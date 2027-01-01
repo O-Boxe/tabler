@@ -149,27 +149,28 @@ impl AiConversationService {
         let generation_uuid = generation.uuid;
         let started = Instant::now();
         let system_instruction = {
-            let mut instruction = conversation.system_instruction.clone().unwrap_or(Value::Null);
             let citation_rules = "When referring to a Tabler table or record, add an inline citation immediately after its name using exactly [[tabler:table:TABLE_UUID|Table name]] or [[tabler:record:TABLE_UUID:RECORD_ID|Record name]]. Use only UUIDs and record IDs explicitly returned by list_tables, get_table_schema, list_records, or get_record tool results in this conversation. Never guess or invent identifiers. If no verified identifier is available, do not add a citation.";
-            match &mut instruction {
-                Value::String(text) => {
-                    if !text.is_empty() { text.push_str("\\n\\n"); }
+            let instruction = conversation.system_instruction.clone().unwrap_or(Value::Null);
+            let instruction = match instruction {
+                Value::String(mut text) => {
+                    if !text.is_empty() {
+                        text.push_str("\\n\\n");
+                    }
                     text.push_str(citation_rules);
+                    Value::String(text)
                 }
-                Value::Object(object) => {
+                Value::Object(mut object) => {
                     let parts = object.entry("parts").or_insert_with(|| json!([]));
                     if let Some(parts) = parts.as_array_mut() {
                         parts.push(json!({"text": citation_rules}));
                     } else {
                         *parts = json!([{"text": citation_rules}]);
                     }
+                    Value::Object(object)
                 }
-                Value::Null => *instruction = json!({"parts":[{"text":citation_rules}]}),
-                _ => {
-                    let previous = instruction.to_string();
-                    *instruction = json!({"parts":[{"text":previous},{"text":citation_rules}]});
-                }
-            }
+                Value::Null => json!({"parts":[{"text":citation_rules}]}),
+                other => json!({"parts":[{"text":other.to_string()},{"text":citation_rules}]}),
+            };
             Some(instruction)
         };
         let request = AiRequest {
