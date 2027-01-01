@@ -29,6 +29,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct AppState {
+    pub ai_provider_registry: crate::ai::registry::AiProviderRegistry,
     pub google_gemini_service: crate::integrations::google_gemini::service::GoogleGeminiService,
     pub pdf_document_service: crate::pdf::document_service::PdfDocumentService,
     pub pdf_projection_mapping_service: crate::pdf::projection_mapping_service::PdfProjectionMappingService,
