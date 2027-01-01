@@ -34,7 +34,7 @@ impl AiToolRegistry {
     ) -> Result<Value, AppError> {
         super::tools::execute(db, context, name, arguments).await
     }
-
+}
 
 
 #[derive(Clone, Default)]
