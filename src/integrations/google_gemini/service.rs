@@ -86,19 +86,24 @@ impl GoogleGeminiService {
         Ok(json!({ "integration": INTEGRATION_ID, "api_key_configured": configured, "masked_api_key": if configured { Some("••••••••••••••••") } else { None::<&str> }, "model": model }))
     }
 
-    pub async fn save_api_key(&self, api_key: &str, model: Option<&str>) -> Result<Value, AppError> {
+    pub async fn save_api_key(&self, api_key: &str) -> Result<Value, AppError> {
         let api_key = api_key.trim();
-        let model = model.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(DEFAULT_MODEL);
-        if model.contains('/') || model.contains(':') { return Err(AppError::Validation("invalid Gemini model name".into())); }
         let existing = self.setting().await?;
-        // An empty key means keep the previously saved credential (model-only update).
-        let encrypted_secret = if api_key.is_empty() {
-            existing.as_ref().and_then(|row| row.encrypted_secret.clone())
-                .ok_or_else(|| AppError::Validation("API key is required for the first configuration".into()))?
+        // A new credential is validated against Google's live model catalogue.
+        // The backend selects a compatible default; the frontend never supplies model IDs.
+        let (encrypted_secret, model) = if api_key.is_empty() {
+            let encrypted = existing.as_ref().and_then(|row| row.encrypted_secret.clone())
+                .ok_or_else(|| AppError::Validation("API key is required for the first configuration".into()))?;
+            let model = existing.as_ref()
+                .and_then(|row| row.config.get("model"))
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_MODEL)
+                .to_string();
+            (encrypted, model)
         } else {
-            // Validate the credential before persisting it.
-            self.fetch_models_with_key(api_key).await?;
-            Self::encrypt_secret(api_key)?
+            let available_models = self.fetch_models_with_key(api_key).await?;
+            let model = select_default_model(&available_models)?;
+            (Self::encrypt_secret(api_key)?, model)
         };
         if let Some(existing) = existing {
             let mut active: integration_settings::ActiveModel = existing.into();
@@ -166,6 +171,23 @@ impl GoogleGeminiService {
         if !status.is_success() { return Err(AppError::Integration(provider_message(&body))); }
         Ok(body)
     }
+}
+
+fn select_default_model(models: &[GeminiModel]) -> Result<String, AppError> {
+    const PREFERRED_MODELS: &[&str] = &[
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+    ];
+
+    for preferred in PREFERRED_MODELS {
+        if let Some(model) = models.iter().find(|model| model.name == *preferred) {
+            return Ok(model.name.clone());
+        }
+    }
+
+    models.first()
+        .map(|model| model.name.clone())
+        .ok_or_else(|| AppError::Integration("Google Gemini ne propose aucun modèle compatible avec generateContent pour cette clé API.".into()))
 }
 
 fn provider_message(body: &Value) -> String {
