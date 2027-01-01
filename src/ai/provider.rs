@@ -1,6 +1,6 @@
 //! Contract every AI provider integration must implement.
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::{context::RequestContext, error::AppError};
 
@@ -30,7 +30,7 @@ pub trait AiProvider: Send + Sync {
         request: AiRequest,
         context: &RequestContext,
         tools: &AiToolRegistry,
-        on_delta: &mut (dyn FnMut(String) + Send),
+        on_event: &mut (dyn FnMut(Value) + Send),
     ) -> Result<AiResponse, AppError> {
         let response = self.generate(request, context, tools).await?;
         for message in &response.messages {
@@ -40,7 +40,7 @@ pub trait AiProvider: Send + Sync {
                 Value::Object(object) => object.get("parts").and_then(Value::as_array).map(|parts| parts.iter().filter_map(|part| part.get("text").and_then(Value::as_str)).collect::<String>()).unwrap_or_default(),
                 _ => String::new(),
             };
-            if !text.is_empty() { on_delta(text); }
+            if !text.is_empty() { on_event(json!({"type":"delta","text":text})); }
         }
         Ok(response)
     }
