@@ -4,7 +4,8 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{context::RequestContext, entities::custom_table_fields, error::AppError};
-use super::{can_read_table, registry::AiToolDefinition};
+use super::can_read_table;
+use crate::ai::registry::AiToolDefinition;
 
 pub(super) fn definitions() -> Vec<AiToolDefinition> {
     vec![AiToolDefinition {
