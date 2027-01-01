@@ -554,7 +554,7 @@ impl MailProvider for GmailProvider {
                     Err(AppError::Integration(message)) if message.contains("404") => {
                         let profile = self.get_profile(&token).await?;
                         let current_history = profile.get("historyId").and_then(Value::as_str).unwrap_or_default().to_owned();
-                        let full_params = vec![("maxResults", limit.to_string())];
+                        let full_params = vec![("maxResults", limit.to_string()), ("includeSpamTrash", "true".into())];
                         let full_response = self.get_json("/messages", &token, &full_params).await?;
                         let ids = full_response.get("messages").and_then(Value::as_array).into_iter().flatten()
                             .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_owned))
@@ -601,7 +601,7 @@ impl MailProvider for GmailProvider {
                         (profile.get("historyId").and_then(Value::as_str).unwrap_or_default().to_owned(), None)
                     }
                 };
-                let mut params = vec![("maxResults", limit.to_string())];
+                let mut params = vec![("maxResults", limit.to_string()), ("includeSpamTrash", "true".into())];
                 if let Some(page) = page_token { params.push(("pageToken", page)); }
                 let response = self.get_json("/messages", &token, &params).await?;
                 let ids = response.get("messages").and_then(Value::as_array).into_iter().flatten()
