@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::{context::RequestContext, error::AppError};
 
@@ -35,35 +35,7 @@ impl AiToolRegistry {
         super::tools::execute(db, context, name, arguments).await
     }
 
-    /// Convert common JSON Schema declarations to Gemini's function declaration format.
-    pub fn gemini_declarations(&self) -> Value {
-        Value::Array(self.definitions().into_iter().map(|tool| json!({
-            "name": tool.name,
-            "description": tool.description,
-            "parameters": gemini_schema(tool.parameters)
-        })).collect())
-    }
-}
 
-fn gemini_schema(mut schema: Value) -> Value {
-    match &mut schema {
-        Value::Object(object) => {
-            if let Some(Value::String(kind)) = object.get_mut("type") {
-                *kind = kind.to_ascii_uppercase();
-            }
-            if let Some(Value::Object(properties)) = object.get_mut("properties") {
-                for value in properties.values_mut() {
-                    *value = gemini_schema(value.take());
-                }
-            }
-            if let Some(items) = object.get_mut("items") {
-                *items = gemini_schema(items.take());
-            }
-        }
-        _ => {}
-    }
-    schema
-}
 
 #[derive(Clone, Default)]
 pub struct AiProviderRegistry {
