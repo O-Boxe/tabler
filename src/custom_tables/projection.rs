@@ -232,7 +232,7 @@ where
 
             let Some(remainder) = remainder else {
                 if let Some(expression) = transformation {
-                    let allowed = super::transformations::definitions_for(&field.r#type);
+                    let allowed = field_type.supported_transformations();
                     let method = expression.split_once(':').map(|(name, _)| name).unwrap_or(expression).trim();
                     if !allowed.iter().any(|item| item.name == method) {
                         return Err(AppError::Validation(format!(
@@ -240,7 +240,7 @@ where
                             field.r#type
                         )));
                     }
-                    return super::transformations::apply(value, expression).map_err(AppError::Validation);
+                    return field_type.apply_transformation(value, expression).map_err(AppError::Validation);
                 }
                 return Ok(value);
             };
