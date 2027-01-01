@@ -34,6 +34,12 @@ pub async fn execute(
             // Portal sessions are scoped to the table they were granted access to.
             if let Some(allowed_table) = context.portal_table_uuid {
                 tables.retain(|table| table.uuid == allowed_table);
+            } else if let Some(role_tables) = context.user_role.as_ref().and_then(|role| role.table_roles.as_ref()) {
+                tables.retain(|table| {
+                    role_tables.iter().any(|role_table| {
+                        role_table.table_uuid == table.uuid && role_table.record_permissions.read
+                    })
+                });
             }
 
             let result = tables
@@ -48,8 +54,9 @@ pub async fn execute(
                     })
                 })
                 .collect::<Vec<_>>();
+            let count = result.len();
 
-            Ok(json!({ "tables": result, "count": result.len() }))
+            Ok(json!({ "tables": result, "count": count }))
         }
         _ => Err(AppError::Validation(format!("Unknown AI tool: {name}"))),
     }
