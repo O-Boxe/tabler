@@ -317,7 +317,7 @@ pub async fn trash_account_message(
 pub async fn download_account_attachment(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
-    Path((account_uuid, message_id, attachment_uuid)): Path<(Uuid, String, Uuid)>,
+    Path((account_uuid, message_id, attachment_id)): Path<(Uuid, String, String)>,
 ) -> Result<Response, AppError> {
     let account = state.mail_account_service.get(account_uuid, &context).await?;
     let message = mail_messages::Entity::find()
@@ -325,16 +325,17 @@ pub async fn download_account_attachment(
         .filter(mail_messages::Column::ProviderMessageId.eq(message_id.clone()))
         .one(&state.db).await?
         .ok_or(AppError::RecordRestricted)?;
-    let attachment = mail_attachments::Entity::find_by_id(attachment_uuid)
+    let attachment = mail_attachments::Entity::find()
         .filter(mail_attachments::Column::MessageUuid.eq(message.uuid))
+        .filter(mail_attachments::Column::ProviderAttachmentId.eq(attachment_id.clone()))
         .one(&state.db).await?
         .ok_or(AppError::RecordRestricted)?;
 
     let storage_root = std::env::var("MAIL_ATTACHMENT_STORAGE_DIR")
         .unwrap_or_else(|_| "./storage/mail-attachments".to_owned());
-    let storage_key = format!("{account_uuid}/{attachment_uuid}");
+    let storage_key = format!("{account_uuid}/{}", attachment.uuid);
     let root = std::path::PathBuf::from(storage_root);
-    let file_path = root.join(account_uuid.to_string()).join(attachment_uuid.to_string());
+    let file_path = root.join(account_uuid.to_string()).join(attachment.uuid.to_string());
 
     let bytes = if attachment.storage_key.is_some() && tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
         tokio::fs::read(&file_path).await
