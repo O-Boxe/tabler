@@ -371,7 +371,7 @@ impl GoogleGeminiService {
         payload: Value,
         context: &crate::context::RequestContext,
         tools: &AiToolRegistry,
-        on_delta: &mut (dyn FnMut(String) + Send),
+        on_event: &mut (dyn FnMut(Value) + Send),
     ) -> Result<(Value, Vec<AiToolCall>), AppError> {
         if !payload.get("contents").map(Value::is_array).unwrap_or(false) {
             return Err(AppError::Validation("contents must be an array following the Gemini generateContent format".into()));
@@ -433,8 +433,12 @@ impl GoogleGeminiService {
                         for part in parts {
                             if let Some(text) = part.get("text").and_then(Value::as_str) {
                                 if !text.is_empty() {
-                                    on_delta(text.to_string());
-                                    response_parts.push(json!({"text": text}));
+                                    on_event(if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
+                                        json!({"type":"thought_delta","text":text})
+                                    } else {
+                                        json!({"type":"delta","text":text})
+                                    });
+                                    response_parts.push(part.clone());
                                 }
                             }
                             if let Some(call) = part.get("functionCall") {
@@ -462,7 +466,14 @@ impl GoogleGeminiService {
                             if let Some(parts) = candidate.pointer("/content/parts").and_then(Value::as_array) {
                                 for part in parts {
                                     if let Some(text) = part.get("text").and_then(Value::as_str) {
-                                        if !text.is_empty() { on_delta(text.to_string()); response_parts.push(json!({"text": text})); }
+                                        if !text.is_empty() {
+                                            on_event(if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
+                                                json!({"type":"thought_delta","text":text})
+                                            } else {
+                                                json!({"type":"delta","text":text})
+                                            });
+                                            response_parts.push(part.clone());
+                                        }
                                     }
                                     if let Some(call) = part.get("functionCall") {
                                         // Preserve thoughtSignature and any other provider
@@ -495,13 +506,15 @@ impl GoogleGeminiService {
             for call in function_calls {
                 let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
                 let arguments = call.get("args").cloned().unwrap_or_else(|| json!({}));
+                on_event(json!({"type":"tool_call","name":name,"arguments":arguments,"status":"running"}));
                 let (tool_result, call_record) = match tools.execute(&self.db, context, name, &arguments).await {
-                    Ok(result) => (json!({"result": result}), AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: Some(result), status: "completed".into(), error: None }),
+                    Ok(result) => (json!({"result": result}), AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: Some(result.clone()), status: "completed".into(), error: None }),
                     Err(error) => {
                         let message = error.to_string();
                         (json!({"error": message}), AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: None, status: "failed".into(), error: Some(message) })
                     }
                 };
+                on_event(json!({"type":"tool_result","name":name,"arguments":arguments,"result":tool_result,"status":call_record.status,"error":call_record.error}));
                 executed_tool_calls.push(call_record);
                 function_responses.push(json!({"functionResponse":{"name":name,"response":tool_result}}));
             }
@@ -600,7 +613,7 @@ impl AiProvider for GoogleGeminiService {
         request: AiRequest,
         context: &crate::context::RequestContext,
         tools: &AiToolRegistry,
-        on_delta: &mut (dyn FnMut(String) + Send),
+        on_event: &mut (dyn FnMut(Value) + Send),
     ) -> Result<AiResponse, AppError> {
         let contents = request.messages.into_iter().map(|message| {
             let role = if message.role == "assistant" { "model" } else { message.role.as_str() };
@@ -617,7 +630,7 @@ impl AiProvider for GoogleGeminiService {
         if let Some(config) = request.generation_config { payload["generationConfig"] = config; }
         if let Value::Object(options) = request.provider_options { for (key,value) in options { payload[key] = value; } }
 
-        let (raw, tool_calls) = self.generate_content_stream_with_tools(payload, context, tools, on_delta).await?;
+        let (raw, tool_calls) = self.generate_content_stream_with_tools(payload, context, tools, on_event).await?;
         let candidate = raw.pointer("/candidates/0").cloned().unwrap_or(Value::Null);
         let content = candidate.get("content").cloned().unwrap_or(Value::Null);
         let parts = content.get("parts").cloned().unwrap_or_else(|| json!([]));
