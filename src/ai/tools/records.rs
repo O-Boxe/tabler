@@ -126,7 +126,7 @@ pub(super) async fn execute(
             let result = service.list_records_by_table_with_filter_and_portal_record(
                 table_uuid, filters, filter, offset, limit, context.portal_record.as_ref()
             ).await?;
-            Ok(json!({"records": result.records, "total": result.total}))
+            Ok(json!({"table_uuid": table_uuid, "records": result.records, "total": result.total}))
         }
         "get_record" => {
             if !can_read_table(context, table_uuid) {
@@ -134,7 +134,7 @@ pub(super) async fn execute(
             }
             let filter = role_filter(context, table_uuid, Operation::Read)?;
             let record = service.get_record_with_filter(table_uuid, record_id(arguments)?, filter).await?;
-            Ok(json!({"record": record}))
+            Ok(json!({"table_uuid": table_uuid, "record": record}))
         }
         "create_record" => {
             let filter = role_filter(context, table_uuid, Operation::Create)?;
