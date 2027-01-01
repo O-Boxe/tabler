@@ -125,6 +125,7 @@ async fn main() {
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
 
     let mail_service = mail::MailService::new(mail::MailProviderRegistry::default());
+    let mail_index_service = mail::indexing::MailIndexService::new(db.clone());
 
     let google_gemini_service = integrations::google_gemini::service::GoogleGeminiService::new(db.clone());
     let mut ai_provider_registry = ai::registry::AiProviderRegistry::default();
@@ -137,6 +138,7 @@ async fn main() {
 
     let state = AppState {
         mail_service,
+        mail_index_service,
         ai_conversation_service,
         ai_provider_registry,
         google_gemini_service,

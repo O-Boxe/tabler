@@ -1,0 +1,160 @@
+//! Persists provider-normalized messages into the local PostgreSQL mail index.
+use chrono::Utc;
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
+    QueryFilter, TransactionTrait,
+};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::entities::{
+    mail_attachments, mail_folders, mail_message_folders, mail_messages,
+    mail_participants,
+};
+use super::normalizer::{normalize_email, NormalizedMailMessage};
+
+#[derive(Clone)]
+pub struct MailIndexService {
+    db: DatabaseConnection,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MailIndexResult {
+    pub message_uuid: Uuid,
+    pub inserted: bool,
+}
+
+impl MailIndexService {
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+
+    /// Inserts or updates a message atomically. Re-indexing the same provider
+    /// message is safe and replaces its participant, attachment and folder links.
+    pub async fn index_message(
+        &self,
+        account_uuid: Uuid,
+        message: NormalizedMailMessage,
+    ) -> Result<MailIndexResult, sea_orm::DbErr> {
+        if message.provider_message_id.trim().is_empty() {
+            return Err(sea_orm::DbErr::Custom("provider_message_id cannot be empty".into()));
+        }
+
+        let txn = self.db.begin().await?;
+        let existing = mail_messages::Entity::find()
+            .filter(mail_messages::Column::AccountUuid.eq(account_uuid))
+            .filter(mail_messages::Column::ProviderMessageId.eq(message.provider_message_id.clone()))
+            .one(&txn)
+            .await?;
+        let inserted = existing.is_none();
+        let message_uuid = existing.map(|model| model.uuid).unwrap_or_else(Uuid::new_v4);
+
+        let from_name = message.from.as_ref().and_then(|a| a.name.clone());
+        let from_address = message.from.as_ref().map(|a| a.email.clone());
+        let snippet = message.snippet.clone().or_else(|| {
+            message.body_text.as_deref().map(|body| {
+                let compact = body.split_whitespace().collect::<Vec<_>>().join(" ");
+                compact.chars().take(240).collect()
+            })
+        });
+        let received_at = message.received_at;
+        let sent_at = message.sent_at;
+
+        let active = mail_messages::ActiveModel {
+            uuid: Set(message_uuid),
+            account_uuid: Set(account_uuid),
+            provider_message_id: Set(message.provider_message_id.clone()),
+            provider_thread_id: Set(message.provider_thread_id.clone()),
+            internet_message_id: Set(message.internet_message_id.clone()),
+            subject: Set(message.subject.clone()),
+            from_name: Set(from_name),
+            from_address: Set(from_address),
+            body_text: Set(message.body_text.clone()),
+            body_html: Set(message.body_html.clone()),
+            snippet: Set(snippet),
+            received_at: Set(received_at),
+            sent_at: Set(sent_at),
+            is_read: Set(message.is_read),
+            is_starred: Set(message.is_starred),
+            is_important: Set(message.is_important),
+            has_attachments: Set(!message.attachments.is_empty()),
+            headers: Set(message.headers.clone().into()),
+            indexed_at: Set(Utc::now().fixed_offset()),
+            created_at: existing_created_at(&txn, message_uuid, inserted).await?,
+            updated_at: Set(Utc::now().fixed_offset()),
+        };
+        if inserted {
+            active.insert(&txn).await?;
+        } else {
+            active.update(&txn).await?;
+        }
+
+        mail_participants::Entity::delete_many()
+            .filter(mail_participants::Column::MessageUuid.eq(message_uuid))
+            .exec(&txn).await?;
+        mail_attachments::Entity::delete_many()
+            .filter(mail_attachments::Column::MessageUuid.eq(message_uuid))
+            .exec(&txn).await?;
+        mail_message_folders::Entity::delete_many()
+            .filter(mail_message_folders::Column::MessageUuid.eq(message_uuid))
+            .exec(&txn).await?;
+
+        for participant in message.participants() {
+            mail_participants::ActiveModel {
+                uuid: Set(Uuid::new_v4()),
+                message_uuid: Set(message_uuid),
+                role: Set(participant.role.as_str().to_owned()),
+                email: Set(participant.address.email.clone()),
+                name: Set(participant.address.name.clone()),
+                normalized_email: Set(normalize_email(&participant.address.email)),
+            }.insert(&txn).await?;
+        }
+
+        for attachment in &message.attachments {
+            mail_attachments::ActiveModel {
+                uuid: Set(Uuid::new_v4()),
+                message_uuid: Set(message_uuid),
+                provider_attachment_id: Set(attachment.provider_attachment_id.clone()),
+                filename: Set(attachment.filename.clone()),
+                mime_type: Set(attachment.mime_type.clone()),
+                size_bytes: Set(attachment.size_bytes),
+                storage_key: Set(None),
+                content_id: Set(attachment.content_id.clone()),
+                is_inline: Set(attachment.is_inline),
+                metadata: Set(attachment.metadata.clone().into()),
+            }.insert(&txn).await?;
+        }
+
+        for provider_folder_id in &message.folder_provider_ids {
+            if let Some(folder) = mail_folders::Entity::find()
+                .filter(mail_folders::Column::AccountUuid.eq(account_uuid))
+                .filter(mail_folders::Column::ProviderFolderId.eq(provider_folder_id.clone()))
+                .one(&txn).await?
+            {
+                mail_message_folders::ActiveModel {
+                    message_uuid: Set(message_uuid),
+                    folder_uuid: Set(folder.uuid),
+                }.insert(&txn).await?;
+            }
+        }
+
+        txn.commit().await?;
+        Ok(MailIndexResult { message_uuid, inserted })
+    }
+}
+
+// Preserve the original creation timestamp on updates without exposing a
+// second read path to callers.
+async fn existing_created_at(
+    txn: &sea_orm::DatabaseTransaction,
+    message_uuid: Uuid,
+    inserted: bool,
+) -> Result<sea_orm::ActiveValue<sea_orm::prelude::DateTimeWithTimeZone>, sea_orm::DbErr> {
+    if inserted {
+        Ok(Set(Utc::now().fixed_offset()))
+    } else {
+        let model = mail_messages::Entity::find_by_id(message_uuid).one(txn).await?
+            .ok_or_else(|| sea_orm::DbErr::RecordNotFound("mail message disappeared during indexing".into()))?;
+        Ok(Set(model.created_at))
+    }
+}

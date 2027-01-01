@@ -42,3 +42,11 @@ pub mod roles;
 pub mod sessions;
 pub mod table_roles;
 pub mod users;
+
+pub mod mail_accounts;
+pub mod mail_folders;
+pub mod mail_messages;
+pub mod mail_participants;
+pub mod mail_attachments;
+pub mod mail_sync_states;
+pub mod mail_message_folders;
