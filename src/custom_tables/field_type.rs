@@ -298,6 +298,11 @@ impl FieldType {
                 FieldFilterOperator::Eq,
                 FieldFilterOperator::Ne,
             ],
+            Self::File => &[
+                FieldFilterOperator::Eq,
+                FieldFilterOperator::Ne,
+                FieldFilterOperator::In,
+            ],
         }
     }
 
