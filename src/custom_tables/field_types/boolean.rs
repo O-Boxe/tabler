@@ -8,7 +8,22 @@ pub struct BooleanFieldType;
 
 pub static BOOLEAN_FIELD_TYPE: BooleanFieldType = BooleanFieldType;
 
+use super::{FieldTransformationDefinition, TransformationArgumentDefinition};
+fn parse_args(input: &str) -> Result<Vec<String>, FieldTypeError> { super::parse_transformation_args(input) }
 impl FieldTypeDefinition for BooleanFieldType {
+    fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
+        vec![{ name: "bool-to-text", label: "Booléen vers texte", description: "Remplace true et false par deux libellés.", arguments: vec![TransformationArgumentDefinition { name: "true_text", label: "Texte si vrai", required: true }, TransformationArgumentDefinition { name: "false_text", label: "Texte si faux", required: true }] }]
+    }
+    fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
+        if value.is_null() { return Ok(value); }
+        let (name, raw) = expression.split_once(':').unwrap_or((expression, ""));
+        if name.trim() != "bool-to-text" { return Err(FieldTypeError::InvalidProps(format!("transformation '{}' inconnue pour boolean", name))); }
+        let args = parse_args(raw)?;
+        let yes = args.first().ok_or_else(|| FieldTypeError::InvalidProps("bool-to-text attend le texte true".into()))?;
+        let no = args.get(1).ok_or_else(|| FieldTypeError::InvalidProps("bool-to-text attend le texte false".into()))?;
+        let flag = value.as_bool().ok_or_else(|| FieldTypeError::InvalidProps("bool-to-text attend un booléen".into()))?;
+        Ok(Value::String(if flag { yes.clone() } else { no.clone() }))
+    }
     fn name(&self) -> &'static str {
         "boolean"
     }
