@@ -129,15 +129,16 @@ impl MailOAuthService {
             return Err(AppError::Validation("Google OAuth callback is missing code or state.".into()));
         }
 
-        let challenge = mail_oauth_states::Entity::find_by_id(state.to_owned())
+        // Consume atomically so two concurrent callbacks cannot exchange the same code.
+        let consumed = mail_oauth_states::Entity::delete_many()
+            .filter(mail_oauth_states::Column::State.eq(state))
             .filter(mail_oauth_states::Column::UserId.eq(user_id))
-            .filter(mail_oauth_states::ProviderId.eq("gmail"))
+            .filter(mail_oauth_states::Column::ProviderId.eq("gmail"))
             .filter(mail_oauth_states::Column::ExpiresAt.gt(Utc::now().fixed_offset()))
-            .one(&self.db).await?
-            .ok_or_else(|| AppError::Validation("Google OAuth state is invalid or expired. Restart the connection.".into()))?;
-
-        // Consume before exchanging the code: the callback is strictly one-time.
-        mail_oauth_states::Entity::delete_by_id(challenge.state).exec(&self.db).await?;
+            .exec(&self.db).await?;
+        if consumed.rows_affected != 1 {
+            return Err(AppError::Validation("Google OAuth state is invalid or expired. Restart the connection.".into()));
+        }
 
         let client_id = Self::client_id()?;
         let client_secret = Self::client_secret()?;

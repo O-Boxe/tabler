@@ -1,0 +1,462 @@
+//! Gmail API adapter. Provider-specific transport is kept outside the shared mail index.
+use std::collections::HashSet;
+
+use async_trait::async_trait;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use chrono::{DateTime, Utc};
+use reqwest::Client;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::{
+    context::RequestContext,
+    error::AppError,
+    mail::{
+        accounts::MailAccountService,
+        indexing::normalizer::{NormalizedMailAttachment, NormalizedMailMessage},
+        provider::{MailProvider, MailProviderSyncBatch},
+        types::*,
+    },
+};
+
+const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
+
+#[derive(Clone)]
+pub struct GmailProvider {
+    accounts: MailAccountService,
+    http: Client,
+}
+
+#[derive(Debug, Deserialize)]
+struct RefreshedToken {
+    access_token: String,
+    expires_in: i64,
+    token_type: Option<String>,
+    scope: Option<String>,
+}
+
+impl GmailProvider {
+    pub fn new(accounts: MailAccountService) -> Self {
+        Self { accounts, http: Client::new() }
+    }
+
+    async fn access_token(&self, account: &MailAccountRef, context: &RequestContext) -> Result<String, AppError> {
+        let mut credentials = self.accounts.credentials(account.uuid, context).await?;
+        let access_token = credentials.get("access_token").and_then(Value::as_str)
+            .ok_or_else(|| AppError::Integration("Gmail access token is missing.".into()))?;
+        let expires_at = credentials.get("expires_at").and_then(Value::as_i64).unwrap_or(0);
+        if expires_at > Utc::now().timestamp() + 90 {
+            return Ok(access_token.to_owned());
+        }
+
+        let refresh_token = credentials.get("refresh_token").and_then(Value::as_str)
+            .ok_or_else(|| AppError::Integration("Gmail refresh token is missing. Reconnect this account.".into()))?
+            .to_owned();
+        let client_id = std::env::var("GOOGLE_MAIL_CLIENT_ID")
+            .map_err(|_| AppError::Integration("GOOGLE_MAIL_CLIENT_ID is not configured.".into()))?;
+        let client_secret = std::env::var("GOOGLE_MAIL_CLIENT_SECRET")
+            .map_err(|_| AppError::Integration("GOOGLE_MAIL_CLIENT_SECRET is not configured.".into()))?;
+        let refreshed: RefreshedToken = self.http.post("https://oauth2.googleapis.com/token")
+            .form(&[
+                ("client_id", client_id),
+                ("client_secret", client_secret),
+                ("refresh_token", refresh_token),
+                ("grant_type", "refresh_token".to_owned()),
+            ])
+            .send().await
+            .map_err(|error| AppError::Integration(format!("Gmail token refresh failed: {error}")))?
+            .error_for_status()
+            .map_err(|error| AppError::Integration(format!("Gmail token refresh rejected: {error}")))?
+            .json().await
+            .map_err(|error| AppError::Integration(format!("Invalid Gmail refresh response: {error}")))?;
+
+        let object = credentials.as_object_mut()
+            .ok_or_else(|| AppError::Integration("Stored Gmail credentials are invalid.".into()))?;
+        object.insert("access_token".into(), json!(refreshed.access_token));
+        object.insert("expires_at".into(), json!(Utc::now().timestamp() + refreshed.expires_in));
+        if let Some(token_type) = refreshed.token_type {
+            object.insert("token_type".into(), json!(token_type));
+        }
+        if let Some(scope) = refreshed.scope {
+            object.insert("scope".into(), json!(scope));
+        }
+        let new_access_token = object.get("access_token").and_then(Value::as_str).unwrap_or_default().to_owned();
+        self.accounts.update_credentials(account.uuid, credentials, context).await?;
+        Ok(new_access_token)
+    }
+
+    async fn get_json(&self, path: &str, token: &str, query: &[(&str, String)]) -> Result<Value, AppError> {
+        self.http.get(format!("{API}{path}"))
+            .bearer_auth(token)
+            .query(query)
+            .send().await
+            .map_err(|error| AppError::Integration(format!("Gmail request failed: {error}")))?
+            .error_for_status()
+            .map_err(|error| AppError::Integration(format!("Gmail API rejected the request: {error}")))?
+            .json().await
+            .map_err(|error| AppError::Integration(format!("Invalid Gmail API response: {error}")))
+    }
+
+    async fn post_json(&self, path: &str, token: &str, body: Value) -> Result<(), AppError> {
+        self.http.post(format!("{API}{path}"))
+            .bearer_auth(token)
+            .json(&body)
+            .send().await
+            .map_err(|error| AppError::Integration(format!("Gmail request failed: {error}")))?
+            .error_for_status()
+            .map_err(|error| AppError::Integration(format!("Gmail API rejected the request: {error}")))?;
+        Ok(())
+    }
+
+    async fn get_raw(&self, message_id: &str, token: &str) -> Result<Value, AppError> {
+        self.get_json(&format!("/messages/{}", Self::path_component(message_id)), token, &[("format", "full".into())]).await
+    }
+
+    fn path_component(value: &str) -> String {
+        value.bytes().map(|byte| {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        }).collect::<Vec<_>>().join("")
+    }
+
+    fn decode_body(value: &str) -> Option<Vec<u8>> {
+        URL_SAFE_NO_PAD.decode(value).ok().or_else(|| {
+            base64::engine::general_purpose::URL_SAFE.decode(value).ok()
+        })
+    }
+
+    fn parse_address(value: &str) -> MailAddress {
+        let value = value.trim();
+        if let Some(open) = value.rfind('<') {
+            if let Some(close) = value[open..].find('>') {
+                let name = value[..open].trim().trim_matches('"').trim();
+                return MailAddress {
+                    name: if name.is_empty() { None } else { Some(name.to_owned()) },
+                    email: value[open + 1..open + close].trim().to_owned(),
+                };
+            }
+        }
+        MailAddress { name: None, email: value.trim_matches('"').to_owned() }
+    }
+
+    fn parse_addresses(value: Option<&str>) -> Vec<MailAddress> {
+        value.unwrap_or_default().split(',').map(str::trim)
+            .filter(|part| !part.is_empty()).map(Self::parse_address).collect()
+    }
+
+    fn header<'a>(headers: &'a [Value], name: &str) -> Option<&'a str> {
+        headers.iter().find(|header| {
+            header.get("name").and_then(Value::as_str)
+                .is_some_and(|candidate| candidate.eq_ignore_ascii_case(name))
+        }).and_then(|header| header.get("value")).and_then(Value::as_str)
+    }
+
+    fn collect_part(
+        part: &Value,
+        text: &mut Option<String>,
+        html: &mut Option<String>,
+        attachments: &mut Vec<NormalizedMailAttachment>,
+    ) {
+        let filename = part.get("filename").and_then(Value::as_str).unwrap_or_default();
+        let mime = part.get("mimeType").and_then(Value::as_str).unwrap_or_default();
+        let body = part.get("body").cloned().unwrap_or(Value::Null);
+        if !filename.is_empty() {
+            attachments.push(NormalizedMailAttachment {
+                provider_attachment_id: body.get("attachmentId").and_then(Value::as_str).map(str::to_owned),
+                filename: filename.to_owned(),
+                mime_type: if mime.is_empty() { None } else { Some(mime.to_owned()) },
+                size_bytes: body.get("size").and_then(Value::as_i64),
+                content_id: part.get("headers").and_then(Value::as_array)
+                    .and_then(|headers| Self::header(headers, "Content-ID")).map(str::to_owned),
+                is_inline: part.get("headers").and_then(Value::as_array)
+                    .and_then(|headers| Self::header(headers, "Content-Disposition"))
+                    .is_some_and(|value| value.to_ascii_lowercase().contains("inline")),
+                metadata: json!({}),
+            });
+        } else if let Some(data) = body.get("data").and_then(Value::as_str) {
+            if let Some(decoded) = Self::decode_body(data) {
+                if let Ok(value) = String::from_utf8(decoded) {
+                    if mime == "text/plain" && text.is_none() { *text = Some(value); }
+                    if mime == "text/html" && html.is_none() { *html = Some(value); }
+                }
+            }
+        }
+        if let Some(parts) = part.get("parts").and_then(Value::as_array) {
+            for child in parts {
+                Self::collect_part(child, text, html, attachments);
+            }
+        }
+    }
+
+    fn normalize(raw: &Value) -> Result<NormalizedMailMessage, AppError> {
+        let payload = raw.get("payload").ok_or_else(|| AppError::Integration("Gmail message has no MIME payload.".into()))?;
+        let headers = payload.get("headers").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+        let labels = raw.get("labelIds").and_then(Value::as_array).cloned().unwrap_or_default();
+        let folder_provider_ids = labels.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
+        let mut body_text = None;
+        let mut body_html = None;
+        let mut attachments = Vec::new();
+        Self::collect_part(payload, &mut body_text, &mut body_html, &mut attachments);
+
+        let internal_date = raw.get("internalDate").and_then(Value::as_str)
+            .and_then(|value| value.parse::<i64>().ok())
+            .and_then(DateTime::<Utc>::from_timestamp_millis)
+            .map(|value| value.fixed_offset());
+        let sent_at = Self::header(headers, "Date").and_then(|value| DateTime::parse_from_rfc2822(value).ok()).map(|value| value.fixed_offset());
+        let from = Self::header(headers, "From").map(Self::parse_address);
+        let to = Self::parse_addresses(Self::header(headers, "To"));
+        let cc = Self::parse_addresses(Self::header(headers, "Cc"));
+        let bcc = Self::parse_addresses(Self::header(headers, "Bcc"));
+        let reply_to = Self::parse_addresses(Self::header(headers, "Reply-To"));
+        let header_json = Value::Array(headers.to_vec());
+        Ok(NormalizedMailMessage {
+            provider_message_id: raw.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            provider_thread_id: raw.get("threadId").and_then(Value::as_str).map(str::to_owned),
+            internet_message_id: Self::header(headers, "Message-ID").map(str::to_owned),
+            subject: Self::header(headers, "Subject").map(str::to_owned),
+            from, to, cc, bcc, reply_to,
+            body_text, body_html,
+            snippet: raw.get("snippet").and_then(Value::as_str).map(str::to_owned),
+            received_at: internal_date,
+            sent_at,
+            is_read: !folder_provider_ids.iter().any(|label| label == "UNREAD"),
+            is_starred: folder_provider_ids.iter().any(|label| label == "STARRED"),
+            is_important: folder_provider_ids.iter().any(|label| label == "IMPORTANT"),
+            headers: header_json,
+            attachments,
+            folder_provider_ids,
+        })
+    }
+
+    fn to_message(normalized: NormalizedMailMessage) -> MailMessage {
+        let id = normalized.provider_message_id.clone();
+        let attachments = normalized.attachments.iter().enumerate().map(|(index, item)| MailAttachment {
+            id: item.provider_attachment_id.clone().unwrap_or_else(|| format!("attachment-{index}")),
+            filename: item.filename.clone(),
+            content_type: item.mime_type.clone(),
+            size: item.size_bytes.map(|size| size.max(0) as u64),
+            is_inline: item.is_inline,
+            content_id: item.content_id.clone(),
+        }).collect();
+        MailMessage {
+            summary: MailMessageSummary {
+                id,
+                thread_id: normalized.provider_thread_id,
+                folder_id: normalized.folder_provider_ids.first().cloned(),
+                subject: normalized.subject,
+                from: normalized.from,
+                to: normalized.to,
+                received_at: normalized.received_at.map(|date| date.to_rfc3339()),
+                snippet: normalized.snippet,
+                is_read: normalized.is_read,
+                has_attachments: !attachments.is_empty(),
+            },
+            cc: normalized.cc,
+            bcc: normalized.bcc,
+            reply_to: normalized.reply_to,
+            body_text: normalized.body_text,
+            body_html: normalized.body_html,
+            headers: Some(normalized.headers),
+            attachments,
+        }
+    }
+
+    async fn get_profile(&self, token: &str) -> Result<Value, AppError> {
+        self.get_json("/profile", token, &[]).await
+    }
+
+    async fn fetch_message_batch(
+        &self,
+        ids: Vec<String>,
+        next_cursor: Option<String>,
+        has_more: bool,
+        token: &str,
+    ) -> Result<MailProviderSyncBatch, AppError> {
+        let mut messages = Vec::with_capacity(ids.len());
+        for id in ids {
+            let raw = self.get_raw(&id, token).await?;
+            messages.push(Self::normalize(&raw)?);
+        }
+        Ok(MailProviderSyncBatch { messages, next_cursor, has_more })
+    }
+}
+
+#[async_trait]
+impl MailProvider for GmailProvider {
+    fn info(&self) -> MailProviderInfo {
+        MailProviderInfo {
+            id: "gmail".into(),
+            name: "Gmail".into(),
+            description: Some("Google Gmail connected through OAuth 2.0.".into()),
+            authentication: vec![MailAuthenticationMethod::OAuth2],
+            capabilities: MailCapabilities {
+                folders: true,
+                list_messages: true,
+                read_message: true,
+                attachments: true,
+                search: true,
+                flags: true,
+                move_messages: true,
+                delete_messages: true,
+                incremental_sync: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    async fn test_connection(&self, account: &MailAccountRef, context: &RequestContext) -> Result<MailConnectionTest, AppError> {
+        let token = self.access_token(account, context).await?;
+        let profile = self.get_profile(&token).await?;
+        Ok(MailConnectionTest {
+            connected: true,
+            email: profile.get("emailAddress").and_then(Value::as_str).map(str::to_owned),
+            message: Some("Gmail connection is active.".into()),
+        })
+    }
+
+    async fn list_folders(&self, account: &MailAccountRef, context: &RequestContext) -> Result<Vec<MailFolder>, AppError> {
+        let token = self.access_token(account, context).await?;
+        let response = self.get_json("/labels", &token, &[]).await?;
+        Ok(response.get("labels").and_then(Value::as_array).into_iter().flatten().map(|label| {
+            let id = label.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let name = label.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
+            MailFolder {
+                id: id.clone(),
+                name: name.clone(),
+                path: Some(name),
+                kind: label.get("type").and_then(Value::as_str).map(str::to_owned),
+                unread_count: label.get("messagesUnread").and_then(Value::as_u64),
+                total_count: label.get("messagesTotal").and_then(Value::as_u64),
+            }
+        }).collect())
+    }
+
+    async fn list_messages(&self, account: &MailAccountRef, query: MailMessageQuery, context: &RequestContext) -> Result<MailMessagePage, AppError> {
+        let token = self.access_token(account, context).await?;
+        let mut terms = Vec::new();
+        if query.unread_only { terms.push("is:unread".to_owned()); }
+        if query.starred_only { terms.push("is:starred".to_owned()); }
+        if query.important_only { terms.push("is:important".to_owned()); }
+        if let Some(search) = query.search { terms.push(search); }
+        if let Some(from) = query.from { terms.push(format!("from:{from}")); }
+        if let Some(to) = query.to { terms.push(format!("to:{to}")); }
+        if let Some(participant) = query.participant { terms.push(format!("{{from:{participant} to:{participant} cc:{participant}}}")); }
+        if let Some(after) = query.after { terms.push(format!("after:{after}")); }
+        if let Some(before) = query.before { terms.push(format!("before:{before}")); }
+        if query.has_attachments == Some(true) { terms.push("has:attachment".into()); }
+        if query.has_attachments == Some(false) { terms.push("-has:attachment".into()); }
+        let mut params = vec![("maxResults", query.limit.unwrap_or(30).clamp(1, 100).to_string())];
+        if let Some(folder) = query.folder_id { params.push(("labelIds", folder)); }
+        if !terms.is_empty() { params.push(("q", terms.join(" "))); }
+        if let Some(page) = query.page_token { params.push(("pageToken", page)); }
+        let response = self.get_json("/messages", &token, &params).await?;
+        let ids = response.get("messages").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_owned)).collect::<Vec<_>>();
+        let mut items = Vec::with_capacity(ids.len());
+        for id in ids {
+            let raw = self.get_raw(&id, &token).await?;
+            let normalized = Self::normalize(&raw)?;
+            let message = Self::to_message(normalized);
+            items.push(message.summary);
+        }
+        Ok(MailMessagePage {
+            items,
+            next_page_token: response.get("nextPageToken").and_then(Value::as_str).map(str::to_owned),
+            total_estimate: response.get("resultSizeEstimate").and_then(Value::as_u64),
+        })
+    }
+
+    async fn get_message(&self, account: &MailAccountRef, message_id: &str, context: &RequestContext) -> Result<MailMessage, AppError> {
+        let token = self.access_token(account, context).await?;
+        let raw = self.get_raw(message_id, &token).await?;
+        Ok(Self::to_message(Self::normalize(&raw)?))
+    }
+
+    async fn send_message(&self, _account: &MailAccountRef, _request: MailSendRequest, _context: &RequestContext) -> Result<MailSendResult, AppError> {
+        Err(AppError::Integration("Gmail sending is not implemented yet.".into()))
+    }
+
+    async fn set_read(&self, account: &MailAccountRef, message_id: &str, is_read: bool, context: &RequestContext) -> Result<(), AppError> {
+        let token = self.access_token(account, context).await?;
+        let (add, remove) = if is_read { (Vec::<String>::new(), vec!["UNREAD".to_owned()]) } else { (vec!["UNREAD".to_owned()], Vec::new()) };
+        self.post_json(&format!("/messages/{}/modify", Self::path_component(message_id)), &token, json!({"addLabelIds": add, "removeLabelIds": remove})).await
+    }
+
+    async fn move_message(&self, account: &MailAccountRef, message_id: &str, destination_folder_id: &str, context: &RequestContext) -> Result<(), AppError> {
+        let token = self.access_token(account, context).await?;
+        self.post_json(&format!("/messages/{}/modify", Self::path_component(message_id)), &token, json!({"addLabelIds": [destination_folder_id], "removeLabelIds": ["INBOX"]})).await
+    }
+
+    async fn delete_message(&self, account: &MailAccountRef, message_id: &str, context: &RequestContext) -> Result<(), AppError> {
+        let token = self.access_token(account, context).await?;
+        self.post_json(&format!("/messages/{}/trash", Self::path_component(message_id)), &token, json!({})).await
+    }
+
+    async fn fetch_sync_batch(&self, account: &MailAccountRef, cursor: Option<&str>, limit: u16, context: &RequestContext) -> Result<MailProviderSyncBatch, AppError> {
+        let token = self.access_token(account, context).await?;
+        let limit = limit.clamp(1, 100);
+        match cursor {
+            Some(value) if value.starts_with("history|") || value.starts_with("history-page|") => {
+                let parts = value.splitn(3, '|').collect::<Vec<_>>();
+                let history_id = parts.get(1).copied().unwrap_or_default();
+                let page_token = if parts.first() == Some(&"history-page") { parts.get(2).copied() } else { None };
+                let mut params = vec![("startHistoryId", history_id.to_owned()), ("maxResults", limit.to_string()), ("historyTypes", "messageAdded".into()), ("historyTypes", "labelAdded".into())];
+                if let Some(page) = page_token { params.push(("pageToken", page.to_owned())); }
+                let response = self.get_json("/history", &token, &params).await?;
+                let mut ids = HashSet::new();
+                for entry in response.get("history").and_then(Value::as_array).into_iter().flatten() {
+                    for collection in ["messagesAdded", "labelsAdded", "labelsRemoved"] {
+                        if let Some(changes) = entry.get(collection).and_then(Value::as_array) {
+                            for change in changes {
+                                if let Some(id) = change.get("message").and_then(|message| message.get("id")).and_then(Value::as_str) {
+                                    ids.insert(id.to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+                let next_history = response.get("historyId").and_then(Value::as_str).unwrap_or(history_id);
+                let next_page = response.get("nextPageToken").and_then(Value::as_str);
+                let next_cursor = if let Some(page) = next_page {
+                    Some(format!("history-page|{history_id}|{page}"))
+                } else {
+                    Some(format!("history|{next_history}"))
+                };
+                self.fetch_message_batch(ids.into_iter().collect(), next_cursor, next_page.is_some(), &token).await
+            }
+            other => {
+                let (history_id, page_token) = match other {
+                    Some(value) if value.starts_with("page|") => {
+                        let parts = value.splitn(3, '|').collect::<Vec<_>>();
+                        (parts.get(1).copied().unwrap_or_default().to_owned(), parts.get(2).copied().map(str::to_owned))
+                    }
+                    _ => {
+                        let profile = self.get_profile(&token).await?;
+                        (profile.get("historyId").and_then(Value::as_str).unwrap_or_default().to_owned(), None)
+                    }
+                };
+                let mut params = vec![("maxResults", limit.to_string())];
+                if let Some(page) = page_token { params.push(("pageToken", page)); }
+                let response = self.get_json("/messages", &token, &params).await?;
+                let ids = response.get("messages").and_then(Value::as_array).into_iter().flatten()
+                    .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_owned)).collect::<Vec<_>>();
+                let next_page = response.get("nextPageToken").and_then(Value::as_str);
+                let next_cursor = if let Some(page) = next_page {
+                    Some(format!("page|{history_id}|{page}"))
+                } else {
+                    Some(format!("history|{history_id}"))
+                };
+                self.fetch_message_batch(ids, next_cursor, next_page.is_some(), &token).await
+            }
+        }
+    }
+
+    async fn sync_cursor(&self, account: &MailAccountRef, context: &RequestContext) -> Result<Option<String>, AppError> {
+        let token = self.access_token(account, context).await?;
+        let profile = self.get_profile(&token).await?;
+        Ok(profile.get("historyId").and_then(Value::as_str).map(|id| format!("history|{id}")))
+    }
+}

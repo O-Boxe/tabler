@@ -55,3 +55,52 @@ pub async fn delete_account(
     state.mail_account_service.delete(uuid, &context).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+pub async fn list_providers(
+    State(state): State<AppState>,
+) -> Json<Vec<crate::mail::MailProviderInfo>> {
+    Json(state.mail_service.providers())
+}
+
+pub async fn test_account(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(uuid): Path<Uuid>,
+) -> Result<Json<crate::mail::MailConnectionTest>, AppError> {
+    let account = state.mail_account_service.get(uuid, &context).await?;
+    let account_ref = crate::mail::MailAccountRef {
+        uuid: account.uuid,
+        provider_id: account.provider_id,
+    };
+    Ok(Json(state.mail_service.test_connection(&account_ref, &context).await?))
+}
+
+pub async fn list_account_folders(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(uuid): Path<Uuid>,
+) -> Result<Json<Vec<crate::mail::MailFolder>>, AppError> {
+    let account = state.mail_account_service.get(uuid, &context).await?;
+    let account_ref = crate::mail::MailAccountRef {
+        uuid: account.uuid,
+        provider_id: account.provider_id,
+    };
+    Ok(Json(state.mail_service.folders(&account_ref, &context).await?))
+}
+
+pub async fn sync_account(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(uuid): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let report = state.mail_sync_service.sync_account(uuid, &context, 100, 10).await?;
+    Ok(Json(serde_json::json!({
+        "account_uuid": report.account_uuid,
+        "pages": report.pages,
+        "indexed": report.indexed,
+        "inserted": report.inserted,
+        "updated": report.updated,
+        "has_more": report.has_more,
+        "next_cursor": report.next_cursor,
+    })))
+}

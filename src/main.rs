@@ -124,7 +124,8 @@ async fn main() {
     let auth = AuthService::new(repository, token_service, user_service.clone(), db.clone());
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
 
-    let mail_provider_registry = mail::MailProviderRegistry::default();
+    let mut mail_provider_registry = mail::MailProviderRegistry::default();
+    mail_provider_registry.register(mail::GmailProvider::new(mail_account_service.clone()));
     let mail_service = mail::MailService::new(mail_provider_registry.clone());
     let mail_account_service = mail::MailAccountService::new(db.clone());
     let mail_oauth_service = mail::oauth::MailOAuthService::new(db.clone(), mail_account_service.clone());
