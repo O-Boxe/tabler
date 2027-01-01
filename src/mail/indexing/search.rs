@@ -5,7 +5,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, FixedOffset};
 use sea_orm::{
     sea_query::{Expr, Order},
-    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Value,
 };
 use uuid::Uuid;
 
@@ -51,7 +51,7 @@ impl MailSearchService {
         if let Some(folder_id) = query.folder_id.take().filter(|v| !v.trim().is_empty()) {
             statement = statement.filter(Expr::cust_with_values(
                 "uuid IN (SELECT mmf.message_uuid FROM mail_message_folders mmf INNER JOIN mail_folders mf ON mf.uuid = mmf.folder_uuid WHERE mf.account_uuid = ? AND mf.provider_folder_id = ?)",
-                [account_uuid.into(), folder_id.into()],
+                [Value::from(account_uuid), Value::from(folder_id)],
             ));
         }
 
@@ -60,7 +60,7 @@ impl MailSearchService {
             let pattern = format!("%{term}%");
             statement = statement.filter(Expr::cust_with_values(
                 "(search_vector @@ plainto_tsquery('simple', ?) OR lower(coalesce(subject, '')) LIKE ? OR lower(coalesce(from_address, '')) LIKE ? OR lower(coalesce(from_name, '')) LIKE ?)",
-                [term.into(), pattern.clone().into(), pattern.clone().into(), pattern.into()],
+                [Value::from(term), Value::from(pattern.clone()), Value::from(pattern.clone()), Value::from(pattern)],
             ));
         }
 
@@ -68,7 +68,7 @@ impl MailSearchService {
             let pattern = format!("%{}%", from.trim().to_lowercase());
             statement = statement.filter(Expr::cust_with_values(
                 "(lower(coalesce(from_address, '')) LIKE ? OR lower(coalesce(from_name, '')) LIKE ?)",
-                [pattern.clone().into(), pattern.into()],
+                [Value::from(pattern.clone()), Value::from(pattern)],
             ));
         }
 
@@ -76,7 +76,7 @@ impl MailSearchService {
             let pattern = format!("%{}%", participant.trim().to_lowercase());
             statement = statement.filter(Expr::cust_with_values(
                 "uuid IN (SELECT mp.message_uuid FROM mail_participants mp WHERE mp.normalized_email LIKE ? OR lower(coalesce(mp.name, '')) LIKE ?)",
-                [pattern.clone().into(), pattern.into()],
+                [Value::from(pattern.clone()), Value::from(pattern)],
             ));
         }
 
@@ -84,7 +84,7 @@ impl MailSearchService {
             let pattern = format!("%{}%", to.trim().to_lowercase());
             statement = statement.filter(Expr::cust_with_values(
                 "uuid IN (SELECT mp.message_uuid FROM mail_participants mp WHERE mp.role IN ('to', 'cc', 'bcc') AND (mp.normalized_email LIKE ? OR lower(coalesce(mp.name, '')) LIKE ?))",
-                [pattern.clone().into(), pattern.into()],
+                [Value::from(pattern.clone()), Value::from(pattern)],
             ));
         }
 
@@ -92,14 +92,14 @@ impl MailSearchService {
             let date = parse_date(after)?;
             statement = statement.filter(Expr::cust_with_values(
                 "COALESCE(received_at, created_at) >= ?",
-                [date.into()],
+                [Value::from(date)],
             ));
         }
         if let Some(before) = query.before.as_deref() {
             let date = parse_date(before)?;
             statement = statement.filter(Expr::cust_with_values(
                 "COALESCE(received_at, created_at) <= ?",
-                [date.into()],
+                [Value::from(date)],
             ));
         }
 
@@ -107,7 +107,7 @@ impl MailSearchService {
             let (timestamp, uuid) = decode_cursor(token)?;
             statement = statement.filter(Expr::cust_with_values(
                 "(COALESCE(received_at, created_at), uuid) < (?, ?)",
-                [timestamp.into(), uuid.into()],
+                [Value::from(timestamp), Value::from(uuid)],
             ));
         }
 
