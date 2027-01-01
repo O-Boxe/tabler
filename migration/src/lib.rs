@@ -43,6 +43,7 @@ mod m20270101_010000_create_ai_conversations;
 mod m20270101_010100_create_ai_messages;
 mod m20270101_010200_create_ai_generations;
 mod m20270101_010300_create_ai_tool_calls;
+mod m20270101_010400_rename_ai_tables_to_ia;
 
 pub struct Migrator;
 
@@ -93,6 +94,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270101_010100_create_ai_messages::Migration),
             Box::new(m20270101_010200_create_ai_generations::Migration),
             Box::new(m20270101_010300_create_ai_tool_calls::Migration),
+            Box::new(m20270101_010400_rename_ai_tables_to_ia::Migration),
         ]
     }
 }
