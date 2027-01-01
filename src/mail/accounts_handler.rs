@@ -4,11 +4,13 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{context::RequestContext, error::AppError, state::AppState};
-use super::{accounts::{CreateMailAccount, MailAccountSummary}, types::MailMessageQuery};
+use super::{accounts::{CreateMailAccount, MailAccountSummary}, types::{MailAddress, MailAttachment, MailMessage, MailMessageQuery}};
+use crate::entities::{mail_attachments, mail_messages, mail_participants};
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateMailCredentialsRequest {
@@ -117,4 +119,77 @@ pub async fn list_account_messages(
     state.mail_account_service.get(uuid, &context).await?;
     let page = state.mail_search_service.search(uuid, query).await?;
     Ok(Json(page))
+}
+
+
+/// Returns a complete message from the local index, scoped to the owned account.
+pub async fn get_account_message(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, message_id)): Path<(Uuid, String)>,
+) -> Result<Json<MailMessage>, AppError> {
+    state.mail_account_service.get(account_uuid, &context).await?;
+
+    let row = mail_messages::Entity::find()
+        .filter(mail_messages::Column::AccountUuid.eq(account_uuid))
+        .filter(mail_messages::Column::ProviderMessageId.eq(message_id))
+        .one(&state.db)
+        .await?
+        .ok_or(AppError::RecordRestricted)?;
+
+    let participants = mail_participants::Entity::find()
+        .filter(mail_participants::Column::MessageUuid.eq(row.uuid))
+        .all(&state.db)
+        .await?;
+    let mut to = Vec::new();
+    let mut cc = Vec::new();
+    let mut bcc = Vec::new();
+    let mut reply_to = Vec::new();
+    for participant in participants {
+        let address = MailAddress { name: participant.name, email: participant.email };
+        match participant.role.as_str() {
+            "to" => to.push(address),
+            "cc" => cc.push(address),
+            "bcc" => bcc.push(address),
+            "reply_to" => reply_to.push(address),
+            _ => {}
+        }
+    }
+
+    let attachment_rows = mail_attachments::Entity::find()
+        .filter(mail_attachments::Column::MessageUuid.eq(row.uuid))
+        .all(&state.db)
+        .await?;
+    let attachments = attachment_rows.into_iter().map(|attachment| MailAttachment {
+        id: attachment.provider_attachment_id.unwrap_or_else(|| attachment.uuid.to_string()),
+        filename: attachment.filename,
+        content_type: attachment.mime_type,
+        size: attachment.size_bytes.and_then(|value| u64::try_from(value).ok()),
+        is_inline: attachment.is_inline,
+        content_id: attachment.content_id,
+    }).collect();
+
+    let summary = crate::mail::MailMessageSummary {
+        id: row.provider_message_id,
+        thread_id: row.provider_thread_id,
+        folder_id: None,
+        subject: row.subject,
+        from: row.from_address.map(|email| MailAddress { name: row.from_name, email }),
+        to,
+        received_at: row.received_at.as_ref().map(|date| date.to_rfc3339()),
+        snippet: row.snippet,
+        is_read: row.is_read,
+        has_attachments: row.has_attachments,
+    };
+
+    Ok(Json(MailMessage {
+        summary,
+        cc,
+        bcc,
+        reply_to,
+        body_text: row.body_text,
+        body_html: row.body_html,
+        headers: Some(row.headers),
+        attachments,
+    }))
 }

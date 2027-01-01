@@ -68,6 +68,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/mail/accounts/{uuid}/test", post(crate::mail::accounts_handler::test_account))
         .route("/mail/accounts/{uuid}/folders", get(crate::mail::accounts_handler::list_account_folders))
         .route("/mail/accounts/{uuid}/messages", get(crate::mail::accounts_handler::list_account_messages))
+        .route("/mail/accounts/{uuid}/messages/{message_id}", get(crate::mail::accounts_handler::get_account_message))
         .route("/mail/accounts/{uuid}/sync", post(crate::mail::accounts_handler::sync_account))
         .route("/ai/tools", get(ai_conversations::list_tools))
         .route("/ai/providers", get(ai_conversations::list_providers))
