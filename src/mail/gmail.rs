@@ -2,11 +2,12 @@
 use std::collections::HashSet;
 
 use async_trait::async_trait;
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use base64::{engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD}, Engine as _};
 use chrono::{DateTime, Utc};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::{
     context::RequestContext,
@@ -126,6 +127,85 @@ impl GmailProvider {
         URL_SAFE_NO_PAD.decode(value).ok().or_else(|| {
             base64::engine::general_purpose::URL_SAFE.decode(value).ok()
         })
+    }
+
+    fn safe_header(value: &str, label: &str) -> Result<String, AppError> {
+        if value.contains('\r') || value.contains('\n') {
+            return Err(AppError::Validation(format!("Invalid {label} header.")));
+        }
+        Ok(value.trim().to_owned())
+    }
+
+    fn mime_base64(bytes: &[u8]) -> String {
+        STANDARD.encode(bytes).as_bytes().chunks(76)
+            .map(|line| std::str::from_utf8(line).unwrap_or_default())
+            .collect::<Vec<_>>().join("\r\n")
+    }
+
+    fn format_address(address: &MailAddress) -> Result<String, AppError> {
+        let email = Self::safe_header(&address.email, "email")?;
+        if email.is_empty() || !email.contains('@') || email.contains('<') || email.contains('>') {
+            return Err(AppError::Validation("Invalid email address.".into()));
+        }
+        match address.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+            Some(name) => {
+                let name = Self::safe_header(name, "display name")?;
+                Ok(format!("\"{}\" <{}>", name.replace('"', "\\\""), email))
+            }
+            None => Ok(email),
+        }
+    }
+
+    fn build_mime(request: &MailSendRequest, reply: Option<(&str, &str)>) -> Result<String, AppError> {
+        if request.to.is_empty() && request.cc.is_empty() && request.bcc.is_empty() {
+            return Err(AppError::Validation("At least one recipient is required.".into()));
+        }
+        if request.body_text.is_none() && request.body_html.is_none() {
+            return Err(AppError::Validation("An email body is required.".into()));
+        }
+        let subject = Self::safe_header(&request.subject, "subject")?;
+        let mixed = format!("tabler-mixed-{}", Uuid::new_v4().simple());
+        let alternative = format!("tabler-alt-{}", Uuid::new_v4().simple());
+        let mut headers = vec!["MIME-Version: 1.0".to_owned(), format!("Subject: {subject}")];
+        for (name, addresses) in [("To", &request.to), ("Cc", &request.cc), ("Bcc", &request.bcc)] {
+            if !addresses.is_empty() {
+                headers.push(format!("{name}: {}", addresses.iter().map(Self::format_address).collect::<Result<Vec<_>, _>>()?.join(", ")));
+            }
+        }
+        if let Some((message_id, references)) = reply {
+            let message_id = Self::safe_header(message_id, "In-Reply-To")?;
+            let references = Self::safe_header(references, "References")?;
+            headers.push(format!("In-Reply-To: {message_id}"));
+            headers.push(format!("References: {}", if references.is_empty() { message_id.as_str() } else { references.as_str() }));
+        }
+        if !request.attachments.is_empty() {
+            headers.push(format!("Content-Type: multipart/mixed; boundary=\"{mixed}\""));
+        } else if request.body_text.is_some() && request.body_html.is_some() {
+            headers.push(format!("Content-Type: multipart/alternative; boundary=\"{alternative}\""));
+        } else {
+            headers.push(format!("Content-Type: {}; charset=UTF-8", if request.body_html.is_some() { "text/html" } else { "text/plain" }));
+            headers.push("Content-Transfer-Encoding: base64".into());
+        }
+        let mut body = String::new();
+        if !request.attachments.is_empty() { body.push_str(&format!("--{mixed}\r\n")); }
+        if request.body_text.is_some() && request.body_html.is_some() {
+            body.push_str(&format!("Content-Type: multipart/alternative; boundary=\"{alternative}\"\r\n\r\n"));
+            body.push_str(&format!("--{alternative}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n", Self::mime_base64(request.body_text.as_deref().unwrap_or_default().as_bytes())));
+            body.push_str(&format!("--{alternative}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--{alternative}--\r\n", Self::mime_base64(request.body_html.as_deref().unwrap_or_default().as_bytes())));
+        } else if let Some(content) = request.body_text.as_deref().or(request.body_html.as_deref()) {
+            body.push_str(&format!("{}\r\n", Self::mime_base64(content.as_bytes())));
+        }
+        for attachment in &request.attachments {
+            let filename = Self::safe_header(&attachment.filename, "attachment filename")?.replace('"', "_").replace('\\', "_");
+            if filename.is_empty() { return Err(AppError::Validation("Attachment filename cannot be empty.".into())); }
+            let mime = Self::safe_header(attachment.content_type.as_deref().unwrap_or("application/octet-stream"), "attachment content type")?;
+            let bytes = STANDARD.decode(&attachment.content_base64).or_else(|_| URL_SAFE_NO_PAD.decode(&attachment.content_base64))
+                .map_err(|_| AppError::Validation(format!("Attachment '{filename}' contains invalid base64 data.")))?;
+            if bytes.len() > 20 * 1024 * 1024 { return Err(AppError::Validation(format!("Attachment '{filename}' exceeds the 20 MB limit."))); }
+            body.push_str(&format!("--{mixed}\r\nContent-Type: {mime}; name=\"{filename}\"\r\nContent-Disposition: attachment; filename=\"{filename}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n", Self::mime_base64(&bytes)));
+        }
+        if !request.attachments.is_empty() { body.push_str(&format!("--{mixed}--\r\n")); }
+        Ok(format!("{}\r\n\r\n{}", headers.join("\r\n"), body))
     }
 
     fn parse_address(value: &str) -> MailAddress {
