@@ -88,6 +88,7 @@ pub enum FieldType {
     Uuid,
     Id,
     Role,
+    File,
 }
 
 impl Default for FieldType {
@@ -143,6 +144,7 @@ impl FieldTypeRegistry {
                 "uuid" => Ok(FieldType::Uuid),
                 "id" => Ok(FieldType::Id),
                 "role" => Ok(FieldType::Role),
+                "file" => Ok(FieldType::File),
                 _ => Err(FieldTypeError::UnsupportedType(name.to_string())),
             }
         } else {
@@ -210,6 +212,7 @@ impl FieldType {
             Self::Uuid => "uuid",
             Self::Id => "id",
             Self::Role => "role",
+            Self::File => "file",
         }
     }
 
@@ -529,6 +532,7 @@ impl FromStr for FieldType {
             "uuid" => Ok(Self::Uuid),
             "id" => Ok(Self::Id),
             "role" => Ok(Self::Role),
+            "file" => Ok(Self::File),
             _ => Err(FieldTypeError::UnsupportedType(value.to_string())),
         }
     }
