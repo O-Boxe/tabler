@@ -1,4 +1,7 @@
-use aes_gcm::{aead::{Aead, KeyInit}, Aes256Gcm, Nonce};
+use aes_gcm::{
+    aead::{Aead, KeyInit},
+    Aes256Gcm, Nonce,
+};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::Client;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
@@ -28,7 +31,10 @@ pub struct GeminiModel {
 }
 
 #[derive(Deserialize)]
-struct GeminiModelsResponse { #[serde(default)] models: Vec<GeminiModelRaw> }
+struct GeminiModelsResponse {
+    #[serde(default)]
+    models: Vec<GeminiModelRaw>,
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GeminiModelRaw {
@@ -37,53 +43,103 @@ struct GeminiModelRaw {
     description: Option<String>,
     input_token_limit: Option<u64>,
     output_token_limit: Option<u64>,
-    #[serde(default)] supported_generation_methods: Vec<String>,
+    #[serde(default)]
+    supported_generation_methods: Vec<String>,
 }
 
 impl GoogleGeminiService {
     pub fn new(db: sea_orm::DatabaseConnection) -> Self {
-        Self { db, http: Client::new() }
+        Self {
+            db,
+            http: Client::new(),
+        }
     }
 
     fn encryption_key() -> Result<[u8; 32], AppError> {
-        let encoded = std::env::var("TABLER_ENCRYPTION_KEY").map_err(|_| AppError::Integration("TABLER_ENCRYPTION_KEY is required to store integration secrets".into()))?;
-        let bytes = STANDARD.decode(encoded).map_err(|_| AppError::Integration("TABLER_ENCRYPTION_KEY must be a base64-encoded 32-byte key".into()))?;
-        bytes.try_into().map_err(|_| AppError::Integration("TABLER_ENCRYPTION_KEY must decode to exactly 32 bytes".into()))
+        let encoded = std::env::var("TABLER_ENCRYPTION_KEY").map_err(|_| {
+            AppError::Integration(
+                "TABLER_ENCRYPTION_KEY is required to store integration secrets".into(),
+            )
+        })?;
+        let bytes = STANDARD.decode(encoded).map_err(|_| {
+            AppError::Integration(
+                "TABLER_ENCRYPTION_KEY must be a base64-encoded 32-byte key".into(),
+            )
+        })?;
+        bytes.try_into().map_err(|_| {
+            AppError::Integration("TABLER_ENCRYPTION_KEY must decode to exactly 32 bytes".into())
+        })
     }
 
     fn encrypt_secret(secret: &str) -> Result<String, AppError> {
-        let cipher = Aes256Gcm::new_from_slice(&Self::encryption_key()?).map_err(|_| AppError::Integration("invalid encryption key".into()))?;
+        let cipher = Aes256Gcm::new_from_slice(&Self::encryption_key()?)
+            .map_err(|_| AppError::Integration("invalid encryption key".into()))?;
         let nonce_id = Uuid::new_v4();
         let nonce = Nonce::from_slice(&nonce_id.as_bytes()[..12]);
-        let encrypted = cipher.encrypt(nonce, secret.as_bytes()).map_err(|_| AppError::Integration("could not encrypt integration secret".into()))?;
+        let encrypted = cipher
+            .encrypt(nonce, secret.as_bytes())
+            .map_err(|_| AppError::Integration("could not encrypt integration secret".into()))?;
         let mut payload = nonce.to_vec();
         payload.extend(encrypted);
         Ok(STANDARD.encode(payload))
     }
 
     fn decrypt_secret(value: &str) -> Result<String, AppError> {
-        let payload = STANDARD.decode(value).map_err(|_| AppError::Integration("stored Gemini credential is invalid".into()))?;
-        if payload.len() < 13 { return Err(AppError::Integration("stored Gemini credential is invalid".into())); }
-        let cipher = Aes256Gcm::new_from_slice(&Self::encryption_key()?).map_err(|_| AppError::Integration("invalid encryption key".into()))?;
-        let plaintext = cipher.decrypt(Nonce::from_slice(&payload[..12]), &payload[12..]).map_err(|_| AppError::Integration("could not decrypt Gemini credential; check TABLER_ENCRYPTION_KEY".into()))?;
-        String::from_utf8(plaintext).map_err(|_| AppError::Integration("decrypted Gemini credential is not valid UTF-8".into()))
+        let payload = STANDARD
+            .decode(value)
+            .map_err(|_| AppError::Integration("stored Gemini credential is invalid".into()))?;
+        if payload.len() < 13 {
+            return Err(AppError::Integration(
+                "stored Gemini credential is invalid".into(),
+            ));
+        }
+        let cipher = Aes256Gcm::new_from_slice(&Self::encryption_key()?)
+            .map_err(|_| AppError::Integration("invalid encryption key".into()))?;
+        let plaintext = cipher
+            .decrypt(Nonce::from_slice(&payload[..12]), &payload[12..])
+            .map_err(|_| {
+                AppError::Integration(
+                    "could not decrypt Gemini credential; check TABLER_ENCRYPTION_KEY".into(),
+                )
+            })?;
+        String::from_utf8(plaintext).map_err(|_| {
+            AppError::Integration("decrypted Gemini credential is not valid UTF-8".into())
+        })
     }
 
     async fn setting(&self) -> Result<Option<integration_settings::Model>, AppError> {
-        Ok(integration_settings::Entity::find_by_id(INTEGRATION_ID.to_string()).one(&self.db).await?)
+        Ok(
+            integration_settings::Entity::find_by_id(INTEGRATION_ID.to_string())
+                .one(&self.db)
+                .await?,
+        )
     }
 
     async fn api_key(&self) -> Result<String, AppError> {
-        let row = self.setting().await?.ok_or_else(|| AppError::Validation("Google Gemini is not configured".into()))?;
-        let encrypted = row.encrypted_secret.ok_or_else(|| AppError::Validation("Google Gemini API key is not configured".into()))?;
+        let row = self
+            .setting()
+            .await?
+            .ok_or_else(|| AppError::Validation("Google Gemini is not configured".into()))?;
+        let encrypted = row.encrypted_secret.ok_or_else(|| {
+            AppError::Validation("Google Gemini API key is not configured".into())
+        })?;
         Self::decrypt_secret(&encrypted)
     }
 
     pub async fn config(&self) -> Result<Value, AppError> {
         let row = self.setting().await?;
-        let model = row.as_ref().and_then(|r| r.config.get("model")).and_then(Value::as_str).unwrap_or(DEFAULT_MODEL);
-        let configured = row.as_ref().and_then(|r| r.encrypted_secret.as_ref()).is_some();
-        Ok(json!({ "integration": INTEGRATION_ID, "api_key_configured": configured, "masked_api_key": if configured { Some("••••••••••••••••") } else { None::<&str> }, "model": model }))
+        let model = row
+            .as_ref()
+            .and_then(|r| r.config.get("model"))
+            .and_then(Value::as_str)
+            .unwrap_or(DEFAULT_MODEL);
+        let configured = row
+            .as_ref()
+            .and_then(|r| r.encrypted_secret.as_ref())
+            .is_some();
+        Ok(
+            json!({ "integration": INTEGRATION_ID, "api_key_configured": configured, "masked_api_key": if configured { Some("••••••••••••••••") } else { None::<&str> }, "model": model }),
+        )
     }
 
     pub async fn save_api_key(&self, api_key: &str) -> Result<Value, AppError> {
@@ -117,7 +173,9 @@ impl GoogleGeminiService {
                 encrypted_secret: Set(Some(encrypted_secret)),
                 config: Set(json!({"model": model})),
                 ..Default::default()
-            }.insert(&self.db).await?;
+            }
+            .insert(&self.db)
+            .await?;
         }
         self.config().await
     }
@@ -133,19 +191,43 @@ impl GoogleGeminiService {
     }
 
     async fn fetch_models_with_key(&self, key: &str) -> Result<Vec<GeminiModel>, AppError> {
-        let response = self.http.get(format!("{API_BASE}/models")).query(&[("key", key)]).send().await
+        let response = self
+            .http
+            .get(format!("{API_BASE}/models"))
+            .query(&[("key", key)])
+            .send()
+            .await
             .map_err(|e| AppError::Integration(format!("Gemini request failed: {e}")))?;
         let status = response.status();
-        let body: Value = response.json().await.map_err(|e| AppError::Integration(format!("invalid Gemini response: {e}")))?;
-        if !status.is_success() { return Err(AppError::Integration(provider_message(&body))); }
-        let parsed: GeminiModelsResponse = serde_json::from_value(body).map_err(|e| AppError::Integration(format!("invalid Gemini models response: {e}")))?;
-        Ok(parsed.models.into_iter().filter(|m| m.supported_generation_methods.iter().any(|method| method == "generateContent")).map(|m| GeminiModel {
-            name: m.name.strip_prefix("models/").unwrap_or(&m.name).to_string(),
-            display_name: m.display_name,
-            description: m.description,
-            input_token_limit: m.input_token_limit,
-            output_token_limit: m.output_token_limit,
-        }).collect())
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|e| AppError::Integration(format!("invalid Gemini response: {e}")))?;
+        if !status.is_success() {
+            return Err(AppError::Integration(provider_message(&body)));
+        }
+        let parsed: GeminiModelsResponse = serde_json::from_value(body)
+            .map_err(|e| AppError::Integration(format!("invalid Gemini models response: {e}")))?;
+        Ok(parsed
+            .models
+            .into_iter()
+            .filter(|m| {
+                m.supported_generation_methods
+                    .iter()
+                    .any(|method| method == "generateContent")
+            })
+            .map(|m| GeminiModel {
+                name: m
+                    .name
+                    .strip_prefix("models/")
+                    .unwrap_or(&m.name)
+                    .to_string(),
+                display_name: m.display_name,
+                description: m.description,
+                input_token_limit: m.input_token_limit,
+                output_token_limit: m.output_token_limit,
+            })
+            .collect())
     }
 
     pub async fn list_models(&self) -> Result<Vec<GeminiModel>, AppError> {
@@ -158,17 +240,41 @@ impl GoogleGeminiService {
     }
 
     pub async fn generate_content(&self, payload: Value) -> Result<Value, AppError> {
-        if !payload.get("contents").map(Value::is_array).unwrap_or(false) {
-            return Err(AppError::Validation("contents must be an array following the Gemini generateContent format".into()));
+        if !payload
+            .get("contents")
+            .map(Value::is_array)
+            .unwrap_or(false)
+        {
+            return Err(AppError::Validation(
+                "contents must be an array following the Gemini generateContent format".into(),
+            ));
         }
         let key = self.api_key().await?;
-        let row = self.setting().await?.ok_or_else(|| AppError::Validation("Google Gemini is not configured".into()))?;
-        let model = row.config.get("model").and_then(Value::as_str).unwrap_or(DEFAULT_MODEL);
-        let response = self.http.post(format!("{API_BASE}/models/{model}:generateContent")).query(&[("key", key)]).json(&payload).send().await
+        let row = self
+            .setting()
+            .await?
+            .ok_or_else(|| AppError::Validation("Google Gemini is not configured".into()))?;
+        let model = row
+            .config
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or(DEFAULT_MODEL);
+        let response = self
+            .http
+            .post(format!("{API_BASE}/models/{model}:generateContent"))
+            .query(&[("key", key)])
+            .json(&payload)
+            .send()
+            .await
             .map_err(|e| AppError::Integration(format!("Gemini request failed: {e}")))?;
         let status = response.status();
-        let body: Value = response.json().await.map_err(|e| AppError::Integration(format!("invalid Gemini response: {e}")))?;
-        if !status.is_success() { return Err(AppError::Integration(provider_message(&body))); }
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|e| AppError::Integration(format!("invalid Gemini response: {e}")))?;
+        if !status.is_success() {
+            return Err(AppError::Integration(provider_message(&body)));
+        }
         Ok(body)
     }
 }
@@ -191,5 +297,8 @@ fn select_default_model(models: &[GeminiModel]) -> Result<String, AppError> {
 }
 
 fn provider_message(body: &Value) -> String {
-    body.pointer("/error/message").and_then(Value::as_str).unwrap_or("Google Gemini API returned an error").to_string()
+    body.pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or("Google Gemini API returned an error")
+        .to_string()
 }
