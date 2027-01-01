@@ -57,8 +57,19 @@ impl AiConversationService {
         Ok(self.repository.list_generations(uuid, limit.unwrap_or(30).clamp(1, 100)).await?)
     }
 
+    pub async fn pending_tool_approvals(&self, context: &RequestContext, uuid: Uuid) -> Result<Vec<crate::ai::registry::PendingToolApproval>, AppError> {
+        self.get(context, uuid).await?;
+        Ok(self.approval_broker.list(Self::user_id(context)?, uuid).await)
+    }
+
+    pub async fn resolve_tool_approval(&self, context: &RequestContext, uuid: Uuid, approval_uuid: Uuid, approved: bool) -> Result<bool, AppError> {
+        self.get(context, uuid).await?;
+        Ok(self.approval_broker.resolve(Self::user_id(context)?, uuid, approval_uuid, approved).await)
+    }
+
     pub async fn cancel_generation(&self, context: &RequestContext, uuid: Uuid) -> Result<bool, AppError> {
         self.get(context, uuid).await?;
+        self.approval_broker.reject_conversation(uuid).await;
         let active = self.active_generations.lock().map_err(|_| AppError::Validation("État d’annulation indisponible.".into()))?;
         if let Some(token) = active.get(&uuid) { token.send_replace(true); Ok(true) } else { Ok(false) }
     }
@@ -141,7 +152,12 @@ impl AiConversationService {
             provider_options: json!({}),
         };
 
-        let tools = if let Some(events) = stream.clone() {\n            self.tools.with_approval(self.approval_broker.clone(), Self::user_id(context)?, uuid, events)\n        } else {\n            AiToolRegistry::default()\n        };\n        let mut on_event = |event: Value| { if let Some(sender) = &stream { let _ = sender.send(event); } };
+        let tools = if let Some(events) = stream.clone() {
+            self.tools.with_approval(self.approval_broker.clone(), Self::user_id(context)?, uuid, events)
+        } else {
+            AiToolRegistry::default()
+        };
+        let mut on_event = |event: Value| { if let Some(sender) = &stream { let _ = sender.send(event); } };
         on_event(json!({"type":"status","phase":"starting"}));
         let generation_result = tokio::select! { result = provider.generate_stream(request, context, &tools, &mut on_event) => Some(result), _ = cancellation_receiver.changed() => None };
         drop(generation_guard);
