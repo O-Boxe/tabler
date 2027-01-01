@@ -204,17 +204,34 @@ impl MailSyncService {
         active.last_error = Set(None);
         active.updated_at = Set(now);
         active.update(&self.db).await?;
+
+        if let Some(account) = mail_accounts::Entity::find_by_id(state.account_uuid).one(&self.db).await? {
+            let mut account_active: mail_accounts::ActiveModel = account.into();
+            account_active.status = Set("connected".into());
+            account_active.last_error = Set(None);
+            account_active.last_synced_at = Set(Some(now));
+            account_active.update(&self.db).await?;
+        }
         Ok(())
     }
 
     async fn mark_failed(&self, state_uuid: Uuid, message: &str) -> Result<(), AppError> {
         let state = mail_sync_states::Entity::find_by_id(state_uuid).one(&self.db).await?
             .ok_or_else(|| AppError::Validation("Mail sync state not found.".into()))?;
+        let account_uuid = state.account_uuid;
         let mut active: mail_sync_states::ActiveModel = state.into();
+        let error = message.chars().take(2000).collect::<String>();
         active.status = Set("error".into());
-        active.last_error = Set(Some(message.chars().take(2000).collect()));
+        active.last_error = Set(Some(error.clone()));
         active.updated_at = Set(Utc::now().fixed_offset());
         active.update(&self.db).await?;
+
+        if let Some(account) = mail_accounts::Entity::find_by_id(account_uuid).one(&self.db).await? {
+            let mut account_active: mail_accounts::ActiveModel = account.into();
+            account_active.status = Set("error".into());
+            account_active.last_error = Set(Some(error));
+            account_active.update(&self.db).await?;
+        }
         Ok(())
     }
 }
