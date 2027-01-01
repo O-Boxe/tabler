@@ -12,7 +12,7 @@ pub struct UpdatedAtFieldType;
 
 impl FieldTypeDefinition for CreatedAtFieldType {
     fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
-        vec![FieldTransformationDefinition { name: "date-format", label: "Format de date", description: "Formate un horodatage.", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true }] }]
+        vec![FieldTransformationDefinition { name: "date-format", label: "Format de date", description: "Formate un horodatage.", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true, options: vec![super::TransformationArgumentOption { label: "31/12/2027", value: "dd/mm/yyyy" }, super::TransformationArgumentOption { label: "2027-12-31", value: "yyyy-mm-dd" }, super::TransformationArgumentOption { label: "31-12-2027", value: "dd-mm-yyyy" }, super::TransformationArgumentOption { label: "12/31/2027", value: "mm/dd/yyyy" }] }] }]
     }
     fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
         if value.is_null() { return Ok(value); }
@@ -68,7 +68,7 @@ impl FieldTypeDefinition for CreatedAtFieldType {
 
 impl FieldTypeDefinition for UpdatedAtFieldType {
     fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
-        vec![FieldTransformationDefinition { name: "date-format", label: "Format de date", description: "Formate un horodatage.", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true }] }]
+        vec![FieldTransformationDefinition { name: "date-format", label: "Format de date", description: "Formate un horodatage.", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true, options: vec![super::TransformationArgumentOption { label: "31/12/2027", value: "dd/mm/yyyy" }, super::TransformationArgumentOption { label: "2027-12-31", value: "yyyy-mm-dd" }, super::TransformationArgumentOption { label: "31-12-2027", value: "dd-mm-yyyy" }, super::TransformationArgumentOption { label: "12/31/2027", value: "mm/dd/yyyy" }] }] }]
     }
     fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
         if value.is_null() { return Ok(value); }
