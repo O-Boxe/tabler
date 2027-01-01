@@ -46,7 +46,8 @@ pub async fn generate_content(
     Extension(context): Extension<RequestContext>,
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
-    Ok(Json(state.google_gemini_service.generate_content(payload, &context).await?))
+    let tools = crate::ai::registry::AiToolRegistry::default();
+    Ok(Json(state.google_gemini_service.generate_content(payload, &context, &tools).await?))
 }
 
 pub async fn delete_api_key(
