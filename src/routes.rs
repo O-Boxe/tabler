@@ -221,6 +221,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
                 .put(update_custom_table_record)
                 .delete(delete_custom_table_record),
         )
+        .merge(crate::integrations::routes())
         .layer(middleware::from_fn(crate::middleware::require_auth));
 
     Router::new()
