@@ -270,8 +270,9 @@ impl GoogleGeminiService {
         if !row.is_enabled { return Err(AppError::Validation("Activez cette connexion avant de la définir par défaut.".into())); }
         let selected = row.clone();
         for item in rows.into_iter().filter(|item| item.provider_id == INTEGRATION_ID) {
+            let is_default = item.uuid == uuid;
             let mut active: crate::entities::ai_provider_connections::ActiveModel = item.into();
-            active.is_default = Set(active.uuid.as_ref().clone().unwrap_or_default() == uuid);
+            active.is_default = Set(is_default);
             active.updated_at = Set(chrono::Utc::now().into());
             active.update(&self.db).await?;
         }
