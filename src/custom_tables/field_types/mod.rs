@@ -26,7 +26,25 @@ pub mod timestamps;
 pub mod uuid;
 pub mod role;
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FieldTransformationDefinition {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub arguments: Vec<TransformationArgumentDefinition>,
+}
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TransformationArgumentDefinition {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub required: bool,
+}
 pub trait FieldTypeDefinition: Send + Sync {
+    fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> { Vec::new() }
+    fn apply_transformation(&self, _value: Value, expression: &str) -> Result<Value, FieldTypeError> {
+        Err(FieldTypeError::InvalidProps(format!("transformation '{}' is not supported for field type '{}'", expression, self.name())))
+    }
+
     fn name(&self) -> &'static str;
 
     /// Converts a raw value from an imported file into this field type's JSON representation.
