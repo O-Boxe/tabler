@@ -375,6 +375,18 @@ impl MailProvider for GmailProvider {
         Ok(Self::to_message(Self::normalize(&raw)?))
     }
 
+    async fn download_attachment(&self, account: &MailAccountRef, message_id: &str, attachment_id: &str, context: &RequestContext) -> Result<Vec<u8>, AppError> {
+        let token = self.access_token(account, context).await?;
+        let response = self.get_json(
+            &format!("/messages/{}/attachments/{}", Self::path_component(message_id), Self::path_component(attachment_id)),
+            &token,
+            &[],
+        ).await?;
+        let data = response.get("data").and_then(Value::as_str)
+            .ok_or_else(|| AppError::Integration("Gmail attachment response did not contain data.".into()))?;
+        Self::decode_body(data).ok_or_else(|| AppError::Integration("Gmail returned invalid attachment data.".into()))
+    }
+
     async fn send_message(&self, _account: &MailAccountRef, _request: MailSendRequest, _context: &RequestContext) -> Result<MailSendResult, AppError> {
         Err(AppError::Integration("Gmail sending is not implemented yet.".into()))
     }

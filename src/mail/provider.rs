@@ -53,6 +53,16 @@ pub trait MailProvider: Send + Sync {
         context: &RequestContext,
     ) -> Result<MailMessage, AppError>;
 
+    async fn download_attachment(
+        &self,
+        _account: &MailAccountRef,
+        _message_id: &str,
+        _attachment_id: &str,
+        _context: &RequestContext,
+    ) -> Result<Vec<u8>, AppError> {
+        Err(AppError::Integration("This mail provider does not support attachment downloads.".into()))
+    }
+
     async fn send_message(
         &self,
         account: &MailAccountRef,

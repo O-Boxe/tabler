@@ -47,6 +47,10 @@ impl MailService {
         self.provider(account)?.get_message(account, message_id, context).await
     }
 
+    pub async fn download_attachment(&self, account: &MailAccountRef, message_id: &str, attachment_id: &str, context: &RequestContext) -> Result<Vec<u8>, AppError> {
+        self.provider(account)?.download_attachment(account, message_id, attachment_id, context).await
+    }
+
     pub async fn send(&self, account: &MailAccountRef, request: MailSendRequest, context: &RequestContext) -> Result<MailSendResult, AppError> {
         self.provider(account)?.send_message(account, request, context).await
     }

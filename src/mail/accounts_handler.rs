@@ -1,6 +1,8 @@
 use axum::{
     extract::{Extension, Path, Query, State},
-    http::StatusCode,
+    http::{header, HeaderValue, StatusCode},
+    body::Body,
+    response::Response,
     Json,
 };
 use serde::Deserialize;
@@ -308,4 +310,68 @@ pub async fn trash_account_message(
     }
     txn.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+
+/// Downloads an attachment lazily, stores it locally and streams it to the caller.
+pub async fn download_account_attachment(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, message_id, attachment_uuid)): Path<(Uuid, String, Uuid)>,
+) -> Result<Response, AppError> {
+    let account = state.mail_account_service.get(account_uuid, &context).await?;
+    let message = mail_messages::Entity::find()
+        .filter(mail_messages::Column::AccountUuid.eq(account_uuid))
+        .filter(mail_messages::Column::ProviderMessageId.eq(message_id.clone()))
+        .one(&state.db).await?
+        .ok_or(AppError::RecordRestricted)?;
+    let attachment = mail_attachments::Entity::find_by_id(attachment_uuid)
+        .filter(mail_attachments::Column::MessageUuid.eq(message.uuid))
+        .one(&state.db).await?
+        .ok_or(AppError::RecordRestricted)?;
+
+    let storage_root = std::env::var("MAIL_ATTACHMENT_STORAGE_DIR")
+        .unwrap_or_else(|_| "./storage/mail-attachments".to_owned());
+    let storage_key = format!("{account_uuid}/{attachment_uuid}");
+    let root = std::path::PathBuf::from(storage_root);
+    let file_path = root.join(account_uuid.to_string()).join(attachment_uuid.to_string());
+
+    let bytes = if attachment.storage_key.is_some() && tokio::fs::try_exists(&file_path).await.unwrap_or(false) {
+        tokio::fs::read(&file_path).await
+            .map_err(|error| AppError::Integration(format!("Could not read stored attachment: {error}")))?
+    } else {
+        let account_ref = crate::mail::MailAccountRef { uuid: account.uuid, provider_id: account.provider_id };
+        let provider_id = attachment.provider_attachment_id.as_deref()
+            .ok_or_else(|| AppError::Integration("Attachment has no provider identifier.".into()))?;
+        let downloaded = state.mail_service.download_attachment(&account_ref, &message_id, provider_id, &context).await?;
+        if let Some(parent) = file_path.parent() {
+            tokio::fs::create_dir_all(parent).await
+                .map_err(|error| AppError::Integration(format!("Could not create attachment storage directory: {error}")))?;
+        }
+        tokio::fs::write(&file_path, &downloaded).await
+            .map_err(|error| AppError::Integration(format!("Could not store attachment: {error}")))?;
+        let mut active: mail_attachments::ActiveModel = attachment.clone().into();
+        active.storage_key = Set(Some(storage_key));
+        active.size_bytes = Set(Some(i64::try_from(downloaded.len()).unwrap_or(i64::MAX)));
+        active.update(&state.db).await?;
+        downloaded
+    };
+
+    let filename = attachment.filename.chars()
+        .filter(|character| !character.is_control() && !matches!(character, '"' | '\\' | '/' | ';'))
+        .collect::<String>();
+    let disposition = format!("attachment; filename=\"{}\"", if filename.is_empty() { "attachment" } else { &filename });
+    let mut response = Response::new(Body::from(bytes));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(attachment.mime_type.as_deref().unwrap_or("application/octet-stream"))
+            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition).unwrap_or(HeaderValue::from_static("attachment")),
+    );
+    response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    Ok(response)
 }
