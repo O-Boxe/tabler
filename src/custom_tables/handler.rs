@@ -618,6 +618,54 @@ async fn parse_import_multipart(
     })
 }
 
+async fn validate_import_file_ownership(
+    state: &AppState,
+    context: &RequestContext,
+    table_uuid: Uuid,
+    preview: &mut crate::custom_tables::import::ImportPreview,
+) -> Result<bool, AppError> {
+    let fields = state.custom_table_service.list_fields_by_table_uuid(table_uuid).await?;
+    let file_fields = fields
+        .iter()
+        .filter(|field| field.field_type == "file")
+        .collect::<Vec<_>>();
+    let mut all_files_accessible = true;
+
+    for row in &mut preview.rows {
+        let Some(values) = row.values.as_object() else {
+            continue;
+        };
+
+        for field in &file_fields {
+            let Some(value) = values.get(&field.normalized_name) else {
+                continue;
+            };
+            if value.is_null() {
+                continue;
+            }
+
+            let accessible = match value.as_str().and_then(|raw| Uuid::parse_str(raw).ok()) {
+                Some(file_uuid) => state.file_service.get(file_uuid, context).await.is_ok(),
+                None => false,
+            };
+
+            if !accessible {
+                all_files_accessible = false;
+                row.valid = false;
+                row.errors.push(crate::custom_tables::import::ImportFieldError {
+                    field_uuid: Some(field.uuid),
+                    field_name: Some(field.name.clone()),
+                    message: "file does not exist or is not accessible by the current user".to_string(),
+                });
+            }
+        }
+    }
+
+    preview.valid_rows = preview.rows.iter().filter(|row| row.valid).count();
+    preview.invalid_rows = preview.rows.len() - preview.valid_rows;
+    Ok(all_files_accessible)
+}
+
 pub async fn preview_custom_table_import(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
@@ -629,7 +677,8 @@ pub async fn preview_custom_table_import(
     if request.match_field.is_some() {
         record_role_scope(&context, table_uuid, RecordOperation::Update)?;
     }
-    let preview = state.import_service.preview(table_uuid, &request).await?;
+    let mut preview = state.import_service.preview(table_uuid, &request).await?;
+    validate_import_file_ownership(&state, &context, table_uuid, &mut preview).await?;
     Ok(Json(preview))
 }
 
@@ -646,6 +695,10 @@ pub async fn execute_custom_table_import(
     } else {
         None
     };
+    let mut preview = state.import_service.preview(table_uuid, &request).await?;
+    if !validate_import_file_ownership(&state, &context, table_uuid, &mut preview).await? {
+        return Err(AppError::AccessRestricted);
+    }
     let result = state.import_service.execute(table_uuid, &request, create_role_filter, update_role_filter.flatten()).await?;
     Ok(Json(result))
 }
