@@ -17,7 +17,7 @@ use super::accounts::{CreateMailAccount, MailAccountService, MailAccountSummary}
 const GOOGLE_AUTHORIZE_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
-const GOOGLE_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/gmail.modify";
+const GOOGLE_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send";
 
 #[derive(Clone)]
 pub struct MailOAuthService {
