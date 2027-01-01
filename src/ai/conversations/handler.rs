@@ -8,6 +8,9 @@ use crate::{context::RequestContext, error::AppError, state::AppState};
 use super::dto::{CreateConversationRequest, CreateMessageRequest, MessagePagination, UpdateConversationRequest};
 
 #[derive(Deserialize)]
+pub struct ResolveToolApprovalRequest { pub approved: bool }
+
+#[derive(Deserialize)]
 pub struct ListQuery { pub limit: Option<u64>, pub offset: Option<u64> }
 
 pub async fn list(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Query(query): Query<ListQuery>) -> Result<Json<serde_json::Value>, AppError> {
@@ -74,6 +77,16 @@ pub async fn stream_regenerate_message(State(state): State<AppState>, Extension(
 pub async fn regenerate_message(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path((uuid, message_uuid)): Path<(Uuid, Uuid)>, Json(mut request): Json<CreateMessageRequest>) -> Result<Json<serde_json::Value>, AppError> {
     request.regenerate_message_uuid = Some(message_uuid);
     Ok(Json(serde_json::to_value(state.ai_conversation_service.send_message(&context, uuid, request).await?).unwrap_or_default()))
+}
+
+pub async fn list_tool_approvals(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>) -> Result<Json<serde_json::Value>, AppError> {
+    Ok(Json(serde_json::to_value(state.ai_conversation_service.pending_tool_approvals(&context, uuid).await?).unwrap_or_default()))
+}
+
+pub async fn resolve_tool_approval(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path((uuid, approval_uuid)): Path<(Uuid, Uuid)>, Json(request): Json<ResolveToolApprovalRequest>) -> Result<Json<serde_json::Value>, AppError> {
+    let resolved = state.ai_conversation_service.resolve_tool_approval(&context, uuid, approval_uuid, request.approved).await?;
+    if !resolved { return Err(AppError::Validation("Cette demande d’autorisation n’est plus disponible.".into())); }
+    Ok(Json(serde_json::json!({"resolved": true, "approved": request.approved})))
 }
 
 pub async fn cancel_generation(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>) -> Result<Json<serde_json::Value>, AppError> {
