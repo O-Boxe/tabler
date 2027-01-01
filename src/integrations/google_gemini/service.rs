@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{entities::integration_settings, error::AppError};
-use crate::ai::{provider::AiProvider, registry::AiToolRegistry, types::{AiMessage, AiModel, AiRequest, AiResponse, AiUsage}};
+use crate::ai::{provider::AiProvider, registry::AiToolRegistry, types::{AiMessage, AiModel, AiRequest, AiResponse, AiToolCall, AiUsage}};
 
 const INTEGRATION_ID: &str = "google-gemini";
 const API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
@@ -246,6 +246,15 @@ impl GoogleGeminiService {
         context: &crate::context::RequestContext,
         tools: &AiToolRegistry,
     ) -> Result<Value, AppError> {
+        self.generate_content_with_tools(payload, context, tools).await.map(|(body, _)| body)
+    }
+
+    async fn generate_content_with_tools(
+        &self,
+        payload: Value,
+        context: &crate::context::RequestContext,
+        tools: &AiToolRegistry,
+    ) -> Result<(Value, Vec<AiToolCall>), AppError> {
         if !payload.get("contents").map(Value::is_array).unwrap_or(false) {
             return Err(AppError::Validation(
                 "contents must be an array following the Gemini generateContent format".into(),
@@ -282,6 +291,7 @@ impl GoogleGeminiService {
         // only component allowed to execute them.
         let declarations = gemini_function_declarations(tools);
         let max_tool_rounds = 6;
+        let mut executed_tool_calls: Vec<AiToolCall> = Vec::new();
 
         for _ in 0..max_tool_rounds {
             let mut generation_payload = request_payload.clone();
@@ -312,7 +322,7 @@ impl GoogleGeminiService {
                 .collect::<Vec<_>>();
 
             if calls.is_empty() {
-                return Ok(body);
+                return Ok((body, executed_tool_calls));
             }
 
             // Gemini requires its function-call turn to be echoed before responses.
@@ -322,10 +332,20 @@ impl GoogleGeminiService {
             for call in calls {
                 let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
                 let arguments = call.get("args").cloned().unwrap_or_else(|| json!({}));
-                let tool_result = match tools.execute(&self.db, context, name, &arguments).await {
-                    Ok(result) => json!({ "result": result }),
-                    Err(error) => json!({ "error": error.to_string() }),
+                let (tool_result, call_record) = match tools.execute(&self.db, context, name, &arguments).await {
+                    Ok(result) => (
+                        json!({ "result": result }),
+                        AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: Some(result), status: "completed".into(), error: None },
+                    ),
+                    Err(error) => {
+                        let message = error.to_string();
+                        (
+                            json!({ "error": message }),
+                            AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: None, status: "failed".into(), error: Some(message) },
+                        )
+                    }
                 };
+                executed_tool_calls.push(call_record);
                 response_parts.push(json!({
                     "functionResponse": {
                         "name": name,
@@ -461,7 +481,7 @@ impl AiProvider for GoogleGeminiService {
             }
         }
 
-        let raw = self.generate_content(payload, context, tools).await?;
+        let (raw, tool_calls) = self.generate_content_with_tools(payload, context, tools).await?;
         let candidate = raw.pointer("/candidates/0").cloned().unwrap_or(Value::Null);
         let content = candidate.get("content").cloned().unwrap_or(Value::Null);
         let parts = content.get("parts").cloned().unwrap_or_else(|| json!([]));
@@ -482,6 +502,7 @@ impl AiProvider for GoogleGeminiService {
             finish_reason: candidate.get("finishReason").and_then(Value::as_str).map(str::to_string),
             usage,
             provider_response: raw,
+            tool_calls,
         })
     }
 }
