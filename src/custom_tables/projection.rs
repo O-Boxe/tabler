@@ -75,7 +75,11 @@ where
 
             for (output_key, selector) in config {
                 if let Some(path) = selector.as_str() {
-                    let value = self.resolve_scalar_path(record, path, depth, role_filter.clone()).await?;
+                    let (field_path, transformation) = split_transformation(path)?;
+                    let value = self.resolve_scalar_path(record, field_path, depth, role_filter.clone()).await?;
+                    let value = if let Some(expression) = transformation {
+                        super::transformations::apply(value, expression).map_err(AppError::Validation)?
+                    } else { value };
                     output.insert(output_key.clone(), value);
                     continue;
                 }
@@ -278,6 +282,14 @@ where
     }
 }
 
+
+fn split_transformation(path: &str) -> Result<(&str, Option<&str>), AppError> {
+    let Some((field_path, expression)) = path.split_once('>') else { return Ok((path, None)); };
+    if field_path.trim().is_empty() || expression.trim().is_empty() {
+        return Err(AppError::Validation(format!("invalid projection transformation '{path}'")));
+    }
+    Ok((field_path.trim(), Some(expression.trim())))
+}
 
 fn resolve_field_identifier<'a>(
     fields: &'a [crate::entities::custom_table_fields::Model],
