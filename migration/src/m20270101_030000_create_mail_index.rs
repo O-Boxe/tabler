@@ -138,6 +138,7 @@ impl MigrationTrait for Migration {
             DROP TABLE IF EXISTS mail_messages;
             DROP TABLE IF EXISTS mail_folders;
             DROP TABLE IF EXISTS mail_accounts;
-        "#).await
+        "#).await?;
+        Ok(())
     }
 }
