@@ -127,7 +127,12 @@ async fn main() {
     let mut ai_provider_registry = ai::registry::AiProviderRegistry::default();
     ai_provider_registry.register(google_gemini_service.clone());
 
+    let ai_conversation_service = ai::conversations::service::AiConversationService::new(
+        ai::conversations::repository::AiConversationRepository::new(db.clone()),
+    );
+
     let state = AppState {
+        ai_conversation_service,
         ai_provider_registry,
         google_gemini_service,
         pdf_document_service,
