@@ -1,0 +1,33 @@
+use axum::{extract::{Extension, Path, Query, State}, Json};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{context::RequestContext, error::AppError, state::AppState};
+use super::dto::{CreateConversationRequest, CreateMessageRequest, MessagePagination, UpdateConversationRequest};
+
+#[derive(Deserialize)]
+pub struct ListQuery { pub limit: Option<u64>, pub offset: Option<u64> }
+
+pub async fn list(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Query(query): Query<ListQuery>) -> Result<Json<serde_json::Value>, AppError> {
+    let items = state.ai_conversation_service.list(&context, query.limit, query.offset).await?;
+    Ok(Json(serde_json::to_value(items).unwrap_or_default()))
+}
+pub async fn create(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Json(request): Json<CreateConversationRequest>) -> Result<Json<serde_json::Value>, AppError> {
+    Ok(Json(serde_json::to_value(state.ai_conversation_service.create(&context, request).await?).unwrap_or_default()))
+}
+pub async fn get(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>) -> Result<Json<serde_json::Value>, AppError> {
+    Ok(Json(serde_json::to_value(state.ai_conversation_service.get(&context, uuid).await?).unwrap_or_default()))
+}
+pub async fn update(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>, Json(request): Json<UpdateConversationRequest>) -> Result<Json<serde_json::Value>, AppError> {
+    Ok(Json(serde_json::to_value(state.ai_conversation_service.update(&context, uuid, request).await?).unwrap_or_default()))
+}
+pub async fn delete(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>) -> Result<axum::http::StatusCode, AppError> {
+    state.ai_conversation_service.delete(&context, uuid).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+pub async fn list_messages(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>, Query(query): Query<MessagePagination>) -> Result<Json<serde_json::Value>, AppError> {
+    Ok(Json(serde_json::to_value(state.ai_conversation_service.messages(&context, uuid, query).await?).unwrap_or_default()))
+}
+pub async fn create_message(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>, Json(request): Json<CreateMessageRequest>) -> Result<Json<serde_json::Value>, AppError> {
+    Ok(Json(serde_json::to_value(state.ai_conversation_service.add_message(&context, uuid, request).await?).unwrap_or_default()))
+}
