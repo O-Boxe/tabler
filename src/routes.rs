@@ -63,6 +63,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/ai/providers/{provider_id}/models", get(ai_conversations::list_provider_models))
         .route("/ai/conversations", get(ai_conversations::list).post(ai_conversations::create))
         .route("/ai/conversations/{uuid}", get(ai_conversations::get).patch(ai_conversations::update).delete(ai_conversations::delete))
+        .route("/ai/conversations/{uuid}/messages/stream", post(ai_conversations::stream_message))
         .route("/ai/conversations/{uuid}/messages", get(ai_conversations::list_messages).post(ai_conversations::create_message))
         .route("/ai/conversations/{uuid}/messages/{message_uuid}/regenerate", post(ai_conversations::regenerate_message))
         .route("/ai/conversations/{uuid}/cancel", post(ai_conversations::cancel_generation))
