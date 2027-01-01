@@ -186,6 +186,7 @@ impl MailSearchService {
                 received_at,
                 snippet: row.snippet,
                 is_read: row.is_read,
+                is_starred: row.is_starred,
                 has_attachments: row.has_attachments,
             }
         }).collect();
