@@ -182,6 +182,40 @@ impl MailAccountService {
         Ok(row.into())
     }
 
+    /// Creates an OAuth account or refreshes the credentials of an already
+    /// connected account. Re-consenting is required when provider scopes change.
+    pub async fn connect_oauth(
+        &self,
+        input: CreateMailAccount,
+        context: &RequestContext,
+    ) -> Result<MailAccountSummary, AppError> {
+        let user_id = Self::user_id(context)?;
+        let provider_id = input.provider_id.trim().to_ascii_lowercase();
+        let email = input.email.trim().to_ascii_lowercase();
+        if !input.credentials.is_object() || input.credentials.as_object().is_some_and(|value| value.is_empty()) {
+            return Err(AppError::Validation("Mail credentials must be a non-empty JSON object.".into()));
+        }
+
+        let existing = mail_accounts::Entity::find()
+            .filter(mail_accounts::Column::UserId.eq(user_id))
+            .filter(mail_accounts::Column::ProviderId.eq(provider_id))
+            .filter(mail_accounts::Column::Email.eq(email))
+            .one(&self.db).await?;
+
+        if let Some(existing) = existing {
+            let mut active: mail_accounts::ActiveModel = existing.into();
+            active.name = Set(input.name.trim().to_owned());
+            active.encrypted_credentials = Set(Self::encrypt_credentials(&input.credentials)?);
+            active.config = Set(if input.config.is_object() { input.config } else { Value::Object(Default::default()) });
+            active.status = Set("pending".into());
+            active.last_error = Set(None);
+            active.updated_at = Set(Utc::now().fixed_offset());
+            return Ok(active.update(&self.db).await?.into());
+        }
+
+        self.create(input, context).await
+    }
+
     pub async fn update_credentials(
         &self,
         account_uuid: Uuid,
