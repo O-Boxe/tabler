@@ -141,7 +141,7 @@ pub(super) async fn execute(
             let values = arguments.get("values").cloned()
                 .ok_or_else(|| AppError::Validation("values is required".into()))?;
             let record = service.create_record_with_filter(table_uuid, values, filter).await?;
-            Ok(json!({"record": record}))
+            Ok(json!({"table_uuid": table_uuid, "record": record}))
         }
         "update_record" => {
             let filter = role_filter(context, table_uuid, Operation::Update)?;
