@@ -41,3 +41,7 @@ pub async fn list_provider_models(State(state): State<AppState>, Path(provider_i
         .ok_or_else(|| AppError::Validation(format!("Fournisseur IA inconnu : {provider_id}")))?;
     Ok(Json(serde_json::to_value(provider.list_models().await?).unwrap_or_default()))
 }
+
+pub async fn list_generations(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>, Query(query): Query<ListQuery>) -> Result<Json<serde_json::Value>, AppError> {
+    Ok(Json(serde_json::to_value(state.ai_conversation_service.generations(&context, uuid, query.limit).await?).unwrap_or_default()))
+}
