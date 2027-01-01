@@ -68,6 +68,14 @@ impl AiConversationService {
 
 
     pub async fn send_message(&self, context: &RequestContext, uuid: Uuid, request: CreateMessageRequest) -> Result<Value, AppError> {
+        self.send_message_inner(context, uuid, request, None).await
+    }
+
+    pub async fn send_message_stream(&self, context: &RequestContext, uuid: Uuid, request: CreateMessageRequest, sender: tokio::sync::mpsc::UnboundedSender<Value>) -> Result<Value, AppError> {
+        self.send_message_inner(context, uuid, request, Some(sender)).await
+    }
+
+    async fn send_message_inner(&self, context: &RequestContext, uuid: Uuid, request: CreateMessageRequest, stream: Option<tokio::sync::mpsc::UnboundedSender<Value>>) -> Result<Value, AppError> {
         let conversation = self.get(context, uuid).await?;
         if request.role.as_deref().is_some_and(|role| role != "user") {
             return Err(AppError::Validation("Seuls les messages utilisateur peuvent démarrer une génération.".into()));
@@ -127,7 +135,8 @@ impl AiConversationService {
             active.insert(uuid, CancellationToken::new());
         }
         let cancellation = self.active_generations.lock().await.get(&uuid).cloned().ok_or_else(|| AppError::Validation("Impossible d’initialiser l’annulation.".into()))?;
-        let generation_result = tokio::select! { result = provider.generate(request, context, &self.tools) => Some(result), _ = cancellation.cancelled() => None };
+        let mut on_delta = |delta: String| { if let Some(sender) = &stream { let _ = sender.send(json!({"type":"delta","text":delta})); } };
+        let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_delta) => Some(result), _ = cancellation.cancelled() => None };
         self.active_generations.lock().await.remove(&uuid);
         match generation_result {
             Some(Ok(response)) => {
