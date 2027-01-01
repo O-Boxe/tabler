@@ -482,6 +482,34 @@ pub async fn get_custom_table_record(
     Ok(Json(record))
 }
 
+async fn validate_file_field_ownership(
+    state: &AppState,
+    context: &RequestContext,
+    table_uuid: Uuid,
+    payload: &serde_json::Value,
+) -> Result<(), AppError> {
+    let fields = state.custom_table_service.list_fields_by_table_uuid(table_uuid).await?;
+    for field in fields.iter().filter(|field| field.r#type == "file") {
+        let Some(value) = payload.get(&field.normalized_name).or_else(|| payload.get(&field.name)) else {
+            continue;
+        };
+        if value.is_null() {
+            continue;
+        }
+        if context.portal_context.is_some() || context.user_session.is_none() {
+            return Err(AppError::AccessRestricted);
+        }
+        let raw = value.as_str().ok_or_else(|| {
+            AppError::Validation(format!("file field '{}' must contain a file UUID", field.name))
+        })?;
+        let uuid = Uuid::parse_str(raw).map_err(|_| {
+            AppError::Validation(format!("file field '{}' contains an invalid UUID", field.name))
+        })?;
+        state.file_service.get(uuid, context).await?;
+    }
+    Ok(())
+}
+
 pub async fn create_custom_table_record(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
@@ -489,6 +517,7 @@ pub async fn create_custom_table_record(
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<CustomTableRecordResponse>, AppError> {
     let role_filter = record_role_scope(&context, uuid, RecordOperation::Create)?;
+    validate_file_field_ownership(&state, &context, uuid, &payload).await?;
     let record = state
         .custom_table_record_service
         .create_record_with_filter(uuid, payload, role_filter)
@@ -503,6 +532,7 @@ pub async fn update_custom_table_record(
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<CustomTableRecordResponse>, AppError> {
     let role_filter = record_role_scope(&context, table_uuid, RecordOperation::Update)?;
+    validate_file_field_ownership(&state, &context, table_uuid, &payload).await?;
     let record = state
         .custom_table_record_service
         .update_record_with_filter(table_uuid, record_id, payload, role_filter)
