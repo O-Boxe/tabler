@@ -254,16 +254,32 @@ impl GoogleGeminiService {
             .setting()
             .await?
             .ok_or_else(|| AppError::Validation("Google Gemini is not configured".into()))?;
-        let model = row
+        let configured_model = row
             .config
             .get("model")
             .and_then(Value::as_str)
             .unwrap_or(DEFAULT_MODEL);
+        let requested_model = payload
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or(configured_model);
+        // Never trust a model identifier supplied by the client: verify it against
+        // the models exposed by Google's API for this configured credential.
+        let available_models = self.fetch_models_with_key(&key).await?;
+        if !available_models.iter().any(|model| model.name == requested_model) {
+            return Err(AppError::Validation(
+                "The selected Gemini model is not available for this API key".into(),
+            ));
+        }
+        let mut generation_payload = payload;
+        if let Some(object) = generation_payload.as_object_mut() {
+            object.remove("model");
+        }
         let response = self
             .http
-            .post(format!("{API_BASE}/models/{model}:generateContent"))
+            .post(format!("{API_BASE}/models/{requested_model}:generateContent"))
             .query(&[("key", key)])
-            .json(&payload)
+            .json(&generation_payload)
             .send()
             .await
             .map_err(|e| AppError::Integration(format!("Gemini request failed: {e}")))?;
