@@ -1,6 +1,13 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
+
+fn deserialize_nullable_value<'de, D>(deserializer: D) -> Result<Option<Option<Value>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<Value>::deserialize(deserializer).map(Some)
+}
 
 #[derive(Debug, Deserialize)]
 pub struct CreateConversationRequest {
@@ -18,6 +25,7 @@ pub struct UpdateConversationRequest {
     pub status: Option<String>,
     pub provider_id: Option<Option<String>>,
     pub model_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_nullable_value")]
     pub system_instruction: Option<Option<Value>>,
     pub generation_config: Option<Value>,
     pub metadata: Option<Value>,
