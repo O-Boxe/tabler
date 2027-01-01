@@ -16,7 +16,7 @@ pub(super) fn chrono_format(format: &str) -> String {
 }
 impl FieldTypeDefinition for DateFieldType {
     fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
-        vec![{ name: "date-format", label: "Format de date", description: "Formate une date (dd/mm/yyyy).", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true }] }]
+        vec![FieldTransformationDefinition { name: "date-format", label: "Format de date", description: "Formate une date (dd/mm/yyyy).", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true }] }]
     }
     fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
         if value.is_null() { return Ok(value); }
