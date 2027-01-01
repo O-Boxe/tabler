@@ -148,6 +148,7 @@ pub struct CustomFieldResponse {
     pub is_unique: bool,
     pub is_required: bool,
     pub props: serde_json::Value,
+    pub transformations: Vec<crate::custom_tables::transformations::FieldTransformationDefinition>,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
     pub updated_at: chrono::DateTime<chrono::FixedOffset>,
 }
@@ -163,6 +164,7 @@ impl From<custom_table_fields::Model> for CustomFieldResponse {
             is_unique: value.is_unique,
             is_required: value.is_required,
             props: value.props,
+            transformations: crate::custom_tables::transformations::definitions_for(&value.r#type),
             created_at: value.created_at,
             updated_at: value.updated_at,
         }
