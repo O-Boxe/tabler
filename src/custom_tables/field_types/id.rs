@@ -8,7 +8,7 @@ pub struct IdFieldType;
 
 impl FieldTypeDefinition for IdFieldType {
     fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
-        vec![FieldTransformationDefinition { name: "number-format", label: "Format numérique", description: "Affiche un identifiant avec un nombre fixe de décimales.", arguments: vec![TransformationArgumentDefinition { name: "decimals", label: "Décimales", required: true }] }]
+        vec![FieldTransformationDefinition { name: "number-format", label: "Format numérique", description: "Affiche un identifiant avec un nombre fixe de décimales.", arguments: vec![TransformationArgumentDefinition { name: "decimals", label: "Décimales", required: true, options: vec![] }] }]
     }
     fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
         if value.is_null() { return Ok(value); }
