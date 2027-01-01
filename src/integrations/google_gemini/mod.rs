@@ -1,13 +1,17 @@
-//! Google Gemini integration.
+//! Google Gemini integration: encrypted credentials, model discovery and generation.
 
-mod handler;
+pub mod handler;
+pub mod service;
 
-use axum::{routing::get, Router};
+use axum::{routing::{get, post}, Router};
 use crate::state::AppState;
 
-/// Routes owned by the Google Gemini integration.
-///
-/// The router is mounted below the common authenticated integration API.
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/integrations/google-gemini/status", get(handler::status))
+    Router::new()
+        .route("/integrations/google-gemini", get(handler::get_config))
+        .route("/integrations/google-gemini/save-api-key", post(handler::save_api_key))
+        .route("/integrations/google-gemini/models", get(handler::list_models))
+        .route("/integrations/google-gemini/test", post(handler::test_connection))
+        .route("/integrations/google-gemini/generate", post(handler::generate_content))
+        .route("/integrations/google-gemini/api-key", axum::routing::delete(handler::delete_api_key))
 }
