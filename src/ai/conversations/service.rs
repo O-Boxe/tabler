@@ -149,7 +149,8 @@ impl AiConversationService {
                 let response_content = response.messages.last()
                     .map(|message| message.content.clone())
                     .unwrap_or_else(|| json!({"parts":[]}));
-                self.repository.update_message(assistant_message.clone(), response_content.clone(), "completed".into(), json!({"tool_calls":response.tool_calls,"generation":{"uuid":generation_uuid,"provider_id":provider_id,"model_id":response.model,"usage":response.usage,"duration_ms":started.elapsed().as_millis(),"finish_reason":response.finish_reason}})).await?;
+                let resolved_model = response.model.clone().unwrap_or_else(|| model_id.clone());
+                self.repository.update_message(assistant_message.clone(), response_content.clone(), "completed".into(), json!({"tool_calls":response.tool_calls.clone(),"generation":{"uuid":generation_uuid,"provider_id":provider_id,"model_id":resolved_model,"usage":response.usage.clone(),"duration_ms":started.elapsed().as_millis(),"finish_reason":response.finish_reason.clone()}})).await?;
                 for call in &response.tool_calls {
                     self.repository.create_tool_call(generation_uuid, assistant_message.uuid, call).await?;
                 }
@@ -179,7 +180,7 @@ impl AiConversationService {
                         "content": response_content,
                         "status": "completed",
                         "provider_id": provider_id,
-                        "model_id": response.model.unwrap_or(model_id),
+                        "model_id": resolved_model.clone(),
                         "created_at": assistant_message.created_at,
                     },
                     "generation": {
@@ -188,7 +189,7 @@ impl AiConversationService {
                         "usage": response.usage,
                         "duration_ms": started.elapsed().as_millis(),
                         "finish_reason": response.finish_reason,
-                        "model": response.model,
+                        "model": resolved_model,
                         "tool_calls": response.tool_calls,
                     }
                 }))
