@@ -31,3 +31,13 @@ pub async fn list_messages(State(state): State<AppState>, Extension(context): Ex
 pub async fn create_message(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>, Json(request): Json<CreateMessageRequest>) -> Result<Json<serde_json::Value>, AppError> {
     Ok(Json(serde_json::to_value(state.ai_conversation_service.add_message(&context, uuid, request).await?).unwrap_or_default()))
 }
+
+pub async fn list_providers(State(state): State<AppState>) -> Json<Vec<String>> {
+    Json(state.ai_provider_registry.ids())
+}
+
+pub async fn list_provider_models(State(state): State<AppState>, Path(provider_id): Path<String>) -> Result<Json<serde_json::Value>, AppError> {
+    let provider = state.ai_provider_registry.get(&provider_id)
+        .ok_or_else(|| AppError::Validation(format!("Fournisseur IA inconnu : {provider_id}")))?;
+    Ok(Json(serde_json::to_value(provider.list_models().await?).unwrap_or_default()))
+}
