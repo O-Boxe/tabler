@@ -4,10 +4,19 @@ use uuid::Uuid;
 
 use crate::{context::RequestContext, error::AppError};
 
+use super::indexing::normalizer::NormalizedMailMessage;
 use super::types::{
     MailAccountRef, MailCapabilities, MailConnectionTest, MailFolder, MailMessage,
     MailMessagePage, MailMessageQuery, MailProviderInfo, MailSendRequest, MailSendResult,
 };
+
+/// One provider-neutral page returned by an adapter during synchronization.
+#[derive(Debug, Clone)]
+pub struct MailProviderSyncBatch {
+    pub messages: Vec<NormalizedMailMessage>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
 
 #[async_trait]
 pub trait MailProvider: Send + Sync {
@@ -73,6 +82,17 @@ pub trait MailProvider: Send + Sync {
         message_id: &str,
         context: &RequestContext,
     ) -> Result<(), AppError>;
+
+    /// Fetch a page of provider changes using an opaque provider cursor.
+    async fn fetch_sync_batch(
+        &self,
+        _account: &MailAccountRef,
+        _cursor: Option<&str>,
+        _limit: u16,
+        _context: &RequestContext,
+    ) -> Result<MailProviderSyncBatch, AppError> {
+        Err(AppError::Integration("This mail provider does not implement incremental synchronization.".into()))
+    }
 
     /// Provider-specific cursor for delta queries / IMAP UID tracking.
     async fn sync_cursor(

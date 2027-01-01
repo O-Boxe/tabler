@@ -124,8 +124,10 @@ async fn main() {
     let auth = AuthService::new(repository, token_service, user_service.clone(), db.clone());
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
 
-    let mail_service = mail::MailService::new(mail::MailProviderRegistry::default());
+    let mail_provider_registry = mail::MailProviderRegistry::default();
+    let mail_service = mail::MailService::new(mail_provider_registry.clone());
     let mail_index_service = mail::indexing::MailIndexService::new(db.clone());
+    let mail_sync_service = mail::indexing::MailSyncService::new(db.clone(), mail_provider_registry, mail_index_service.clone());
     let mail_search_service = mail::indexing::MailSearchService::new(db.clone());
 
     let google_gemini_service = integrations::google_gemini::service::GoogleGeminiService::new(db.clone());
@@ -141,6 +143,7 @@ async fn main() {
         mail_service,
         mail_index_service,
         mail_search_service,
+        mail_sync_service,
         ai_conversation_service,
         ai_provider_registry,
         google_gemini_service,
