@@ -38,7 +38,14 @@ pub struct TransformationArgumentDefinition {
     pub name: &'static str,
     pub label: &'static str,
     pub required: bool,
+    #[serde(default)]
+    pub options: Vec<TransformationArgumentOption>,
 }
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TransformationArgumentOption {
+    pub label: &'static str,
+    pub value: &'static str,
+
 pub trait FieldTypeDefinition: Send + Sync {
     fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> { Vec::new() }
     fn apply_transformation(&self, _value: Value, expression: &str) -> Result<Value, FieldTypeError> {
