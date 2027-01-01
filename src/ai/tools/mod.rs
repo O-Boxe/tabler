@@ -1,4 +1,4 @@
-//! Tool catalogue and dispatcher shared by all AI providers.
+//! Provider-independent AI tool catalogue and dispatcher.
 pub mod fields;
 pub mod tables;
 
@@ -6,16 +6,14 @@ use sea_orm::DatabaseConnection;
 use serde_json::{json, Value};
 
 use crate::{context::RequestContext, error::AppError};
+use super::registry::AiToolDefinition;
 
-/// Returns the provider-independent catalogue as Gemini function declarations.
-pub fn gemini_function_declarations() -> Value {
-    let mut declarations = Vec::new();
-    declarations.extend(tables::declarations());
-    declarations.extend(fields::declarations());
-    Value::Array(declarations)
+pub fn definitions() -> Vec<AiToolDefinition> {
+    let mut tools = tables::definitions();
+    tools.extend(fields::definitions());
+    tools
 }
 
-/// Dispatches a tool call to its dedicated domain module.
 pub async fn execute(
     db: &DatabaseConnection,
     context: &RequestContext,
@@ -29,14 +27,11 @@ pub async fn execute(
     }
 }
 
-/// Checks whether the current request may read a table.
 pub(crate) fn can_read_table(context: &RequestContext, table_uuid: uuid::Uuid) -> bool {
     if let Some(portal_table_uuid) = context.portal_table_uuid {
         return portal_table_uuid == table_uuid;
     }
-
     match context.user_role.as_ref().and_then(|role| role.table_roles.as_ref()) {
-        // An absent role table list is used by privileged/admin sessions.
         None => true,
         Some(permissions) => permissions.iter().any(|permission| {
             permission.table_uuid == table_uuid && permission.record_permissions.read
