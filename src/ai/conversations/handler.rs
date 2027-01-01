@@ -82,8 +82,17 @@ pub async fn cancel_generation(State(state): State<AppState>, Extension(context)
     Ok(Json(serde_json::json!({"cancelled": cancelled})))
 }
 
-pub async fn list_providers(State(state): State<AppState>) -> Json<Vec<String>> {
-    Json(state.ai_provider_registry.ids())
+pub async fn list_providers(State(state): State<AppState>) -> Result<Json<Vec<String>>, AppError> {
+    let mut configured = Vec::new();
+    for provider_id in state.ai_provider_registry.ids() {
+        if let Some(provider) = state.ai_provider_registry.get(&provider_id) {
+            if let Ok(config) = provider.config().await {
+                let is_configured = config.get("api_key_configured").and_then(serde_json::Value::as_bool).unwrap_or(true);
+                if is_configured { configured.push(provider_id); }
+            }
+        }
+    }
+    Ok(Json(configured))
 }
 
 pub async fn list_provider_models(State(state): State<AppState>, Path(provider_id): Path<String>) -> Result<Json<serde_json::Value>, AppError> {
