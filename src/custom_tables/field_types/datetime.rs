@@ -1,7 +1,8 @@
+use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use serde_json::Value;
 
 use super::FieldTypeDefinition;
-use crate::custom_tables::field_type::{FieldType, FieldFilterOperator, FieldTypeError};
+use crate::custom_tables::field_type::{FieldFilterOperator, FieldType, FieldTypeError};
 
 #[derive(Debug, Default)]
 pub struct DateTimeFieldType;
@@ -14,7 +15,7 @@ impl FieldTypeDefinition for DateTimeFieldType {
     }
 
     fn parse_import_value(&self, raw: &str, _props: &Value) -> Result<Value, FieldTypeError> {
-        Ok(Value::String(raw.trim().to_string()))
+        normalize_datetime(raw).map(Value::String)
     }
 
     fn validate_props(&self, props: &Value) -> Result<(), FieldTypeError> {
@@ -28,13 +29,37 @@ impl FieldTypeDefinition for DateTimeFieldType {
             FieldTypeError::InvalidProps("datetime value must be a string".to_string())
         })?;
 
-        chrono::DateTime::parse_from_rfc3339(text)
-            .map(|_| ())
-            .map_err(|_| {
-                FieldTypeError::InvalidProps(
-                    "datetime value must respect RFC3339 format".to_string(),
-                )
+        normalize_datetime(text).map(|_| ())
+    }
+
+    fn before_record_create(
+        &self,
+        value: Option<&Value>,
+        _props: &Value,
+    ) -> Result<Option<Value>, FieldTypeError> {
+        value
+            .map(|value| {
+                let text = value.as_str().ok_or_else(|| {
+                    FieldTypeError::InvalidProps("datetime value must be a string".to_string())
+                })?;
+                normalize_datetime(text).map(Value::String)
             })
+            .transpose()
+    }
+
+    fn before_record_update(
+        &self,
+        _previous: Option<&Value>,
+        next: Option<&Value>,
+        _props: &Value,
+    ) -> Result<Option<Value>, FieldTypeError> {
+        next.map(|value| {
+            let text = value.as_str().ok_or_else(|| {
+                FieldTypeError::InvalidProps("datetime value must be a string".to_string())
+            })?;
+            normalize_datetime(text).map(Value::String)
+        })
+        .transpose()
     }
 
     fn build_sql_filter(
@@ -50,7 +75,8 @@ impl FieldTypeDefinition for DateTimeFieldType {
                 operator.as_str()
             ))
         })?;
-        let literal = format!("'{}'", escape_sql_string(value));
+        let normalized = normalize_datetime(value)?;
+        let literal = format!("'{}'", escape_sql_string(&normalized));
 
         match operator {
             FieldFilterOperator::Eq => Ok(format!("{expr} = {literal}")),
@@ -83,6 +109,72 @@ impl FieldTypeDefinition for DateTimeFieldType {
 
     fn postgres_sql_type(&self, _props: &Value) -> Result<String, FieldTypeError> {
         Ok("TIMESTAMPTZ".to_string())
+    }
+}
+
+/// Normalizes timezone-less datetime values using the Rust server's local timezone.
+fn normalize_datetime(value: &str) -> Result<String, FieldTypeError> {
+    let value = value.trim();
+
+    if let Ok(datetime) = DateTime::parse_from_rfc3339(value) {
+        return Ok(datetime.to_rfc3339());
+    }
+
+    let formats = [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M",
+    ];
+
+    let naive = formats
+        .iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(value, format).ok())
+        .ok_or_else(|| FieldTypeError::InvalidProps(
+            "datetime value must be RFC3339 or a valid local datetime".to_string(),
+        ))?;
+
+    let local = Local
+        .from_local_datetime(&naive)
+        .single()
+        .or_else(|| Local.from_local_datetime(&naive).earliest())
+        .ok_or_else(|| FieldTypeError::InvalidProps(
+            "datetime value does not exist in the server timezone".to_string(),
+        ))?;
+
+    Ok(local.to_rfc3339())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_rfc3339_datetime() {
+        assert_eq!(
+            normalize_datetime("2025-01-02T03:04:05+02:00").unwrap(),
+            "2025-01-02T03:04:05+02:00"
+        );
+    }
+
+    #[test]
+    fn accepts_timezone_less_datetime_using_server_timezone() {
+        let normalized = normalize_datetime("2025-01-02T03:04").unwrap();
+        let parsed = DateTime::parse_from_rfc3339(&normalized).unwrap();
+        let naive = NaiveDateTime::parse_from_str("2025-01-02T03:04", "%Y-%m-%dT%H:%M").unwrap();
+        let expected = Local.from_local_datetime(&naive).single()
+            .or_else(|| Local.from_local_datetime(&naive).earliest()).unwrap();
+        assert_eq!(parsed.timestamp(), expected.timestamp());
+    }
+
+    #[test]
+    fn accepts_space_separator_and_seconds() {
+        assert!(normalize_datetime("2025-01-02 03:04:05").is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_datetime() {
+        assert!(normalize_datetime("not a date").is_err());
     }
 }
 
