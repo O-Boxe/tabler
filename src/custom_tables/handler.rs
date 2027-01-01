@@ -489,14 +489,14 @@ async fn validate_file_field_ownership(
     payload: &serde_json::Value,
 ) -> Result<(), AppError> {
     let fields = state.custom_table_service.list_fields_by_table_uuid(table_uuid).await?;
-    for field in fields.iter().filter(|field| field.r#type == "file") {
+    for field in fields.iter().filter(|field| field.field_type == "file") {
         let Some(value) = payload.get(&field.normalized_name).or_else(|| payload.get(&field.name)) else {
             continue;
         };
         if value.is_null() {
             continue;
         }
-        if context.portal_context.is_some() || context.user_session.is_none() {
+        if context.portal_table_uuid.is_some() || context.user_session.is_none() {
             return Err(AppError::AccessRestricted);
         }
         let raw = value.as_str().ok_or_else(|| {
