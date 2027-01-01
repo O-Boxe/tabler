@@ -123,6 +123,7 @@ async fn main() {
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
 
     let state = AppState {
+        google_gemini_service: integrations::google_gemini::service::GoogleGeminiService::new(db.clone()),
         pdf_document_service,
         pdf_projection_mapping_service,
         navigation_service,
