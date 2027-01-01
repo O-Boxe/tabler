@@ -44,6 +44,7 @@ mod m20270101_010100_create_ai_messages;
 mod m20270101_010200_create_ai_generations;
 mod m20270101_010300_create_ai_tool_calls;
 mod m20270101_010400_add_ai_prefix_to_tables;
+mod m20270101_020000_create_ai_provider_connections;
 
 pub struct Migrator;
 
@@ -95,6 +96,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270101_010200_create_ai_generations::Migration),
             Box::new(m20270101_010300_create_ai_tool_calls::Migration),
             Box::new(m20270101_010400_add_ai_prefix_to_tables::Migration),
+            Box::new(m20270101_020000_create_ai_provider_connections::Migration),
         ]
     }
 }
