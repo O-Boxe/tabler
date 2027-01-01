@@ -229,6 +229,8 @@ where
                     "field '{identifier}' was not found on table {}", record.table_uuid
                 )))?;
             let value = record.values.get(&field.normalized_name).cloned().unwrap_or(Value::Null);
+            let field_type = FieldType::from_str(&field.r#type)
+                .map_err(|error| AppError::Validation(error.to_string()))?;
 
             let Some(remainder) = remainder else {
                 if let Some(expression) = transformation {
@@ -245,8 +247,6 @@ where
                 return Ok(value);
             };
 
-            let field_type = FieldType::from_str(&field.r#type)
-                .map_err(|error| AppError::Validation(error.to_string()))?;
             if !matches!(field_type, FieldType::Relation | FieldType::RelationMultiple) {
                 return Err(AppError::Validation(format!(
                     "field path '{path}' traverses non-relation field '{}'", field.name
