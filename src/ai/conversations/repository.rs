@@ -124,10 +124,11 @@ impl AiConversationRepository {
         }.insert(&self.db).await
     }
 
-    pub async fn update_message(&self, model: ai_messages::Model, content: serde_json::Value, status: String) -> Result<ai_messages::Model, sea_orm::DbErr> {
+    pub async fn update_message(&self, model: ai_messages::Model, content: serde_json::Value, status: String, metadata: serde_json::Value) -> Result<ai_messages::Model, sea_orm::DbErr> {
         let mut active: ai_messages::ActiveModel = model.into();
         active.content = Set(content);
         active.status = Set(status);
+        active.metadata = Set(metadata);
         active.updated_at = Set(Utc::now().into());
         active.update(&self.db).await
     }
