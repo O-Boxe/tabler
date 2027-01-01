@@ -23,10 +23,10 @@ mod roles;
 
 use std::net::SocketAddr;
 
-use axum::http::HeaderValue;
+use axum::http::{header, HeaderName, HeaderValue, Method};
 use sea_orm::Database;
 use state::AppState;
-use tower_http::cors::{AllowOrigin, Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::{
     database::query_statistics::QueryStatisticsService,
@@ -197,8 +197,24 @@ async fn main() {
                 })
         }))
         .allow_credentials(true)
-        .allow_methods(Any)
-        .allow_headers(Any);
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([
+            header::ACCEPT,
+            header::CONTENT_TYPE,
+            header::AUTHORIZATION,
+            header::ORIGIN,
+            HeaderName::from_static("x-portal-context"),
+            HeaderName::from_static("x-requested-with"),
+            HeaderName::from_static("cache-control"),
+            HeaderName::from_static("last-event-id"),
+        ]);
 
     let app = routes::create_routes(state.clone())
         .with_state(state)
