@@ -131,14 +131,13 @@ impl AiConversationService {
             provider_options: json!({}),
         };
 
-        {
+        let mut cancellation_receiver = {
             let mut active = self.active_generations.lock().await;
             if active.contains_key(&uuid) { return Err(AppError::Validation("Une génération est déjà en cours dans cette discussion.".into())); }
-            let (cancellation_sender, _cancellation_receiver) = watch::channel(false);
+            let (cancellation_sender, cancellation_receiver) = watch::channel(false);
             active.insert(uuid, cancellation_sender);
-        }
-        let cancellation = self.active_generations.lock().await.get(&uuid).cloned().ok_or_else(|| AppError::Validation("Impossible d’initialiser l’annulation.".into()))?;
-        let mut cancellation_receiver = cancellation.subscribe();
+            cancellation_receiver
+        };
         let mut on_delta = |delta: String| { if let Some(sender) = &stream { let _ = sender.send(json!({"type":"delta","text":delta})); } };
         let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_delta) => Some(result), _ = cancellation_receiver.changed() => None };
         self.active_generations.lock().await.remove(&uuid);
