@@ -85,6 +85,10 @@ impl MailSyncService {
         page_size: u16,
         max_pages: u32,
     ) -> Result<MailSyncReport, AppError> {
+        let folders = provider.list_folders(account, context).await?;
+        self.index.sync_folders(account_uuid, folders).await
+            .map_err(|error| AppError::Database(error))?;
+
         let state = mail_sync_states::Entity::find_by_id(state_uuid)
             .one(&self.db).await?
             .ok_or_else(|| AppError::Validation("Mail sync state disappeared.".into()))?;

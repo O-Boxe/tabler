@@ -5,6 +5,7 @@ use sea_orm::{
     QueryFilter, TransactionTrait,
 };
 use uuid::Uuid;
+use crate::mail::types::MailFolder;
 
 use crate::entities::{
     mail_attachments, mail_folders, mail_message_folders, mail_messages,
@@ -26,6 +27,49 @@ pub struct MailIndexResult {
 impl MailIndexService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
+    }
+
+    /// Synchronizes provider folders before messages are indexed so folder
+    /// relationships can be resolved during message upserts.
+    pub async fn sync_folders(
+        &self,
+        account_uuid: Uuid,
+        folders: Vec<MailFolder>,
+    ) -> Result<(), sea_orm::DbErr> {
+        for folder in folders {
+            let existing = mail_folders::Entity::find()
+                .filter(mail_folders::Column::AccountUuid.eq(account_uuid))
+                .filter(mail_folders::Column::ProviderFolderId.eq(folder.id.clone()))
+                .one(&self.db).await?;
+            let now = Utc::now().fixed_offset();
+            let unread_count = folder.unread_count.and_then(|value| i64::try_from(value).ok());
+            let total_count = folder.total_count.and_then(|value| i64::try_from(value).ok());
+            if let Some(existing) = existing {
+                let mut active: mail_folders::ActiveModel = existing.into();
+                active.name = Set(folder.name);
+                active.path = Set(folder.path);
+                active.kind = Set(folder.kind);
+                active.unread_count = Set(unread_count);
+                active.total_count = Set(total_count);
+                active.updated_at = Set(now);
+                active.update(&self.db).await?;
+            } else {
+                mail_folders::ActiveModel {
+                    uuid: Set(Uuid::new_v4()),
+                    account_uuid: Set(account_uuid),
+                    provider_folder_id: Set(folder.id),
+                    name: Set(folder.name),
+                    path: Set(folder.path),
+                    kind: Set(folder.kind),
+                    unread_count: Set(unread_count),
+                    total_count: Set(total_count),
+                    attributes: Set(serde_json::json!({}).into()),
+                    created_at: Set(now),
+                    updated_at: Set(now),
+                }.insert(&self.db).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Inserts or updates a message atomically. Re-indexing the same provider
