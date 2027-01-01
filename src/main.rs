@@ -7,6 +7,7 @@ mod database;
 mod dashboard;
 mod entities;
 mod error;
+mod integrations;
 mod middleware;
 mod modules;
 mod navigation;
