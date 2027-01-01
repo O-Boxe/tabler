@@ -1,14 +1,16 @@
 use serde_json::{json, Value};
+use std::time::Instant;
+use crate::ai::{provider::AiProvider, registry::{AiProviderRegistry, AiToolRegistry}, types::{AiMessage, AiRequest}};
 use uuid::Uuid;
 
 use crate::{context::RequestContext, entities::{ai_conversations, ai_messages}, error::AppError};
 use super::{dto::{CreateConversationRequest, CreateMessageRequest, MessagePagination, UpdateConversationRequest}, repository::AiConversationRepository};
 
 #[derive(Clone)]
-pub struct AiConversationService { repository: AiConversationRepository }
+pub struct AiConversationService { repository: AiConversationRepository, providers: AiProviderRegistry, tools: AiToolRegistry }
 
 impl AiConversationService {
-    pub fn new(repository: AiConversationRepository) -> Self { Self { repository } }
+    pub fn new(repository: AiConversationRepository, providers: AiProviderRegistry) -> Self { Self { repository, providers, tools: AiToolRegistry::default() } }
 
     fn user_id(context: &RequestContext) -> Result<i32, AppError> {
         let id = context.user_session.as_ref().map(|session| session.user.id).ok_or(AppError::AccessRestricted)?;
@@ -49,6 +51,114 @@ impl AiConversationService {
         let mut messages = self.repository.list_messages(uuid, pagination.before_sequence, pagination.limit.unwrap_or(50).clamp(1, 100)).await?;
         messages.reverse();
         Ok(messages)
+    }
+
+
+    pub async fn send_message(&self, context: &RequestContext, uuid: Uuid, request: CreateMessageRequest) -> Result<Value, AppError> {
+        let conversation = self.get(context, uuid).await?;
+        if request.role.as_deref().is_some_and(|role| role != "user") {
+            return Err(AppError::Validation("Seuls les messages utilisateur peuvent démarrer une génération.".into()));
+        }
+        if request.content.is_null() {
+            return Err(AppError::Validation("Le contenu du message est obligatoire.".into()));
+        }
+
+        let provider_id = request.provider_id.or(conversation.provider_id.clone())
+            .ok_or_else(|| AppError::Validation("Aucun fournisseur IA sélectionné pour cette discussion.".into()))?;
+        let model_id = request.model_id.or(conversation.model_id.clone())
+            .ok_or_else(|| AppError::Validation("Aucun modèle IA sélectionné pour cette discussion.".into()))?;
+        let provider = self.providers.get(&provider_id)
+            .ok_or_else(|| AppError::Validation(format!("Fournisseur IA indisponible : {provider_id}")))?;
+
+        let user_sequence = self.repository.next_sequence(uuid).await?;
+        let user_message = self.repository.create_message(
+            uuid, user_sequence, "user".into(), request.content, request.parent_message_uuid,
+            Some(provider_id.clone()), Some(model_id.clone()), "completed".into(),
+            request.metadata.unwrap_or_else(|| json!({})),
+        ).await?;
+
+        let mut history = self.repository.list_messages(uuid, None, 1000).await?;
+        history.sort_by_key(|message| message.sequence);
+        let messages = history.into_iter().map(|message| AiMessage {
+            role: message.role,
+            content: message.content,
+        }).collect::<Vec<_>>();
+
+        let assistant_sequence = self.repository.next_sequence(uuid).await?;
+        let assistant_message = self.repository.create_message(
+            uuid, assistant_sequence, "assistant".into(), json!({"parts":[]}),
+            Some(user_message.uuid), Some(provider_id.clone()), Some(model_id.clone()),
+            "pending".into(), json!({}),
+        ).await?;
+        let generation = self.repository.create_generation(uuid, provider_id.clone(), model_id.clone()).await?;
+
+        let started = Instant::now();
+        let request = AiRequest {
+            model: Some(model_id.clone()),
+            messages,
+            system_instruction: conversation.system_instruction.clone(),
+            generation_config: Some(conversation.generation_config.clone()),
+            provider_options: json!({}),
+        };
+
+        match provider.generate(request, context, &self.tools).await {
+            Ok(response) => {
+                let response_content = response.messages.last()
+                    .map(|message| message.content.clone())
+                    .unwrap_or_else(|| json!({"parts":[]}));
+                self.repository.update_message(assistant_message.clone(), response_content.clone(), "completed".into()).await?;
+                self.repository.complete_generation(
+                    generation, assistant_message.uuid, "completed".into(), response.usage.clone(),
+                    started.elapsed().as_millis().min(i64::MAX as u128) as i64,
+                    response.finish_reason.clone(), Some(response.provider_response.clone()), None,
+                ).await?;
+                // Keep the conversation model as default only when it was not set yet.
+                if conversation.provider_id.is_none() || conversation.model_id.is_none() {
+                    self.repository.update(
+                        conversation.clone(), None, None,
+                        if conversation.provider_id.is_none() { Some(Some(provider_id)) } else { None },
+                        if conversation.model_id.is_none() { Some(Some(model_id)) } else { None },
+                        None, None, None,
+                    ).await?;
+                } else {
+                    self.repository.update(conversation, None, None, None, None, None, None, None).await?;
+                }
+                Ok(json!({
+                    "user_message": user_message,
+                    "assistant_message": {
+                        "uuid": assistant_message.uuid,
+                        "conversation_uuid": assistant_message.conversation_uuid,
+                        "sequence": assistant_message.sequence,
+                        "role": assistant_message.role,
+                        "content": response_content,
+                        "status": "completed",
+                        "provider_id": provider_id,
+                        "model_id": response.model.unwrap_or(model_id),
+                        "created_at": assistant_message.created_at,
+                    },
+                    "generation": {
+                        "uuid": generation.uuid,
+                        "status": "completed",
+                        "usage": response.usage,
+                        "duration_ms": started.elapsed().as_millis(),
+                        "finish_reason": response.finish_reason,
+                    }
+                }))
+            }
+            Err(error) => {
+                let message = error.to_string();
+                self.repository.update_message(
+                    assistant_message.clone(), json!({"error": message}), "failed".into()
+                ).await?;
+                self.repository.complete_generation(
+                    generation.clone(), assistant_message.uuid, "failed".into(), None,
+                    started.elapsed().as_millis().min(i64::MAX as u128) as i64,
+                    None, None, Some(message),
+                ).await?;
+                self.repository.update(conversation, None, None, None, None, None, None, None).await?;
+                Err(error)
+            }
+        }
     }
 
     pub async fn add_message(&self, context: &RequestContext, uuid: Uuid, request: CreateMessageRequest) -> Result<ai_messages::Model, AppError> {
