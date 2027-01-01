@@ -13,15 +13,21 @@ use super::can_read_table;
 enum Operation { Read, Create, Update, Delete }
 
 fn role_filter(context: &RequestContext, table_uuid: Uuid, operation: Operation) -> Result<Option<Value>, AppError> {
-    if let Some(portal_table_uuid) = context.portal_table_uuid {
+    let table_role = if let Some(portal_table_uuid) = context.portal_table_uuid {
         if portal_table_uuid != table_uuid { return Err(AppError::RecordRestricted); }
-    }
-    // A missing role is the administrative context; an assigned role must explicitly grant the operation.
-    let Some(roles) = context.user_role.as_ref().and_then(|role| role.table_roles.as_ref()) else {
-        return Ok(None);
+        let role = context.user_role.as_ref().ok_or(AppError::RecordRestricted)?;
+        Some(role.table_roles.as_ref()
+            .and_then(|roles| roles.iter().find(|entry| entry.table_uuid == table_uuid))
+            .ok_or(AppError::RecordRestricted)?)
+    } else {
+        context.user_role.as_ref()
+            .and_then(|role| role.table_roles.as_ref())
+            .map(|roles| roles.iter().find(|entry| entry.table_uuid == table_uuid).ok_or(AppError::RecordRestricted))
+            .transpose()?
     };
-    let table_role = roles.iter().find(|entry| entry.table_uuid == table_uuid)
-        .ok_or(AppError::RecordRestricted)?;
+
+    // A non-portal context without an assigned role is administrative.
+    let Some(table_role) = table_role else { return Ok(None); };
     let allowed = match operation {
         Operation::Read => table_role.record_permissions.read,
         Operation::Create => table_role.record_permissions.create,
