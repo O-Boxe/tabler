@@ -10,9 +10,15 @@ pub async fn upload_file(State(state): State<AppState>, Extension(context): Exte
         if uploaded.is_some() { return Err(AppError::Validation("Only one file can be uploaded per request.".into())); }
         let filename = field.file_name().unwrap_or("file").to_owned();
         let mime_type = field.content_type().unwrap_or("application/octet-stream").to_owned();
-        let bytes = field.bytes().await.map_err(|e| AppError::Validation(format!("Could not read uploaded file: {e}")))?;
-        if bytes.len() > FileService::max_file_size() { return Err(AppError::Validation("The file exceeds the 25 MiB upload limit.".into())); }
-        uploaded = Some((filename, mime_type, bytes.to_vec()));
+        let mut bytes = Vec::new();
+        let mut field = field;
+        while let Some(chunk) = field.chunk().await.map_err(|e| AppError::Validation(format!("Could not read uploaded file: {e}")))? {
+            if bytes.len().saturating_add(chunk.len()) > FileService::max_file_size() {
+                return Err(AppError::Validation("The file exceeds the 25 MiB upload limit.".into()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        uploaded = Some((filename, mime_type, bytes));
     }
     let (filename, mime_type, bytes) = uploaded.ok_or_else(|| AppError::Validation("A multipart field named 'file' is required.".into()))?;
     let file = state.file_service.upload(filename, mime_type, bytes, &context).await?;
