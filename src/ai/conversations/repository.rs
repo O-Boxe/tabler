@@ -2,7 +2,7 @@ use chrono::Utc;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set};
 use uuid::Uuid;
 
-use crate::entities::{ai_conversations, ai_messages, ai_generations};
+use crate::entities::{ai_conversations, ai_messages, ai_generations, ai_tool_calls};
 
 #[derive(Clone)]
 pub struct AiConversationRepository {
@@ -97,6 +97,17 @@ impl AiConversationRepository {
         active.error = Set(error);
         active.completed_at = Set(Some(Utc::now().into()));
         active.update(&self.db).await
+    }
+
+
+    pub async fn create_tool_call(&self, generation_uuid: Uuid, message_uuid: Uuid, call: &crate::ai::types::AiToolCall) -> Result<ai_tool_calls::Model, sea_orm::DbErr> {
+        ai_tool_calls::ActiveModel {
+            uuid: Set(Uuid::new_v4()), generation_uuid: Set(generation_uuid),
+            message_uuid: Set(Some(message_uuid)), tool_name: Set(call.name.clone()),
+            arguments: Set(call.arguments.clone()), result: Set(call.result.clone()),
+            status: Set(call.status.clone()), error: Set(call.error.clone()),
+            created_at: Set(Utc::now().into()), completed_at: Set(Some(Utc::now().into())),
+        }.insert(&self.db).await
     }
 
     pub async fn update_message(&self, model: ai_messages::Model, content: serde_json::Value, status: String) -> Result<ai_messages::Model, sea_orm::DbErr> {
