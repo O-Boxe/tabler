@@ -278,6 +278,11 @@ impl GoogleGeminiService {
         }
 
         let mut request_payload = payload;
+        let tools_enabled = request_payload.get_mut("generationConfig")
+            .and_then(Value::as_object_mut)
+            .and_then(|config| config.remove("toolsEnabled"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
         let contents = request_payload.get_mut("contents")
             .and_then(Value::as_array_mut)
             .ok_or_else(|| AppError::Validation("contents must be an array".into()))?;
@@ -297,7 +302,15 @@ impl GoogleGeminiService {
         for _ in 0..max_tool_rounds {
             let mut generation_payload = request_payload.clone();
             generation_payload["contents"] = Value::Array(conversation.clone());
-            generation_payload["tools"] = json!([{ "function_declarations": declarations }]);
+            if tools_enabled {
+                if tools_enabled {
+                generation_payload["tools"] = json!([{ "function_declarations": declarations }]);
+            } else {
+                generation_payload.as_object_mut().map(|object| object.remove("tools"));
+            }
+            } else {
+                generation_payload.as_object_mut().map(|object| object.remove("tools"));
+            }
 
             let response = self.http
                 .post(format!("{API_BASE}/models/{requested_model}:generateContent"))
@@ -386,6 +399,11 @@ impl GoogleGeminiService {
         }
 
         let mut request_payload = payload;
+        let tools_enabled = request_payload.get_mut("generationConfig")
+            .and_then(Value::as_object_mut)
+            .and_then(|config| config.remove("toolsEnabled"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
         let conversation = request_payload.get_mut("contents").and_then(Value::as_array_mut)
             .ok_or_else(|| AppError::Validation("contents must be an array".into()))?.clone();
         if let Some(object) = request_payload.as_object_mut() {
