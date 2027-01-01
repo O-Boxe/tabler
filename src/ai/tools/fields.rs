@@ -10,7 +10,7 @@ use crate::ai::registry::AiToolDefinition;
 pub(super) fn definitions() -> Vec<AiToolDefinition> {
     vec![AiToolDefinition {
         name: "list_fields".into(),
-        description: "Lists the fields belonging to a custom table. Use this when the user asks about columns or field definitions.".into(),
+        description: "Lists the fields belonging to a custom table. MUST be called before constructing any list_records filters. For filter keys, use the exact value of each returned fields[].normalized_name; do not use name, labels, display names, guessed spellings, or inferred names. For nested relation filters, inspect the related table fields too and use their exact normalized_name values.".into(),
         parameters: json!({
             "type": "object",
             "properties": { "table_uuid": { "type": "string", "description": "UUID of the custom table" } },
