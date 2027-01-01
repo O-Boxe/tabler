@@ -180,7 +180,7 @@ impl AiConversationService {
             if !found { return Err(AppError::Validation("Message parent introuvable dans cette discussion.".into())); }
         }
         let sequence = self.repository.next_sequence(uuid).await?;
-        let message = self.repository.create_message(uuid, sequence, role, request.content, request.parent_message_uuid, request.provider_id.or(conversation.provider_id), request.model_id.or(conversation.model_id), request.status.unwrap_or_else(|| "completed".into()), request.metadata.unwrap_or_else(|| json!({}))).await?;
+        let message = self.repository.create_message(uuid, sequence, role, request.content, request.parent_message_uuid, request.provider_id.or(conversation.provider_id.clone()), request.model_id.or(conversation.model_id.clone()), request.status.unwrap_or_else(|| "completed".into()), request.metadata.unwrap_or_else(|| json!({}))).await?;
         // Touch conversation so the sidebar order follows recent activity.
         let _ = self.repository.update(conversation, None, None, None, None, None, None, None).await?;
         Ok(message)
