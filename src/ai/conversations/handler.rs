@@ -29,7 +29,7 @@ pub async fn list_messages(State(state): State<AppState>, Extension(context): Ex
     Ok(Json(serde_json::to_value(state.ai_conversation_service.messages(&context, uuid, query).await?).unwrap_or_default()))
 }
 pub async fn create_message(State(state): State<AppState>, Extension(context): Extension<RequestContext>, Path(uuid): Path<Uuid>, Json(request): Json<CreateMessageRequest>) -> Result<Json<serde_json::Value>, AppError> {
-    Ok(Json(serde_json::to_value(state.ai_conversation_service.add_message(&context, uuid, request).await?).unwrap_or_default()))
+    Ok(Json(serde_json::to_value(state.ai_conversation_service.send_message(&context, uuid, request).await?).unwrap_or_default()))
 }
 
 pub async fn list_providers(State(state): State<AppState>) -> Json<Vec<String>> {
