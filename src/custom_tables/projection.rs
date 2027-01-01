@@ -218,7 +218,7 @@ where
             let (field_path, transformation) = split_transformation(path)?;
             let (identifier, remainder) = field_path.split_once('.')
                 .map(|(first, rest)| (first, Some(rest)))
-                .unwrap_or((path, None));
+                .unwrap_or((field_path, None));
             if identifier.is_empty() || remainder.is_some_and(str::is_empty) {
                 return Err(AppError::Validation(format!("invalid field path '{path}'")));
             }
