@@ -12,7 +12,7 @@ use super::{FieldTransformationDefinition, TransformationArgumentDefinition};
 fn parse_args(input: &str) -> Result<Vec<String>, FieldTypeError> { super::parse_transformation_args(input) }
 impl FieldTypeDefinition for BooleanFieldType {
     fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
-        vec![{ name: "bool-to-text", label: "Booléen vers texte", description: "Remplace true et false par deux libellés.", arguments: vec![TransformationArgumentDefinition { name: "true_text", label: "Texte si vrai", required: true }, TransformationArgumentDefinition { name: "false_text", label: "Texte si faux", required: true }] }]
+        vec![FieldTransformationDefinition { name: "bool-to-text", label: "Booléen vers texte", description: "Remplace true et false par deux libellés.", arguments: vec![TransformationArgumentDefinition { name: "true_text", label: "Texte si vrai", required: true }, TransformationArgumentDefinition { name: "false_text", label: "Texte si faux", required: true }] }]
     }
     fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
         if value.is_null() { return Ok(value); }
