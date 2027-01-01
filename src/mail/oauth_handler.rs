@@ -11,8 +11,9 @@ pub struct OAuthUrlResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct GoogleOAuthCallback {
-    pub code: String,
-    pub state: String,
+    pub code: Option<String>,
+    pub state: Option<String>,
+    pub error: Option<String>,
 }
 
 pub async fn start_google(
@@ -29,5 +30,12 @@ pub async fn complete_google(
     Extension(context): Extension<RequestContext>,
     Query(query): Query<GoogleOAuthCallback>,
 ) -> Result<Json<MailAccountSummary>, AppError> {
-    Ok(Json(state.mail_oauth_service.complete(&query.code, &query.state, &context).await?))
+    if let Some(error) = query.error {
+        return Err(AppError::Integration(format!("Google OAuth authorization failed: {error}")));
+    }
+    let code = query.code.as_deref()
+        .ok_or_else(|| AppError::Validation("Google OAuth callback is missing the authorization code.".into()))?;
+    let oauth_state = query.state.as_deref()
+        .ok_or_else(|| AppError::Validation("Google OAuth callback is missing the state.".into()))?;
+    Ok(Json(state.mail_oauth_service.complete(code, oauth_state, &context).await?))
 }
