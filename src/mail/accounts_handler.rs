@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use axum::{
     extract::{Extension, Path, Query, State},
     http::{header, HeaderValue, StatusCode},
@@ -381,9 +382,20 @@ pub async fn send_account_message(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
     Path(uuid): Path<Uuid>,
-    Json(payload): Json<MailSendRequest>,
+    Json(mut payload): Json<MailSendRequest>,
 ) -> Result<(StatusCode, Json<MailSendResult>), AppError> {
     let account = state.mail_account_service.get(uuid, &context).await?;
+    for attachment in &mut payload.attachments {
+        if let Some(file_uuid) = attachment.file_uuid {
+            let (file, bytes) = state.file_service.read(file_uuid, &context).await?;
+            attachment.filename = file.filename;
+            attachment.content_type = Some(file.mime_type);
+            attachment.content_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        }
+        if attachment.filename.trim().is_empty() || attachment.content_base64.is_empty() {
+            return Err(AppError::Validation("Each email attachment must reference an uploaded file or provide attachment content.".into()));
+        }
+    }
     let account_ref = crate::mail::MailAccountRef {
         uuid: account.uuid,
         provider_id: account.provider_id,
