@@ -155,6 +155,9 @@ pub struct CustomFieldResponse {
 
 impl From<custom_table_fields::Model> for CustomFieldResponse {
     fn from(value: custom_table_fields::Model) -> Self {
+        let transformations = FieldType::from_str(&value.r#type)
+            .map(|field_type| field_type.supported_transformations())
+            .unwrap_or_default();
         Self {
             uuid: value.uuid,
             table_uuid: value.table_uuid,
@@ -164,7 +167,7 @@ impl From<custom_table_fields::Model> for CustomFieldResponse {
             is_unique: value.is_unique,
             is_required: value.is_required,
             props: value.props,
-            transformations: FieldType::from_str(&value.r#type).map(|field_type| field_type.supported_transformations()).unwrap_or_default(),
+            transformations,
             created_at: value.created_at,
             updated_at: value.updated_at,
         }
