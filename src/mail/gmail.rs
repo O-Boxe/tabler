@@ -193,6 +193,9 @@ impl GmailProvider {
             body.push_str(&format!("--{alternative}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n", Self::mime_base64(request.body_text.as_deref().unwrap_or_default().as_bytes())));
             body.push_str(&format!("--{alternative}\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--{alternative}--\r\n", Self::mime_base64(request.body_html.as_deref().unwrap_or_default().as_bytes())));
         } else if let Some(content) = request.body_text.as_deref().or(request.body_html.as_deref()) {
+            if !request.attachments.is_empty() {
+                body.push_str(&format!("Content-Type: {}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", if request.body_html.is_some() { "text/html" } else { "text/plain" }));
+            }
             body.push_str(&format!("{}\r\n", Self::mime_base64(content.as_bytes())));
         }
         for attachment in &request.attachments {
