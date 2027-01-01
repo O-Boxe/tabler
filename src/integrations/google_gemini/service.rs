@@ -239,60 +239,108 @@ impl GoogleGeminiService {
         Ok(json!({ "connected": true, "models_available": models.len() }))
     }
 
-    pub async fn generate_content(&self, payload: Value) -> Result<Value, AppError> {
-        if !payload
-            .get("contents")
-            .map(Value::is_array)
-            .unwrap_or(false)
-        {
+    pub async fn generate_content(
+        &self,
+        payload: Value,
+        context: &crate::context::RequestContext,
+    ) -> Result<Value, AppError> {
+        if !payload.get("contents").map(Value::is_array).unwrap_or(false) {
             return Err(AppError::Validation(
                 "contents must be an array following the Gemini generateContent format".into(),
             ));
         }
+
         let key = self.api_key().await?;
-        let row = self
-            .setting()
-            .await?
+        let row = self.setting().await?
             .ok_or_else(|| AppError::Validation("Google Gemini is not configured".into()))?;
-        let configured_model = row
-            .config
-            .get("model")
-            .and_then(Value::as_str)
-            .unwrap_or(DEFAULT_MODEL);
-        let requested_model = payload
-            .get("model")
-            .and_then(Value::as_str)
-            .unwrap_or(configured_model)
-            .to_owned();
-        // Never trust a model identifier supplied by the client: verify it against
-        // the models exposed by Google's API for this configured credential.
+        let configured_model = row.config.get("model").and_then(Value::as_str).unwrap_or(DEFAULT_MODEL);
+        let requested_model = payload.get("model").and_then(Value::as_str)
+            .unwrap_or(configured_model).to_owned();
+
+        // Validate model availability against the credential, never trusting client input.
         let available_models = self.fetch_models_with_key(&key).await?;
         if !available_models.iter().any(|model| model.name == requested_model) {
             return Err(AppError::Validation(
                 "The selected Gemini model is not available for this API key".into(),
             ));
         }
-        let mut generation_payload = payload;
-        if let Some(object) = generation_payload.as_object_mut() {
+
+        let mut request_payload = payload;
+        let contents = request_payload.get_mut("contents")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| AppError::Validation("contents must be an array".into()))?;
+        let mut conversation = contents.clone();
+        if let Some(object) = request_payload.as_object_mut() {
             object.remove("model");
+            object.remove("tools");
+            object.remove("toolConfig");
         }
-        let response = self
-            .http
-            .post(format!("{API_BASE}/models/{requested_model}:generateContent"))
-            .query(&[("key", key)])
-            .json(&generation_payload)
-            .send()
-            .await
-            .map_err(|e| AppError::Integration(format!("Gemini request failed: {e}")))?;
-        let status = response.status();
-        let body: Value = response
-            .json()
-            .await
-            .map_err(|e| AppError::Integration(format!("invalid Gemini response: {e}")))?;
-        if !status.is_success() {
-            return Err(AppError::Integration(provider_message(&body)));
+
+        // Give Gemini the tools available in this request. The backend remains the
+        // only component allowed to execute them.
+        let declarations = crate::ai::tools::gemini_function_declarations();
+        let max_tool_rounds = 6;
+
+        for _ in 0..max_tool_rounds {
+            let mut generation_payload = request_payload.clone();
+            generation_payload["contents"] = Value::Array(conversation.clone());
+            generation_payload["tools"] = json!([{ "function_declarations": declarations }]);
+
+            let response = self.http
+                .post(format!("{API_BASE}/models/{requested_model}:generateContent"))
+                .query(&[("key", key.as_str())])
+                .json(&generation_payload)
+                .send()
+                .await
+                .map_err(|e| AppError::Integration(format!("Gemini request failed: {e}")))?;
+
+            let status = response.status();
+            let body: Value = response.json().await
+                .map_err(|e| AppError::Integration(format!("invalid Gemini response: {e}")))?;
+            if !status.is_success() {
+                return Err(AppError::Integration(provider_message(&body)));
+            }
+
+            let candidate_content = body.pointer("/candidates/0/content").cloned()
+                .unwrap_or(Value::Null);
+            let parts = candidate_content.get("parts").and_then(Value::as_array)
+                .cloned().unwrap_or_default();
+            let calls = parts.iter()
+                .filter_map(|part| part.get("functionCall"))
+                .collect::<Vec<_>>();
+
+            if calls.is_empty() {
+                return Ok(body);
+            }
+
+            // Gemini requires its function-call turn to be echoed before responses.
+            conversation.push(candidate_content);
+            let mut response_parts = Vec::with_capacity(calls.len());
+
+            for call in calls {
+                let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
+                let arguments = call.get("args").cloned().unwrap_or_else(|| json!({}));
+                let tool_result = match crate::ai::tools::execute(&self.db, context, name, &arguments).await {
+                    Ok(result) => json!({ "result": result }),
+                    Err(error) => json!({ "error": error.to_string() }),
+                };
+                response_parts.push(json!({
+                    "functionResponse": {
+                        "name": name,
+                        "response": tool_result
+                    }
+                }));
+            }
+
+            conversation.push(json!({
+                "role": "user",
+                "parts": response_parts
+            }));
         }
-        Ok(body)
+
+        Err(AppError::Integration(
+            "Gemini exceeded the maximum number of tool-calling rounds".into(),
+        ))
     }
 }
 
