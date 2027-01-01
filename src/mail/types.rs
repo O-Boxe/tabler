@@ -140,9 +140,14 @@ pub struct MailSendRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MailAttachmentUpload {
+    #[serde(default)]
+    pub file_uuid: Option<Uuid>,
+    #[serde(default)]
     pub filename: String,
+    #[serde(default)]
     pub content_type: Option<String>,
     /// Base64-encoded payload; transport adapters may replace this with streamed uploads later.
+    #[serde(default)]
     pub content_base64: String,
 }
 
