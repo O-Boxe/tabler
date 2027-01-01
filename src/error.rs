@@ -41,6 +41,9 @@ pub enum AppError {
     #[error("{0}")]
     Validation(String),
 
+    #[error("integration error: {0}")]
+    Integration(String),
+
     #[error("error with database")]
     Database(#[from] sea_orm::DbErr),
 }
@@ -62,6 +65,7 @@ impl AppError {
             Self::ModuleImportNotFound => StatusCode::NOT_FOUND,
 
             Self::Validation(_) => StatusCode::BAD_REQUEST,
+            Self::Integration(_) => StatusCode::BAD_GATEWAY,
 
             // auth
             Self::InvalidCredentials => StatusCode::BAD_REQUEST,
