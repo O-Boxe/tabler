@@ -1,5 +1,7 @@
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::{collections::HashMap, sync::Arc, time::Instant};
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 use crate::ai::{provider::AiProvider, registry::{AiProviderRegistry, AiToolRegistry}, types::{AiMessage, AiRequest}};
 use uuid::Uuid;
 
@@ -7,10 +9,10 @@ use crate::{context::RequestContext, entities::{ai_conversations, ai_messages}, 
 use super::{dto::{CreateConversationRequest, CreateMessageRequest, MessagePagination, UpdateConversationRequest}, repository::AiConversationRepository};
 
 #[derive(Clone)]
-pub struct AiConversationService { repository: AiConversationRepository, providers: AiProviderRegistry, tools: AiToolRegistry }
+pub struct AiConversationService { repository: AiConversationRepository, providers: AiProviderRegistry, tools: AiToolRegistry, active_generations: Arc<Mutex<HashMap<Uuid, CancellationToken>>> }
 
 impl AiConversationService {
-    pub fn new(repository: AiConversationRepository, providers: AiProviderRegistry) -> Self { Self { repository, providers, tools: AiToolRegistry::default() } }
+    pub fn new(repository: AiConversationRepository, providers: AiProviderRegistry) -> Self { Self { repository, providers, tools: AiToolRegistry::default(), active_generations: Arc::new(Mutex::new(HashMap::new())) } }
 
     fn user_id(context: &RequestContext) -> Result<i32, AppError> {
         let id = context.user_session.as_ref().map(|session| session.user.id).ok_or(AppError::AccessRestricted)?;
@@ -51,6 +53,12 @@ impl AiConversationService {
         Ok(self.repository.list_generations(uuid, limit.unwrap_or(30).clamp(1, 100)).await?)
     }
 
+    pub async fn cancel_generation(&self, context: &RequestContext, uuid: Uuid) -> Result<bool, AppError> {
+        self.get(context, uuid).await?;
+        let active = self.active_generations.lock().await;
+        if let Some(token) = active.get(&uuid) { token.cancel(); Ok(true) } else { Ok(false) }
+    }
+
     pub async fn messages(&self, context: &RequestContext, uuid: Uuid, pagination: MessagePagination) -> Result<Vec<ai_messages::Model>, AppError> {
         self.get(context, uuid).await?;
         let mut messages = self.repository.list_messages(uuid, pagination.before_sequence, pagination.limit.unwrap_or(50).clamp(1, 100)).await?;
@@ -75,14 +83,20 @@ impl AiConversationService {
         let provider = self.providers.get(&provider_id)
             .ok_or_else(|| AppError::Validation(format!("Fournisseur IA indisponible : {provider_id}")))?;
 
-        let user_sequence = self.repository.next_sequence(uuid).await?;
-        let user_message = self.repository.create_message(
-            uuid, user_sequence, "user".into(), request.content, request.parent_message_uuid,
-            Some(provider_id.clone()), Some(model_id.clone()), "completed".into(),
-            request.metadata.unwrap_or_else(|| json!({})),
-        ).await?;
-
+        let (user_message, history_cutoff) = if let Some(target_uuid) = request.regenerate_message_uuid {
+            let target = self.repository.find_message(uuid, target_uuid).await?.ok_or_else(|| AppError::Validation("Message à régénérer introuvable.".into()))?;
+            if target.role != "assistant" { return Err(AppError::Validation("Seul un message assistant peut être régénéré.".into())); }
+            let parent_uuid = target.parent_message_uuid.ok_or_else(|| AppError::Validation("Le message assistant n’a pas de message utilisateur parent.".into()))?;
+            let parent = self.repository.find_message(uuid, parent_uuid).await?.ok_or_else(|| AppError::Validation("Message utilisateur d’origine introuvable.".into()))?;
+            if parent.role != "user" { return Err(AppError::Validation("Le message parent doit être un message utilisateur.".into())); }
+            (parent.clone(), Some(parent.sequence))
+        } else {
+            let user_sequence = self.repository.next_sequence(uuid).await?;
+            let user_message = self.repository.create_message(uuid, user_sequence, "user".into(), request.content, request.parent_message_uuid, Some(provider_id.clone()), Some(model_id.clone()), "completed".into(), request.metadata.unwrap_or_else(|| json!({}))).await?;
+            (user_message, None)
+        };
         let mut history = self.repository.list_messages(uuid, None, 1000).await?;
+        if let Some(cutoff) = history_cutoff { history.retain(|message| message.sequence <= cutoff); }
         history.sort_by_key(|message| message.sequence);
         let messages = history.into_iter().map(|message| AiMessage {
             role: message.role,
@@ -107,8 +121,16 @@ impl AiConversationService {
             provider_options: json!({}),
         };
 
-        match provider.generate(request, context, &self.tools).await {
-            Ok(response) => {
+        {
+            let mut active = self.active_generations.lock().await;
+            if active.contains_key(&uuid) { return Err(AppError::Validation("Une génération est déjà en cours dans cette discussion.".into())); }
+            active.insert(uuid, CancellationToken::new());
+        }
+        let cancellation = self.active_generations.lock().await.get(&uuid).cloned().ok_or_else(|| AppError::Validation("Impossible d’initialiser l’annulation.".into()))?;
+        let generation_result = tokio::select! { result = provider.generate(request, context, &self.tools) => Some(result), _ = cancellation.cancelled() => None };
+        self.active_generations.lock().await.remove(&uuid);
+        match generation_result {
+            Some(Ok(response)) => {
                 let response_content = response.messages.last()
                     .map(|message| message.content.clone())
                     .unwrap_or_else(|| json!({"parts":[]}));
@@ -154,7 +176,7 @@ impl AiConversationService {
                     }
                 }))
             }
-            Err(error) => {
+            Some(Err(error)) => {
                 let message = error.to_string();
                 self.repository.update_message(
                     assistant_message.clone(), json!({"error": message.clone()}), "failed".into()
@@ -166,6 +188,13 @@ impl AiConversationService {
                 ).await?;
                 self.repository.update(conversation, None, None, None, None, None, None, None).await?;
                 Err(error)
+            }
+            None => {
+                let message = "Génération annulée par l’utilisateur.".to_string();
+                self.repository.update_message(assistant_message.clone(), json!({"error": message.clone()}), "cancelled".into()).await?;
+                self.repository.complete_generation(generation, assistant_message.uuid, "cancelled".into(), None, started.elapsed().as_millis().min(i64::MAX as u128) as i64, Some("CANCELLED".into()), None, Some(message.clone())).await?;
+                self.repository.update(conversation, None, None, None, None, None, None, None).await?;
+                Ok(json!({"assistant_message": {"uuid": assistant_message.uuid, "status": "cancelled", "content": {"error": message}}, "generation": {"uuid": generation_uuid, "status": "cancelled"}}))
             }
         }
     }
