@@ -8,7 +8,20 @@ pub struct NumberFieldType;
 
 pub static NUMBER_FIELD_TYPE: NumberFieldType = NumberFieldType;
 
+use super::{FieldTransformationDefinition, TransformationArgumentDefinition};
 impl FieldTypeDefinition for NumberFieldType {
+    fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
+        vec![{ name: "number-format", label: "Format numérique", description: "Affiche un nombre avec un nombre fixe de décimales.", arguments: vec![TransformationArgumentDefinition { name: "decimals", label: "Décimales", required: true }] }]
+    }
+    fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
+        if value.is_null() { return Ok(value); }
+        let (name, raw) = expression.split_once(':').unwrap_or((expression, ""));
+        if name.trim() != "number-format" { return Err(FieldTypeError::InvalidProps(format!("transformation '{}' inconnue pour number", name))); }
+        let decimals: usize = raw.trim().parse().map_err(|_| FieldTypeError::InvalidProps("number-format attend le nombre de décimales".into()))?;
+        if decimals > 12 { return Err(FieldTypeError::InvalidProps("maximum 12 décimales".into())); }
+        let number = value.as_f64().ok_or_else(|| FieldTypeError::InvalidProps("number-format attend un nombre".into()))?;
+        Ok(Value::String(format!("{number:.decimals$}")))
+    }
     fn name(&self) -> &'static str {
         "number"
     }
