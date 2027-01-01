@@ -108,6 +108,9 @@ impl AiConversationService {
                     .map(|message| message.content.clone())
                     .unwrap_or_else(|| json!({"parts":[]}));
                 self.repository.update_message(assistant_message.clone(), response_content.clone(), "completed".into()).await?;
+                for call in &response.tool_calls {
+                    self.repository.create_tool_call(generation_uuid, assistant_message.uuid, call).await?;
+                }
                 self.repository.complete_generation(
                     generation, assistant_message.uuid, "completed".into(), response.usage.clone(),
                     started.elapsed().as_millis().min(i64::MAX as u128) as i64,
