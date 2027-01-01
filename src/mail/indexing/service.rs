@@ -135,9 +135,58 @@ impl MailIndexService {
         mail_participants::Entity::delete_many()
             .filter(mail_participants::Column::MessageUuid.eq(message_uuid))
             .exec(&txn).await?;
-        mail_attachments::Entity::delete_many()
+        // Keep attachment UUIDs and cached storage keys stable across re-indexes.
+        // Otherwise every Gmail history update would invalidate already downloaded files.
+        let existing_attachments = mail_attachments::Entity::find()
             .filter(mail_attachments::Column::MessageUuid.eq(message_uuid))
-            .exec(&txn).await?;
+            .all(&txn).await?;
+        let mut existing_by_provider_id = std::collections::HashMap::new();
+        for attachment in existing_attachments {
+            if let Some(provider_id) = attachment.provider_attachment_id.clone() {
+                existing_by_provider_id.insert(provider_id, attachment);
+            }
+        }
+        let mut retained_attachment_uuids = Vec::new();
+        for attachment in &message.attachments {
+            if let Some(provider_id) = attachment.provider_attachment_id.as_ref() {
+                if let Some(existing) = existing_by_provider_id.remove(provider_id) {
+                    retained_attachment_uuids.push(existing.uuid);
+                    let mut active: mail_attachments::ActiveModel = existing.into();
+                    active.filename = Set(attachment.filename.clone());
+                    active.mime_type = Set(attachment.mime_type.clone());
+                    active.size_bytes = Set(attachment.size_bytes);
+                    active.content_id = Set(attachment.content_id.clone());
+                    active.is_inline = Set(attachment.is_inline);
+                    active.metadata = Set(attachment.metadata.clone().into());
+                    active.update(&txn).await?;
+                    continue;
+                }
+            }
+            let attachment_uuid = Uuid::new_v4();
+            retained_attachment_uuids.push(attachment_uuid);
+            mail_attachments::ActiveModel {
+                uuid: Set(attachment_uuid),
+                message_uuid: Set(message_uuid),
+                provider_attachment_id: Set(attachment.provider_attachment_id.clone()),
+                filename: Set(attachment.filename.clone()),
+                mime_type: Set(attachment.mime_type.clone()),
+                size_bytes: Set(attachment.size_bytes),
+                storage_key: Set(None),
+                content_id: Set(attachment.content_id.clone()),
+                is_inline: Set(attachment.is_inline),
+                metadata: Set(attachment.metadata.clone().into()),
+            }.insert(&txn).await?;
+        }
+        let stale_attachments = mail_attachments::Entity::delete_many()
+            .filter(mail_attachments::Column::MessageUuid.eq(message_uuid));
+        if retained_attachment_uuids.is_empty() {
+            stale_attachments.exec(&txn).await?;
+        } else {
+            stale_attachments
+                .filter(mail_attachments::Column::Uuid.is_not_in(retained_attachment_uuids))
+                .exec(&txn).await?;
+        }
+
         mail_message_folders::Entity::delete_many()
             .filter(mail_message_folders::Column::MessageUuid.eq(message_uuid))
             .exec(&txn).await?;
@@ -150,21 +199,6 @@ impl MailIndexService {
                 email: Set(participant.address.email.clone()),
                 name: Set(participant.address.name.clone()),
                 normalized_email: Set(normalize_email(&participant.address.email)),
-            }.insert(&txn).await?;
-        }
-
-        for attachment in &message.attachments {
-            mail_attachments::ActiveModel {
-                uuid: Set(Uuid::new_v4()),
-                message_uuid: Set(message_uuid),
-                provider_attachment_id: Set(attachment.provider_attachment_id.clone()),
-                filename: Set(attachment.filename.clone()),
-                mime_type: Set(attachment.mime_type.clone()),
-                size_bytes: Set(attachment.size_bytes),
-                storage_key: Set(None),
-                content_id: Set(attachment.content_id.clone()),
-                is_inline: Set(attachment.is_inline),
-                metadata: Set(attachment.metadata.clone().into()),
             }.insert(&txn).await?;
         }
 
