@@ -296,6 +296,9 @@ impl MailProvider for GmailProvider {
                 folders: true,
                 list_messages: true,
                 read_message: true,
+                send_message: true,
+                reply: true,
+                forward: true,
                 attachments: true,
                 search: true,
                 flags: true,
@@ -387,8 +390,42 @@ impl MailProvider for GmailProvider {
         Self::decode_body(data).ok_or_else(|| AppError::Integration("Gmail returned invalid attachment data.".into()))
     }
 
-    async fn send_message(&self, _account: &MailAccountRef, _request: MailSendRequest, _context: &RequestContext) -> Result<MailSendResult, AppError> {
-        Err(AppError::Integration("Gmail sending is not implemented yet.".into()))
+    async fn send_message(&self, account: &MailAccountRef, mut request: MailSendRequest, context: &RequestContext) -> Result<MailSendResult, AppError> {
+        let token = self.access_token(account, context).await?;
+        let mut reply_headers = None;
+        if let Some(original_id) = request.reply_to_message_id.as_deref() {
+            let original = self.get_raw(original_id, &token).await?;
+            let headers = original.get("payload").and_then(|p| p.get("headers")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
+            let original_message_id = Self::header(headers, "Message-ID").ok_or_else(|| AppError::Validation("Original message has no Message-ID header.".into()))?.to_owned();
+            let references = Self::header(headers, "References").unwrap_or(&original_message_id).to_owned();
+            if request.to.is_empty() {
+                if let Some(sender) = Self::header(headers, "Reply-To").or_else(|| Self::header(headers, "From")) {
+                    request.to = Self::parse_addresses(Some(sender));
+                }
+            }
+            if request.thread_id.is_none() {
+                request.thread_id = original.get("threadId").and_then(Value::as_str).map(str::to_owned);
+            }
+            reply_headers = Some((original_message_id, references));
+        }
+        let mime = Self::build_mime(&request, reply_headers.as_ref().map(|(id, refs)| (id.as_str(), refs.as_str())))?;
+        let mut payload = json!({"raw": URL_SAFE_NO_PAD.encode(mime.as_bytes())});
+        if let Some(thread_id) = request.thread_id.as_deref() {
+            payload["threadId"] = json!(Self::safe_header(thread_id, "thread id")?);
+        }
+        let response = self.http.post(format!("{API}/messages/send"))
+            .bearer_auth(token).json(&payload).send().await
+            .map_err(|error| AppError::Integration(format!("Gmail send request failed: {error}")))?
+            .error_for_status().map_err(|error| AppError::Integration(format!("Gmail rejected the message: {error}")))?
+            .json::<Value>().await
+            .map_err(|error| AppError::Integration(format!("Invalid Gmail send response: {error}")))?;
+        let message_id = response.get("id").and_then(Value::as_str)
+            .ok_or_else(|| AppError::Integration("Gmail did not return a sent message ID.".into()))?.to_owned();
+        Ok(MailSendResult {
+            message_id,
+            thread_id: response.get("threadId").and_then(Value::as_str).map(str::to_owned),
+            accepted: true,
+        })
     }
 
     async fn set_read(&self, account: &MailAccountRef, message_id: &str, is_read: bool, context: &RequestContext) -> Result<(), AppError> {

@@ -11,7 +11,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{context::RequestContext, error::AppError, state::AppState};
-use super::{accounts::{CreateMailAccount, MailAccountSummary}, types::{MailAddress, MailAttachment, MailMessage, MailMessageQuery}};
+use super::{accounts::{CreateMailAccount, MailAccountSummary}, types::{MailAddress, MailAttachment, MailMessage, MailMessageQuery, MailSendRequest, MailSendResult}};
 use crate::entities::{mail_attachments, mail_folders, mail_message_folders, mail_messages, mail_participants};
 
 #[derive(Debug, Deserialize)]
@@ -375,4 +375,19 @@ pub async fn download_account_attachment(
     );
     response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     Ok(response)
+}
+
+pub async fn send_account_message(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(uuid): Path<Uuid>,
+    Json(payload): Json<MailSendRequest>,
+) -> Result<(StatusCode, Json<MailSendResult>), AppError> {
+    let account = state.mail_account_service.get(uuid, &context).await?;
+    let account_ref = crate::mail::MailAccountRef {
+        uuid: account.uuid,
+        provider_id: account.provider_id,
+    };
+    let result = state.mail_service.send(&account_ref, payload, &context).await?;
+    Ok((StatusCode::ACCEPTED, Json(result)))
 }
