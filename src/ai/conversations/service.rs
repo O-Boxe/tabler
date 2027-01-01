@@ -149,7 +149,7 @@ impl AiConversationService {
         let generation_uuid = generation.uuid;
         let started = Instant::now();
         let system_instruction = {
-            let mut instruction = conversation.system_instruction.clone();
+            let mut instruction = conversation.system_instruction.clone().unwrap_or(Value::Null);
             let citation_rules = "When referring to a Tabler table or record, add an inline citation immediately after its name using exactly [[tabler:table:TABLE_UUID|Table name]] or [[tabler:record:TABLE_UUID:RECORD_ID|Record name]]. Use only UUIDs and record IDs explicitly returned by list_tables, get_table_schema, list_records, or get_record tool results in this conversation. Never guess or invent identifiers. If no verified identifier is available, do not add a citation.";
             match &mut instruction {
                 Value::String(text) => {
@@ -167,7 +167,7 @@ impl AiConversationService {
                 Value::Null => instruction = json!({"parts":[{"text":citation_rules}]}),
                 _ => instruction = json!({"parts":[{"text":instruction.to_string()},{"text":citation_rules}]}),
             }
-            instruction
+            Some(instruction)
         };
         let request = AiRequest {
             model: Some(model_id.clone()),
