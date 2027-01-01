@@ -280,7 +280,7 @@ impl GoogleGeminiService {
 
         // Give Gemini the tools available in this request. The backend remains the
         // only component allowed to execute them.
-        let declarations = tools.gemini_declarations();
+        let declarations = gemini_function_declarations(tools);
         let max_tool_rounds = 6;
 
         for _ in 0..max_tool_rounds {
@@ -344,6 +344,33 @@ impl GoogleGeminiService {
             "Gemini exceeded the maximum number of tool-calling rounds".into(),
         ))
     }
+}
+
+
+/// Adapt the provider-neutral tool catalogue to Gemini's function declaration schema.
+fn gemini_function_declarations(tools: &AiToolRegistry) -> Value {
+    Value::Array(tools.definitions().into_iter().map(|tool| json!({
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": gemini_schema(tool.parameters)
+    })).collect())
+}
+
+fn gemini_schema(mut schema: Value) -> Value {
+    if let Value::Object(object) = &mut schema {
+        if let Some(Value::String(kind)) = object.get_mut("type") {
+            *kind = kind.to_ascii_uppercase();
+        }
+        if let Some(Value::Object(properties)) = object.get_mut("properties") {
+            for value in properties.values_mut() {
+                *value = gemini_schema(value.take());
+            }
+        }
+        if let Some(items) = object.get_mut("items") {
+            *items = gemini_schema(items.take());
+        }
+    }
+    schema
 }
 
 fn select_default_model(models: &[GeminiModel]) -> Result<String, AppError> {
