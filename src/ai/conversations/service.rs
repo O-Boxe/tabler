@@ -142,6 +142,7 @@ impl AiConversationService {
         };
 
         let mut on_event = |event: Value| { if let Some(sender) = &stream { let _ = sender.send(event); } };
+        on_event(json!({"type":"status","phase":"starting"}));
         let generation_result = tokio::select! { result = provider.generate_stream(request, context, &self.tools, &mut on_event) => Some(result), _ = cancellation_receiver.changed() => None };
         drop(generation_guard);
         match generation_result {
