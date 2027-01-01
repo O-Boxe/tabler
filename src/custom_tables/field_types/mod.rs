@@ -26,7 +26,25 @@ pub mod timestamps;
 pub mod uuid;
 pub mod role;
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FieldTransformationDefinition {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub arguments: Vec<TransformationArgumentDefinition>,
+}
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TransformationArgumentDefinition {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub required: bool,
+}
 pub trait FieldTypeDefinition: Send + Sync {
+    fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> { Vec::new() }
+    fn apply_transformation(&self, _value: Value, expression: &str) -> Result<Value, FieldTypeError> {
+        Err(FieldTypeError::InvalidProps(format!("transformation '{}' is not supported for field type '{}'", expression, self.name())))
+    }
+
     fn name(&self) -> &'static str;
 
     /// Converts a raw value from an imported file into this field type's JSON representation.
@@ -272,4 +290,25 @@ pub fn validate_demo_custom_email(value: &str) -> Result<(), FieldTypeError> {
     register_demo_custom_type();
     let definition = resolve_field_definition("email")?;
     definition.validate_value(&Value::String(value.to_string()), &Value::Null)
+}
+
+/// Parses pipe-separated transformation arguments while respecting quoted values.
+pub fn parse_transformation_args(input: &str) -> Result<Vec<String>, FieldTypeError> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in input.chars() {
+        if escaped { current.push(ch); escaped = false; continue; }
+        if ch == '\\\\' { escaped = true; continue; }
+        if let Some(q) = quote {
+            if ch == q { quote = None; } else { current.push(ch); }
+        } else if ch == '"' || ch == '\\'' { quote = Some(ch); }
+        else if ch == '|' { args.push(current.trim().to_string()); current.clear(); }
+        else { current.push(ch); }
+    }
+    if quote.is_some() { return Err(FieldTypeError::InvalidProps("unclosed quote in transformation arguments".into())); }
+    if escaped { current.push('\\\\'); }
+    if !input.is_empty() { args.push(current.trim().to_string()); }
+    Ok(args)
 }

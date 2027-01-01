@@ -148,7 +148,7 @@ pub struct CustomFieldResponse {
     pub is_unique: bool,
     pub is_required: bool,
     pub props: serde_json::Value,
-    pub transformations: Vec<crate::custom_tables::transformations::FieldTransformationDefinition>,
+    pub transformations: Vec<crate::custom_tables::field_types::FieldTransformationDefinition>,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
     pub updated_at: chrono::DateTime<chrono::FixedOffset>,
 }

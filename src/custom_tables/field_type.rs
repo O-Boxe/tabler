@@ -221,8 +221,11 @@ impl FieldType {
         definition_for(*self).postgres_sql_default(props)
     }
 
-    pub fn supported_transformations(&self) -> Vec<super::transformations::FieldTransformationDefinition> {
-        super::transformations::definitions_for(self.as_str())
+    pub fn supported_transformations(&self) -> Vec<super::field_types::FieldTransformationDefinition> {
+        definition_for(*self).supported_transformations()
+    }
+    pub fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
+        definition_for(*self).apply_transformation(value, expression)
     }
 
     pub fn supported_filters(&self) -> &'static [FieldFilterOperator] {

@@ -229,10 +229,12 @@ where
                     "field '{identifier}' was not found on table {}", record.table_uuid
                 )))?;
             let value = record.values.get(&field.normalized_name).cloned().unwrap_or(Value::Null);
+            let field_type = FieldType::from_str(&field.r#type)
+                .map_err(|error| AppError::Validation(error.to_string()))?;
 
             let Some(remainder) = remainder else {
                 if let Some(expression) = transformation {
-                    let allowed = super::transformations::definitions_for(&field.r#type);
+                    let allowed = field_type.supported_transformations();
                     let method = expression.split_once(':').map(|(name, _)| name).unwrap_or(expression).trim();
                     if !allowed.iter().any(|item| item.name == method) {
                         return Err(AppError::Validation(format!(
@@ -240,13 +242,11 @@ where
                             field.r#type
                         )));
                     }
-                    return super::transformations::apply(value, expression).map_err(AppError::Validation);
+                    return field_type.apply_transformation(value, expression).map_err(AppError::Validation);
                 }
                 return Ok(value);
             };
 
-            let field_type = FieldType::from_str(&field.r#type)
-                .map_err(|error| AppError::Validation(error.to_string()))?;
             if !matches!(field_type, FieldType::Relation | FieldType::RelationMultiple) {
                 return Err(AppError::Validation(format!(
                     "field path '{path}' traverses non-relation field '{}'", field.name

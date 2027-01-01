@@ -1,7 +1,7 @@
 use chrono::{SecondsFormat, Utc};
 use serde_json::Value;
 
-use super::FieldTypeDefinition;
+use super::{FieldTypeDefinition, FieldTransformationDefinition, TransformationArgumentDefinition};
 use crate::custom_tables::field_type::FieldTypeError;
 
 #[derive(Debug, Default)]
@@ -11,6 +11,19 @@ pub struct CreatedAtFieldType;
 pub struct UpdatedAtFieldType;
 
 impl FieldTypeDefinition for CreatedAtFieldType {
+    fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
+        vec![FieldTransformationDefinition { name: "date-format", label: "Format de date", description: "Formate un horodatage.", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true }] }]
+    }
+    fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
+        if value.is_null() { return Ok(value); }
+        let (name, format) = expression.split_once(':').unwrap_or((expression, ""));
+        if name.trim() != "date-format" || format.trim().is_empty() { return Err(FieldTypeError::InvalidProps("date-format attend un format".into())); }
+        let raw = value.as_str().ok_or_else(|| FieldTypeError::InvalidProps("date-format attend un horodatage texte".into()))?;
+        let fmt = super::date::chrono_format(format.trim());
+        let dt = chrono::DateTime::parse_from_rfc3339(raw).map_err(|_| FieldTypeError::InvalidProps(format!("horodatage invalide: {raw}")))?;
+        Ok(Value::String(dt.format(&fmt).to_string()))
+    }
+
     fn name(&self) -> &'static str {
         "created_at"
     }
@@ -54,6 +67,19 @@ impl FieldTypeDefinition for CreatedAtFieldType {
 }
 
 impl FieldTypeDefinition for UpdatedAtFieldType {
+    fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
+        vec![FieldTransformationDefinition { name: "date-format", label: "Format de date", description: "Formate un horodatage.", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true }] }]
+    }
+    fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
+        if value.is_null() { return Ok(value); }
+        let (name, format) = expression.split_once(':').unwrap_or((expression, ""));
+        if name.trim() != "date-format" || format.trim().is_empty() { return Err(FieldTypeError::InvalidProps("date-format attend un format".into())); }
+        let raw = value.as_str().ok_or_else(|| FieldTypeError::InvalidProps("date-format attend un horodatage texte".into()))?;
+        let fmt = super::date::chrono_format(format.trim());
+        let dt = chrono::DateTime::parse_from_rfc3339(raw).map_err(|_| FieldTypeError::InvalidProps(format!("horodatage invalide: {raw}")))?;
+        Ok(Value::String(dt.format(&fmt).to_string()))
+    }
+
     fn name(&self) -> &'static str {
         "updated_at"
     }

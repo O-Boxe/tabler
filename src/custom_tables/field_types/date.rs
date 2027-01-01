@@ -8,7 +8,24 @@ pub struct DateFieldType;
 
 pub static DATE_FIELD_TYPE: DateFieldType = DateFieldType;
 
+use super::{FieldTransformationDefinition, TransformationArgumentDefinition};
+pub(super) fn chrono_format(format: &str) -> String {
+    let mut result = format.to_string();
+    for (from, to) in [("yyyy", "%Y"), ("yy", "%y"), ("mm", "%m"), ("dd", "%d")] { result = result.replace(from, to); }
+    result
+}
 impl FieldTypeDefinition for DateFieldType {
+    fn supported_transformations(&self) -> Vec<FieldTransformationDefinition> {
+        vec![{ name: "date-format", label: "Format de date", description: "Formate une date (dd/mm/yyyy).", arguments: vec![TransformationArgumentDefinition { name: "format", label: "Format", required: true }] }]
+    }
+    fn apply_transformation(&self, value: Value, expression: &str) -> Result<Value, FieldTypeError> {
+        if value.is_null() { return Ok(value); }
+        let (name, format) = expression.split_once(':').unwrap_or((expression, ""));
+        if name.trim() != "date-format" || format.trim().is_empty() { return Err(FieldTypeError::InvalidProps("date-format attend un format".into())); }
+        let raw = value.as_str().ok_or_else(|| FieldTypeError::InvalidProps("date-format attend une date texte".into()))?;
+        let date = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| FieldTypeError::InvalidProps(format!("date invalide: {raw}")))?;
+        Ok(Value::String(date.format(&chrono_format(format.trim())).to_string()))
+    }
     fn name(&self) -> &'static str {
         "date"
     }
