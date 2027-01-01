@@ -125,8 +125,8 @@ impl AiConversationService {
                 if conversation.provider_id.is_none() || conversation.model_id.is_none() {
                     self.repository.update(
                         conversation.clone(), None, None,
-                        if conversation.provider_id.is_none() { Some(Some(provider_id)) } else { None },
-                        if conversation.model_id.is_none() { Some(Some(model_id)) } else { None },
+                        if conversation.provider_id.is_none() { Some(Some(provider_id.clone())) } else { None },
+                        if conversation.model_id.is_none() { Some(Some(model_id.clone())) } else { None },
                         None, None, None,
                     ).await?;
                 } else {
@@ -157,7 +157,7 @@ impl AiConversationService {
             Err(error) => {
                 let message = error.to_string();
                 self.repository.update_message(
-                    assistant_message.clone(), json!({"error": message}), "failed".into()
+                    assistant_message.clone(), json!({"error": message.clone()}), "failed".into()
                 ).await?;
                 self.repository.complete_generation(
                     generation.clone(), assistant_message.uuid, "failed".into(), None,
