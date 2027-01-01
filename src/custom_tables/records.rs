@@ -2848,7 +2848,8 @@ fn parse_sql_value_for_field(
         | FieldType::Text
         | FieldType::Select
         | FieldType::Uuid
-        | FieldType::Role => Value::String(raw.to_string()),
+        | FieldType::Role
+        | FieldType::File => Value::String(raw.to_string()),
         FieldType::Relation => raw
             .parse::<i64>()
             .map(serde_json::Number::from)
