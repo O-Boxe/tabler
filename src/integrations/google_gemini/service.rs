@@ -4,6 +4,7 @@ use aes_gcm::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::Client;
+use futures_util::StreamExt;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -364,6 +365,145 @@ impl GoogleGeminiService {
             "Gemini exceeded the maximum number of tool-calling rounds".into(),
         ))
     }
+
+    async fn generate_content_stream_with_tools(
+        &self,
+        payload: Value,
+        context: &crate::context::RequestContext,
+        tools: &AiToolRegistry,
+        on_delta: &mut (dyn FnMut(String) + Send),
+    ) -> Result<(Value, Vec<AiToolCall>), AppError> {
+        if !payload.get("contents").map(Value::is_array).unwrap_or(false) {
+            return Err(AppError::Validation("contents must be an array following the Gemini generateContent format".into()));
+        }
+        let key = self.api_key().await?;
+        let row = self.setting().await?.ok_or_else(|| AppError::Validation("Google Gemini is not configured".into()))?;
+        let configured_model = row.config.get("model").and_then(Value::as_str).unwrap_or(DEFAULT_MODEL);
+        let requested_model = payload.get("model").and_then(Value::as_str).unwrap_or(configured_model).to_owned();
+        let available_models = self.fetch_models_with_key(&key).await?;
+        if !available_models.iter().any(|model| model.name == requested_model) {
+            return Err(AppError::Validation("The selected Gemini model is not available for this API key".into()));
+        }
+
+        let mut request_payload = payload;
+        let conversation = request_payload.get_mut("contents").and_then(Value::as_array_mut)
+            .ok_or_else(|| AppError::Validation("contents must be an array".into()))?.clone();
+        if let Some(object) = request_payload.as_object_mut() {
+            object.remove("model");
+            object.remove("tools");
+            object.remove("toolConfig");
+        }
+        let declarations = gemini_function_declarations(tools);
+        let mut conversation = conversation;
+        let mut executed_tool_calls = Vec::new();
+
+        for _ in 0..6 {
+            let mut generation_payload = request_payload.clone();
+            generation_payload["contents"] = Value::Array(conversation.clone());
+            generation_payload["tools"] = json!([{ "function_declarations": declarations }]);
+            let response = self.http.post(format!("{API_BASE}/models/{requested_model}:streamGenerateContent"))
+                .query(&[("key", key.as_str()), ("alt", "sse")])
+                .json(&generation_payload).send().await
+                .map_err(|e| AppError::Integration(format!("Gemini streaming request failed: {e}")))?;
+            let status = response.status();
+            if !status.is_success() {
+                let body: Value = response.json().await.unwrap_or(Value::Null);
+                return Err(AppError::Integration(provider_message(&body)));
+            }
+
+            let mut byte_stream = response.bytes_stream();
+            let mut buffer = String::new();
+            let mut response_parts: Vec<Value> = Vec::new();
+            let mut function_calls: Vec<Value> = Vec::new();
+            let mut finish_reason: Option<String> = None;
+            let mut usage_metadata: Option<Value> = None;
+            let mut model_version: Option<String> = None;
+
+            while let Some(chunk) = byte_stream.next().await {
+                let chunk = chunk.map_err(|e| AppError::Integration(format!("Gemini stream read failed: {e}")))?;
+                buffer.push_str(&String::from_utf8_lossy(&chunk));
+                while let Some(line_end) = buffer.find('\n') {
+                    let line = buffer[..line_end].trim().to_string();
+                    buffer.drain(..=line_end);
+                    let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue; };
+                    if data.is_empty() || data == "[DONE]" { continue; }
+                    let event: Value = match serde_json::from_str(data) { Ok(value) => value, Err(_) => continue };
+                    let candidate = event.pointer("/candidates/0").cloned().unwrap_or(Value::Null);
+                    if let Some(parts) = candidate.pointer("/content/parts").and_then(Value::as_array) {
+                        for part in parts {
+                            if let Some(text) = part.get("text").and_then(Value::as_str) {
+                                if !text.is_empty() {
+                                    on_delta(text.to_string());
+                                    response_parts.push(json!({"text": text}));
+                                }
+                            }
+                            if let Some(call) = part.get("functionCall") {
+                                let value = json!({"functionCall": call});
+                                response_parts.push(value);
+                                function_calls.push(call.clone());
+                            }
+                        }
+                    }
+                    if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str) {
+                        finish_reason = Some(reason.to_string());
+                    }
+                    if let Some(usage) = event.get("usageMetadata") { usage_metadata = Some(usage.clone()); }
+                    if let Some(model) = event.get("modelVersion").and_then(Value::as_str) { model_version = Some(model.to_string()); }
+                }
+            }
+            if !buffer.trim().is_empty() {
+                for line in buffer.lines() {
+                    if let Some(data) = line.trim().strip_prefix("data:").map(str::trim) {
+                        if let Ok(event) = serde_json::from_str::<Value>(data) {
+                            let candidate = event.pointer("/candidates/0").cloned().unwrap_or(Value::Null);
+                            if let Some(parts) = candidate.pointer("/content/parts").and_then(Value::as_array) {
+                                for part in parts {
+                                    if let Some(text) = part.get("text").and_then(Value::as_str) {
+                                        if !text.is_empty() { on_delta(text.to_string()); response_parts.push(json!({"text": text})); }
+                                    }
+                                    if let Some(call) = part.get("functionCall") {
+                                        response_parts.push(json!({"functionCall": call}));
+                                        function_calls.push(call.clone());
+                                    }
+                                }
+                            }
+                            if let Some(reason) = candidate.get("finishReason").and_then(Value::as_str) { finish_reason = Some(reason.to_string()); }
+                            if let Some(usage) = event.get("usageMetadata") { usage_metadata = Some(usage.clone()); }
+                            if let Some(model) = event.get("modelVersion").and_then(Value::as_str) { model_version = Some(model.to_string()); }
+                        }
+                    }
+                }
+            }
+
+            let candidate_content = json!({"role":"model","parts":response_parts});
+            if function_calls.is_empty() {
+                let mut candidate = json!({"content": candidate_content});
+                if let Some(reason) = finish_reason { candidate["finishReason"] = Value::String(reason); }
+                let mut raw = json!({"candidates":[candidate]});
+                if let Some(usage) = usage_metadata { raw["usageMetadata"] = usage; }
+                if let Some(model) = model_version { raw["modelVersion"] = Value::String(model); }
+                return Ok((raw, executed_tool_calls));
+            }
+
+            conversation.push(candidate_content);
+            let mut function_responses = Vec::with_capacity(function_calls.len());
+            for call in function_calls {
+                let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
+                let arguments = call.get("args").cloned().unwrap_or_else(|| json!({}));
+                let (tool_result, call_record) = match tools.execute(&self.db, context, name, &arguments).await {
+                    Ok(result) => (json!({"result": result}), AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: Some(result), status: "completed".into(), error: None }),
+                    Err(error) => {
+                        let message = error.to_string();
+                        (json!({"error": message}), AiToolCall { name: name.to_string(), arguments: arguments.clone(), result: None, status: "failed".into(), error: Some(message) })
+                    }
+                };
+                executed_tool_calls.push(call_record);
+                function_responses.push(json!({"functionResponse":{"name":name,"response":tool_result}}));
+            }
+            conversation.push(json!({"role":"user","parts":function_responses}));
+        }
+        Err(AppError::Integration("Gemini exceeded the maximum number of tool-calling rounds".into()))
+    }
 }
 
 
@@ -447,6 +587,49 @@ impl AiProvider for GoogleGeminiService {
 
     async fn test_connection(&self) -> Result<Value, AppError> {
         GoogleGeminiService::test_connection(self).await
+    }
+
+
+    async fn generate_stream(
+        &self,
+        request: AiRequest,
+        context: &crate::context::RequestContext,
+        tools: &AiToolRegistry,
+        on_delta: &mut (dyn FnMut(String) + Send),
+    ) -> Result<AiResponse, AppError> {
+        let contents = request.messages.into_iter().map(|message| {
+            let role = if message.role == "assistant" { "model" } else { message.role.as_str() };
+            let parts = match message.content {
+                Value::String(text) => json!([{"text":text}]),
+                Value::Array(parts) => Value::Array(parts),
+                other => json!([{"text":other.to_string()}]),
+            };
+            json!({"role":role,"parts":parts})
+        }).collect::<Vec<_>>();
+        let mut payload = json!({"contents":contents});
+        if let Some(model) = request.model { payload["model"] = Value::String(model); }
+        if let Some(instruction) = request.system_instruction { payload["systemInstruction"] = instruction; }
+        if let Some(config) = request.generation_config { payload["generationConfig"] = config; }
+        if let Value::Object(options) = request.provider_options { for (key,value) in options { payload[key] = value; } }
+
+        let (raw, tool_calls) = self.generate_content_stream_with_tools(payload, context, tools, on_delta).await?;
+        let candidate = raw.pointer("/candidates/0").cloned().unwrap_or(Value::Null);
+        let content = candidate.get("content").cloned().unwrap_or(Value::Null);
+        let parts = content.get("parts").cloned().unwrap_or_else(|| json!([]));
+        let usage = raw.get("usageMetadata").map(|metadata| AiUsage {
+            input_tokens: metadata.get("promptTokenCount").and_then(Value::as_u64),
+            output_tokens: metadata.get("candidatesTokenCount").and_then(Value::as_u64),
+            total_tokens: metadata.get("totalTokenCount").and_then(Value::as_u64),
+        });
+        let messages = if content.is_object() { vec![AiMessage { role: "assistant".into(), content: parts }] } else { Vec::new() };
+        Ok(AiResponse {
+            messages,
+            model: raw.get("modelVersion").and_then(Value::as_str).map(str::to_string),
+            finish_reason: candidate.get("finishReason").and_then(Value::as_str).map(str::to_string),
+            usage,
+            provider_response: raw,
+            tool_calls,
+        })
     }
 
     async fn generate(
