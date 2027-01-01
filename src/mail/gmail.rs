@@ -338,6 +338,7 @@ impl GmailProvider {
                 received_at: normalized.received_at.map(|date| date.to_rfc3339()),
                 snippet: normalized.snippet,
                 is_read: normalized.is_read,
+                is_starred: normalized.is_starred,
                 has_attachments: !attachments.is_empty(),
             },
             cc: normalized.cc,
