@@ -396,6 +396,7 @@ impl GoogleGeminiService {
         let declarations = gemini_function_declarations(tools);
         let mut conversation = conversation;
         let mut executed_tool_calls = Vec::new();
+        let mut accumulated_thoughts = String::new();
 
         for _ in 0..6 {
             let mut generation_payload = request_payload.clone();
@@ -433,11 +434,12 @@ impl GoogleGeminiService {
                         for part in parts {
                             if let Some(text) = part.get("text").and_then(Value::as_str) {
                                 if !text.is_empty() {
-                                    on_event(if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
-                                        json!({"type":"thought_delta","text":text})
+                                    if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
+                                        accumulated_thoughts.push_str(text);
+                                        on_event(json!({"type":"thought_delta","text":text}));
                                     } else {
-                                        json!({"type":"delta","text":text})
-                                    });
+                                        on_event(json!({"type":"delta","text":text}));
+                                    }
                                     response_parts.push(part.clone());
                                 }
                             }
@@ -467,11 +469,12 @@ impl GoogleGeminiService {
                                 for part in parts {
                                     if let Some(text) = part.get("text").and_then(Value::as_str) {
                                         if !text.is_empty() {
-                                            on_event(if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
-                                                json!({"type":"thought_delta","text":text})
+                                            if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
+                                                accumulated_thoughts.push_str(text);
+                                                on_event(json!({"type":"thought_delta","text":text}));
                                             } else {
-                                                json!({"type":"delta","text":text})
-                                            });
+                                                on_event(json!({"type":"delta","text":text}));
+                                            }
                                             response_parts.push(part.clone());
                                         }
                                     }
@@ -496,6 +499,7 @@ impl GoogleGeminiService {
                 let mut candidate = json!({"content": candidate_content});
                 if let Some(reason) = finish_reason { candidate["finishReason"] = Value::String(reason); }
                 let mut raw = json!({"candidates":[candidate]});
+                if !accumulated_thoughts.is_empty() { raw["reasoning"] = Value::String(accumulated_thoughts.clone()); }
                 if let Some(usage) = usage_metadata { raw["usageMetadata"] = usage; }
                 if let Some(model) = model_version { raw["modelVersion"] = Value::String(model); }
                 return Ok((raw, executed_tool_calls));
