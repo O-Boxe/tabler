@@ -413,6 +413,7 @@ impl GoogleGeminiService {
         let mut accumulated_thoughts = String::new();
 
         for _ in 0..6 {
+            on_event(json!({"type":"status","phase":"thinking"}));
             let mut generation_payload = request_payload.clone();
             generation_payload["contents"] = Value::Array(conversation.clone());
             if tools_enabled {
@@ -541,6 +542,7 @@ impl GoogleGeminiService {
                 function_responses.push(json!({"functionResponse":{"name":name,"response":tool_result.clone()}}));
             }
             conversation.push(json!({"role":"user","parts":function_responses}));
+            on_event(json!({"type":"status","phase":"continuing"}));
         }
         Err(AppError::Integration("Gemini exceeded the maximum number of tool-calling rounds".into()))
     }
