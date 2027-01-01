@@ -31,6 +31,7 @@ use crate::{
 pub struct AppState {
     pub mail_service: crate::mail::MailService,
     pub mail_index_service: crate::mail::indexing::MailIndexService,
+    pub mail_search_service: crate::mail::indexing::MailSearchService,
     pub ai_conversation_service: crate::ai::conversations::service::AiConversationService,
     pub ai_provider_registry: crate::ai::registry::AiProviderRegistry,
     pub google_gemini_service: crate::integrations::google_gemini::service::GoogleGeminiService,

@@ -126,6 +126,7 @@ async fn main() {
 
     let mail_service = mail::MailService::new(mail::MailProviderRegistry::default());
     let mail_index_service = mail::indexing::MailIndexService::new(db.clone());
+    let mail_search_service = mail::indexing::MailSearchService::new(db.clone());
 
     let google_gemini_service = integrations::google_gemini::service::GoogleGeminiService::new(db.clone());
     let mut ai_provider_registry = ai::registry::AiProviderRegistry::default();
@@ -139,6 +140,7 @@ async fn main() {
     let state = AppState {
         mail_service,
         mail_index_service,
+        mail_search_service,
         ai_conversation_service,
         ai_provider_registry,
         google_gemini_service,

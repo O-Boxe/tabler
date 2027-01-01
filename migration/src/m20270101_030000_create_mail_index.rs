@@ -8,6 +8,8 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         db.execute_unprepared(r#"
+            CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
             CREATE TABLE mail_accounts (
                 uuid UUID PRIMARY KEY,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -75,6 +77,9 @@ impl MigrationTrait for Migration {
             CREATE INDEX idx_mail_messages_unread ON mail_messages(account_uuid, is_read, received_at DESC);
             CREATE INDEX idx_mail_messages_search ON mail_messages USING GIN(search_vector);
             CREATE INDEX idx_mail_messages_internet_id ON mail_messages(internet_message_id);
+            CREATE INDEX idx_mail_messages_subject_trgm ON mail_messages USING GIN (lower(coalesce(subject, '')) gin_trgm_ops);
+            CREATE INDEX idx_mail_messages_from_address_trgm ON mail_messages USING GIN (lower(coalesce(from_address, '')) gin_trgm_ops);
+            CREATE INDEX idx_mail_messages_from_name_trgm ON mail_messages USING GIN (lower(coalesce(from_name, '')) gin_trgm_ops);
 
             CREATE TABLE mail_message_folders (
                 message_uuid UUID NOT NULL REFERENCES mail_messages(uuid) ON DELETE CASCADE,
@@ -93,6 +98,8 @@ impl MigrationTrait for Migration {
                 CHECK (role IN ('from', 'to', 'cc', 'bcc', 'reply_to'))
             );
             CREATE INDEX idx_mail_participants_email ON mail_participants(normalized_email, message_uuid);
+            CREATE INDEX idx_mail_participants_email_trgm ON mail_participants USING GIN (normalized_email gin_trgm_ops);
+            CREATE INDEX idx_mail_participants_name_trgm ON mail_participants USING GIN (lower(coalesce(name, '')) gin_trgm_ops);
             CREATE INDEX idx_mail_participants_message ON mail_participants(message_uuid);
 
             CREATE TABLE mail_attachments (

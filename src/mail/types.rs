@@ -109,6 +109,13 @@ pub struct MailMessageQuery {
     pub limit: Option<u16>,
     pub after: Option<String>,
     pub before: Option<String>,
+    /// Match sender, recipient or copied participant addresses/names.
+    pub participant: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub has_attachments: Option<bool>,
+    pub starred_only: bool,
+    pub important_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
