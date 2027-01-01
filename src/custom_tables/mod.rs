@@ -9,6 +9,7 @@ pub mod projection;
 pub mod records;
 pub mod repository;
 pub mod service;
+pub mod transformations;
 pub mod views;
 pub mod saved_views;
 pub mod saved_views_handler;
