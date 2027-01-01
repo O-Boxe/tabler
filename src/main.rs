@@ -9,6 +9,7 @@ mod dashboard;
 mod entities;
 mod error;
 mod middleware;
+mod mail;
 mod integrations;
 mod modules;
 mod navigation;
@@ -123,6 +124,8 @@ async fn main() {
     let auth = AuthService::new(repository, token_service, user_service.clone(), db.clone());
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
 
+    let mail_service = mail::MailService::new(mail::MailProviderRegistry::default());
+
     let google_gemini_service = integrations::google_gemini::service::GoogleGeminiService::new(db.clone());
     let mut ai_provider_registry = ai::registry::AiProviderRegistry::default();
     ai_provider_registry.register(google_gemini_service.clone());
@@ -133,6 +136,7 @@ async fn main() {
     );
 
     let state = AppState {
+        mail_service,
         ai_conversation_service,
         ai_provider_registry,
         google_gemini_service,
