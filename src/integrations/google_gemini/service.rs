@@ -192,6 +192,120 @@ impl GoogleGeminiService {
         Ok(())
     }
 
+    pub async fn list_connections(&self) -> Result<Vec<Value>, AppError> {
+        use sea_orm::EntityTrait;
+        let rows = crate::entities::ai_provider_connections::Entity::find().all(&self.db).await?;
+        Ok(rows.into_iter().filter(|row| row.provider_id == INTEGRATION_ID).map(|row| json!({
+            "uuid": row.uuid,
+            "provider_id": row.provider_id,
+            "name": row.name,
+            "model": row.config.get("model").and_then(Value::as_str).unwrap_or(DEFAULT_MODEL),
+            "is_default": row.is_default,
+            "is_enabled": row.is_enabled,
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+            "api_key_configured": true,
+            "masked_api_key": "••••••••••••"
+        })).collect())
+    }
+
+    pub async fn create_connection(&self, name: &str, api_key: &str) -> Result<Value, AppError> {
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+        let name = name.trim();
+        let api_key = api_key.trim();
+        if name.is_empty() || name.len() > 100 {
+            return Err(AppError::Validation("Le nom doit contenir entre 1 et 100 caractères.".into()));
+        }
+        if api_key.is_empty() {
+            return Err(AppError::Validation("La clé API Gemini est obligatoire.".into()));
+        }
+        let models = self.fetch_models_with_key(api_key).await?;
+        let model = select_default_model(&models)?;
+        let existing = crate::entities::ai_provider_connections::Entity::find().all(&self.db).await?
+            .into_iter().filter(|row| row.provider_id == INTEGRATION_ID).collect::<Vec<_>>();
+        if existing.iter().any(|row| row.name.eq_ignore_ascii_case(name)) {
+            return Err(AppError::Validation("Une connexion Gemini porte déjà ce nom.".into()));
+        }
+        let is_default = existing.is_empty();
+        let row = crate::entities::ai_provider_connections::ActiveModel {
+            uuid: Set(Uuid::new_v4()),
+            provider_id: Set(INTEGRATION_ID.to_string()),
+            name: Set(name.to_string()),
+            encrypted_secret: Set(Self::encrypt_secret(api_key)?),
+            config: Set(json!({"model": model})),
+            is_default: Set(is_default),
+            is_enabled: Set(true),
+            ..Default::default()
+        }.insert(&self.db).await?;
+        if is_default { self.apply_connection_as_default(&row).await?; }
+        Ok(json!({"uuid":row.uuid,"provider_id":row.provider_id,"name":row.name,"model":model,"is_default":row.is_default,"is_enabled":row.is_enabled,"api_key_configured":true,"masked_api_key":"••••••••••••"}))
+    }
+
+    async fn apply_connection_as_default(&self, row: &crate::entities::ai_provider_connections::Model) -> Result<(), AppError> {
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+        let api_key = Self::decrypt_secret(&row.encrypted_secret)?;
+        let model = row.config.get("model").and_then(Value::as_str).unwrap_or(DEFAULT_MODEL);
+        if let Some(existing) = self.setting().await? {
+            let mut active: integration_settings::ActiveModel = existing.into();
+            active.encrypted_secret = Set(Some(Self::encrypt_secret(&api_key)?));
+            active.config = Set(json!({"model": model}));
+            active.updated_at = Set(chrono::Utc::now().into());
+            active.update(&self.db).await?;
+        } else {
+            integration_settings::ActiveModel {
+                integration_id: Set(INTEGRATION_ID.to_string()),
+                encrypted_secret: Set(Some(Self::encrypt_secret(&api_key)?)),
+                config: Set(json!({"model": model})),
+                ..Default::default()
+            }.insert(&self.db).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn set_default_connection(&self, uuid: Uuid) -> Result<(), AppError> {
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
+        let rows = crate::entities::ai_provider_connections::Entity::find().all(&self.db).await?;
+        let row = rows.iter().find(|row| row.uuid == uuid && row.provider_id == INTEGRATION_ID)
+            .ok_or_else(|| AppError::Validation("Connexion Gemini introuvable.".into()))?;
+        if !row.is_enabled { return Err(AppError::Validation("Activez cette connexion avant de la définir par défaut.".into())); }
+        let selected = row.clone();
+        for item in rows.into_iter().filter(|item| item.provider_id == INTEGRATION_ID) {
+            let mut active: crate::entities::ai_provider_connections::ActiveModel = item.into();
+            active.is_default = Set(active.uuid.as_ref().clone().unwrap_or_default() == uuid);
+            active.updated_at = Set(chrono::Utc::now().into());
+            active.update(&self.db).await?;
+        }
+        self.apply_connection_as_default(&selected).await
+    }
+
+    pub async fn test_connection_by_uuid(&self, uuid: Uuid) -> Result<Value, AppError> {
+        use sea_orm::EntityTrait;
+        let row = crate::entities::ai_provider_connections::Entity::find_by_id(uuid).one(&self.db).await?
+            .filter(|row| row.provider_id == INTEGRATION_ID)
+            .ok_or_else(|| AppError::Validation("Connexion Gemini introuvable.".into()))?;
+        let key = Self::decrypt_secret(&row.encrypted_secret)?;
+        let models = self.fetch_models_with_key(&key).await?;
+        Ok(json!({"connected":true,"models_available":models.len(),"connection_uuid":uuid}))
+    }
+
+    pub async fn delete_connection(&self, uuid: Uuid) -> Result<(), AppError> {
+        use sea_orm::EntityTrait;
+        let row = crate::entities::ai_provider_connections::Entity::find_by_id(uuid).one(&self.db).await?
+            .filter(|row| row.provider_id == INTEGRATION_ID)
+            .ok_or_else(|| AppError::Validation("Connexion Gemini introuvable.".into()))?;
+        crate::entities::ai_provider_connections::Entity::delete_by_id(uuid).exec(&self.db).await?;
+        if row.is_default {
+            let remaining = crate::entities::ai_provider_connections::Entity::find().all(&self.db).await?
+                .into_iter().find(|item| item.provider_id == INTEGRATION_ID && item.is_enabled);
+            if let Some(next) = remaining {
+                self.set_default_connection(next.uuid).await?;
+            } else {
+                self.delete_api_key().await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn fetch_models_with_key(&self, key: &str) -> Result<Vec<GeminiModel>, AppError> {
         let response = self
             .http
