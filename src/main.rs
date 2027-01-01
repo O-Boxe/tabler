@@ -123,8 +123,13 @@ async fn main() {
     let auth = AuthService::new(repository, token_service, user_service.clone(), db.clone());
     let portal_auth_service = portal_auth::service::PortalAuthService::new(auth.clone(), db.clone());
 
+    let google_gemini_service = integrations::google_gemini::service::GoogleGeminiService::new(db.clone());
+    let mut ai_provider_registry = ai::registry::AiProviderRegistry::default();
+    ai_provider_registry.register(google_gemini_service.clone());
+
     let state = AppState {
-        google_gemini_service: integrations::google_gemini::service::GoogleGeminiService::new(db.clone()),
+        ai_provider_registry,
+        google_gemini_service,
         pdf_document_service,
         pdf_projection_mapping_service,
         navigation_service,
