@@ -1,7 +1,6 @@
 use axum::{extract::{Extension, Path, Query, State}, response::{sse::{Event, KeepAlive}, Sse}, Json};
 use futures_util::StreamExt;
 use std::convert::Infallible;
-use tokio_stream::wrappers::UnboundedReceiverStream;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -45,7 +44,7 @@ pub async fn stream_message(State(state): State<AppState>, Extension(context): E
             Err(error) => { let _ = sender.send(serde_json::json!({"type":"error","message":error.to_string()})); }
         }
     });
-    let stream = UnboundedReceiverStream::new(receiver).map(|payload| {
+    let stream = futures_util::stream::unfold(receiver, |mut receiver| async move { receiver.recv().await.map(|payload| (payload, receiver)) }).map(|payload| {
         let event_name = payload.get("type").and_then(serde_json::Value::as_str).unwrap_or("message");
         let data = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
         Ok(Event::default().event(event_name).data(data))
