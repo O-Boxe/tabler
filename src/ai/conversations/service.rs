@@ -92,6 +92,7 @@ impl AiConversationService {
         ).await?;
         let generation = self.repository.create_generation(uuid, provider_id.clone(), model_id.clone()).await?;
 
+        let generation_uuid = generation.uuid;
         let started = Instant::now();
         let request = AiRequest {
             model: Some(model_id.clone()),
@@ -137,7 +138,7 @@ impl AiConversationService {
                         "created_at": assistant_message.created_at,
                     },
                     "generation": {
-                        "uuid": generation.uuid,
+                        "uuid": generation_uuid,
                         "status": "completed",
                         "usage": response.usage,
                         "duration_ms": started.elapsed().as_millis(),
