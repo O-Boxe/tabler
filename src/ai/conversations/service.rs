@@ -48,6 +48,10 @@ impl AiConversationService {
 
     pub async fn delete(&self, context: &RequestContext, uuid: Uuid) -> Result<(), AppError> {
         let model = self.get(context, uuid).await?;
+        self.approval_broker.reject_conversation(uuid).await;
+        if let Ok(active) = self.active_generations.lock() {
+            if let Some(token) = active.get(&uuid) { token.send_replace(true); }
+        }
         self.repository.soft_delete(model).await?;
         Ok(())
     }
