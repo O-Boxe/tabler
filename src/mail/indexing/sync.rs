@@ -197,6 +197,7 @@ impl MailSyncService {
     async fn mark_success(&self, state_uuid: Uuid) -> Result<(), AppError> {
         let state = mail_sync_states::Entity::find_by_id(state_uuid).one(&self.db).await?
             .ok_or_else(|| AppError::Validation("Mail sync state not found.".into()))?;
+        let account_uuid = state.account_uuid;
         let now = Utc::now().fixed_offset();
         let mut active: mail_sync_states::ActiveModel = state.into();
         active.status = Set("idle".into());
@@ -205,7 +206,7 @@ impl MailSyncService {
         active.updated_at = Set(now);
         active.update(&self.db).await?;
 
-        if let Some(account) = mail_accounts::Entity::find_by_id(state.account_uuid).one(&self.db).await? {
+        if let Some(account) = mail_accounts::Entity::find_by_id(account_uuid).one(&self.db).await? {
             let mut account_active: mail_accounts::ActiveModel = account.into();
             account_active.status = Set("connected".into());
             account_active.last_error = Set(None);
