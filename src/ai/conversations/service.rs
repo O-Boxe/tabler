@@ -46,6 +46,11 @@ impl AiConversationService {
         Ok(())
     }
 
+    pub async fn generations(&self, context: &RequestContext, uuid: Uuid, limit: Option<u64>) -> Result<Vec<crate::entities::ai_generations::Model>, AppError> {
+        self.get(context, uuid).await?;
+        Ok(self.repository.list_generations(uuid, limit.unwrap_or(30).clamp(1, 100)).await?)
+    }
+
     pub async fn messages(&self, context: &RequestContext, uuid: Uuid, pagination: MessagePagination) -> Result<Vec<ai_messages::Model>, AppError> {
         self.get(context, uuid).await?;
         let mut messages = self.repository.list_messages(uuid, pagination.before_sequence, pagination.limit.unwrap_or(50).clamp(1, 100)).await?;
