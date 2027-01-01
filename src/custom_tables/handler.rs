@@ -496,7 +496,7 @@ async fn validate_file_field_ownership(
         if value.is_null() {
             continue;
         }
-        if context.portal_table_uuid.is_some() || context.user_session.is_none() {
+        if context.portal_context.is_some() || context.user_session.is_none() {
             return Err(AppError::AccessRestricted);
         }
         let raw = value.as_str().ok_or_else(|| {
