@@ -1,5 +1,6 @@
 use axum::{extract::{Extension, State}, Json};
 use serde::Deserialize;
+use uuid::Uuid;
 use serde_json::Value;
 
 use crate::{context::RequestContext, error::AppError, state::AppState};
@@ -54,5 +55,45 @@ pub async fn delete_api_key(
     State(state): State<AppState>,
 ) -> Result<axum::http::StatusCode, AppError> {
     state.google_gemini_service.delete_api_key().await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateConnectionRequest {
+    pub name: String,
+    pub api_key: String,
+}
+
+pub async fn list_connections(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    Ok(Json(serde_json::json!(state.google_gemini_service.list_connections().await?)))
+}
+
+pub async fn create_connection(
+    State(state): State<AppState>,
+    Json(payload): Json<CreateConnectionRequest>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(state.google_gemini_service.create_connection(&payload.name, &payload.api_key).await?))
+}
+
+pub async fn test_connection_by_uuid(
+    State(state): State<AppState>,
+    axum::extract::Path(uuid): axum::extract::Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    Ok(Json(state.google_gemini_service.test_connection_by_uuid(uuid).await?))
+}
+
+pub async fn set_default_connection(
+    State(state): State<AppState>,
+    axum::extract::Path(uuid): axum::extract::Path<Uuid>,
+) -> Result<axum::http::StatusCode, AppError> {
+    state.google_gemini_service.set_default_connection(uuid).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+pub async fn delete_connection(
+    State(state): State<AppState>,
+    axum::extract::Path(uuid): axum::extract::Path<Uuid>,
+) -> Result<axum::http::StatusCode, AppError> {
+    state.google_gemini_service.delete_connection(uuid).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
