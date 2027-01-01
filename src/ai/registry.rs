@@ -175,11 +175,9 @@ impl AiToolRegistry {
                 &approval.events,
             ).await?;
             if !approved {
-                return Ok(json!({
-                    "success": false,
-                    "status": "rejected",
-                    "message": "L'utilisateur a refusé l'autorisation ou la demande a expiré. Aucune modification n'a été effectuée."
-                }));
+                return Err(AppError::Validation(
+                    "Action refusée ou autorisation expirée. Aucune modification n'a été effectuée.".into()
+                ));
             }
         }
         super::tools::execute(db, context, name, arguments).await
