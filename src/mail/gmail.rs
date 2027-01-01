@@ -544,7 +544,7 @@ impl MailProvider for GmailProvider {
                 let parts = value.splitn(3, '|').collect::<Vec<_>>();
                 let history_id = parts.get(1).copied().unwrap_or_default();
                 let page_token = if parts.first() == Some(&"history-page") { parts.get(2).copied() } else { None };
-                let mut params = vec![("startHistoryId", history_id.to_owned()), ("maxResults", limit.to_string()), ("historyTypes", "messageAdded".into()), ("historyTypes", "labelAdded".into())];
+                let mut params = vec![("startHistoryId", history_id.to_owned()), ("maxResults", limit.to_string()), ("historyTypes", "messageAdded".into()), ("historyTypes", "labelAdded".into()), ("historyTypes", "labelRemoved".into())];
                 if let Some(page) = page_token { params.push(("pageToken", page.to_owned())); }
                 let response = self.get_json("/history", &token, &params).await?;
                 let mut ids = HashSet::new();
