@@ -30,6 +30,7 @@ use crate::{
 #[derive(Clone)]
 pub struct AppState {
     pub mail_service: crate::mail::MailService,
+    pub mail_account_service: crate::mail::MailAccountService,
     pub mail_index_service: crate::mail::indexing::MailIndexService,
     pub mail_search_service: crate::mail::indexing::MailSearchService,
     pub mail_sync_service: crate::mail::indexing::MailSyncService,

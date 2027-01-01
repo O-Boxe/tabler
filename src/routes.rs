@@ -1,6 +1,6 @@
 use axum::middleware;
 use axum::routing::{delete, get, post, put};
-use axum::Router;
+use axum::{extract::State, Json, Router};
 
 use crate::ai::conversations::handler as ai_conversations;
 use crate::auth::handler::{get_session, login, logout, refresh};
