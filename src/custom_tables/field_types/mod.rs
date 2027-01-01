@@ -298,17 +298,48 @@ pub fn parse_transformation_args(input: &str) -> Result<Vec<String>, FieldTypeEr
     let mut current = String::new();
     let mut quote: Option<char> = None;
     let mut escaped = false;
+
     for ch in input.chars() {
-        if escaped { current.push(ch); escaped = false; continue; }
-        if ch == '\\\\' { escaped = true; continue; }
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+
         if let Some(q) = quote {
-            if ch == q { quote = None; } else { current.push(ch); }
-        } else if ch == '"' || ch == '\\'' { quote = Some(ch); }
-        else if ch == '|' { args.push(current.trim().to_string()); current.clear(); }
-        else { current.push(ch); }
+            if ch == q {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+        } else if ch == '|' {
+            args.push(current.trim().to_string());
+            current.clear();
+        } else {
+            current.push(ch);
+        }
     }
-    if quote.is_some() { return Err(FieldTypeError::InvalidProps("unclosed quote in transformation arguments".into())); }
-    if escaped { current.push('\\\\'); }
-    if !input.is_empty() { args.push(current.trim().to_string()); }
+
+    if quote.is_some() {
+        return Err(FieldTypeError::InvalidProps(
+            "unclosed quote in transformation arguments".into(),
+        ));
+    }
+
+    if escaped {
+        current.push('\\');
+    }
+
+    if !input.is_empty() {
+        args.push(current.trim().to_string());
+    }
+
     Ok(args)
 }
