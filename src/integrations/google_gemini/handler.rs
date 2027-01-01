@@ -1,8 +1,8 @@
-use axum::{extract::State, Json};
+use axum::{extract::{Extension, State}, Json};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{error::AppError, state::AppState};
+use crate::{context::RequestContext, error::AppError, state::AppState};
 
 #[derive(Debug, Deserialize)]
 pub struct SaveApiKeyRequest {
@@ -43,9 +43,10 @@ pub async fn test_connection(
 
 pub async fn generate_content(
     State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
-    Ok(Json(state.google_gemini_service.generate_content(payload).await?))
+    Ok(Json(state.google_gemini_service.generate_content(payload, &context).await?))
 }
 
 pub async fn delete_api_key(
