@@ -75,11 +75,7 @@ where
 
             for (output_key, selector) in config {
                 if let Some(path) = selector.as_str() {
-                    let (field_path, transformation) = split_transformation(path)?;
-                    let value = self.resolve_scalar_path(record, field_path, depth, role_filter.clone()).await?;
-                    let value = if let Some(expression) = transformation {
-                        super::transformations::apply(value, expression).map_err(AppError::Validation)?
-                    } else { value };
+                    let value = self.resolve_scalar_path(record, path, depth, role_filter.clone()).await?;
                     output.insert(output_key.clone(), value);
                     continue;
                 }
@@ -211,13 +207,16 @@ where
                 ));
             }
 
-            // Constant bindings are terminal selectors and must be resolved by
-            // ConstantService, never interpreted as custom-table field paths.
+            // Constant bindings are terminal selectors and do not accept field transformations.
             if let Some(identifier) = path.strip_prefix("bind:") {
+                if identifier.contains('>') {
+                    return Err(AppError::Validation("constant bindings do not support field transformations".to_string()));
+                }
                 return self.constants.resolve_binding(identifier).await;
             }
 
-            let (identifier, remainder) = path.split_once('.')
+            let (field_path, transformation) = split_transformation(path)?;
+            let (identifier, remainder) = field_path.split_once('.')
                 .map(|(first, rest)| (first, Some(rest)))
                 .unwrap_or((path, None));
             if identifier.is_empty() || remainder.is_some_and(str::is_empty) {
@@ -232,6 +231,17 @@ where
             let value = record.values.get(&field.normalized_name).cloned().unwrap_or(Value::Null);
 
             let Some(remainder) = remainder else {
+                if let Some(expression) = transformation {
+                    let allowed = super::transformations::definitions_for(&field.r#type);
+                    let method = expression.split_once(':').map(|(name, _)| name).unwrap_or(expression).trim();
+                    if !allowed.iter().any(|item| item.name == method) {
+                        return Err(AppError::Validation(format!(
+                            "transformation '{method}' is not supported for field type '{}'",
+                            field.r#type
+                        )));
+                    }
+                    return super::transformations::apply(value, expression).map_err(AppError::Validation);
+                }
                 return Ok(value);
             };
 
@@ -258,7 +268,8 @@ where
                     let related = self.records.get_record(
                         related_table_uuid, id.to_string(), role_filter.clone()
                     ).await?;
-                    self.resolve_scalar_path(&related, remainder, depth + 1, role_filter).await
+                    let nested_path = if let Some(expression) = transformation { format!("{remainder}>{expression}") } else { remainder.to_string() };
+                    self.resolve_scalar_path(&related, &nested_path, depth + 1, role_filter).await
                 }
                 FieldType::RelationMultiple => {
                     let ids = value.as_array().cloned().unwrap_or_default();
@@ -270,9 +281,8 @@ where
                         let related = self.records.get_record(
                             related_table_uuid, id.to_string(), role_filter.clone()
                         ).await?;
-                        projected.push(
-                            self.resolve_scalar_path(&related, remainder, depth + 1, role_filter.clone()).await?
-                        );
+                        let nested_path = if let Some(expression) = transformation { format!("{remainder}>{expression}") } else { remainder.to_string() };
+                        projected.push(self.resolve_scalar_path(&related, &nested_path, depth + 1, role_filter.clone()).await?);
                     }
                     Ok(Value::Array(projected))
                 }
