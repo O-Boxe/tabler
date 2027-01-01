@@ -303,11 +303,7 @@ impl GoogleGeminiService {
             let mut generation_payload = request_payload.clone();
             generation_payload["contents"] = Value::Array(conversation.clone());
             if tools_enabled {
-                if tools_enabled {
                 generation_payload["tools"] = json!([{ "function_declarations": declarations }]);
-            } else {
-                generation_payload.as_object_mut().map(|object| object.remove("tools"));
-            }
             } else {
                 generation_payload.as_object_mut().map(|object| object.remove("tools"));
             }
@@ -419,7 +415,11 @@ impl GoogleGeminiService {
         for _ in 0..6 {
             let mut generation_payload = request_payload.clone();
             generation_payload["contents"] = Value::Array(conversation.clone());
-            generation_payload["tools"] = json!([{ "function_declarations": declarations }]);
+            if tools_enabled {
+                generation_payload["tools"] = json!([{ "function_declarations": declarations }]);
+            } else {
+                generation_payload.as_object_mut().map(|object| object.remove("tools"));
+            }
             let response = self.http.post(format!("{API_BASE}/models/{requested_model}:streamGenerateContent"))
                 .query(&[("key", key.as_str()), ("alt", "sse")])
                 .json(&generation_payload).send().await
