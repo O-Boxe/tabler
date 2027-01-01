@@ -90,6 +90,9 @@ impl AiConversationService {
             .ok_or_else(|| AppError::Validation("Aucun modèle IA sélectionné pour cette discussion.".into()))?;
         let provider = self.providers.get(&provider_id)
             .ok_or_else(|| AppError::Validation(format!("Fournisseur IA indisponible : {provider_id}")))?;
+        if self.active_generations.lock().await.contains_key(&uuid) {
+            return Err(AppError::Validation("Une génération est déjà en cours dans cette discussion.".into()));
+        }
 
         let (user_message, history_cutoff) = if let Some(target_uuid) = request.regenerate_message_uuid {
             let target = self.repository.find_message(uuid, target_uuid).await?.ok_or_else(|| AppError::Validation("Message à régénérer introuvable.".into()))?;
