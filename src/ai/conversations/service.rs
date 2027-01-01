@@ -149,7 +149,7 @@ impl AiConversationService {
         let generation_uuid = generation.uuid;
         let started = Instant::now();
         let system_instruction = {
-            let citation_rules = "When referring to a Tabler table or record, add an inline citation immediately after its name using exactly [[tabler:table:TABLE_UUID|Table name]] or [[tabler:record:TABLE_UUID:RECORD_ID|Record name]]. Use only UUIDs and record IDs explicitly returned by list_tables, get_table_schema, list_records, or get_record tool results in this conversation. Never guess or invent identifiers. If no verified identifier is available, do not add a citation.";
+            let citation_rules = "When referring to a Tabler table or record, add an inline citation immediately after its name using exactly [[tabler:table:TABLE_UUID|Table name]] or [[tabler:record:TABLE_UUID:RECORD_ID|Record name]]. list_records and get_record return table_uuid at the top level of their result; use that exact table_uuid together with the record numeric id returned in the record data to build every record citation. The table_uuid argument you supplied to a tool call is also authoritative, but prefer the table_uuid echoed in its result. Never use a record id or record UUID alone as the table UUID, and never guess or invent identifiers. Use only identifiers explicitly present in tool arguments or results in this conversation. If both the table UUID and record id are not available, do not add a record citation.";
             let instruction = conversation.system_instruction.clone().unwrap_or(Value::Null);
             let instruction = match instruction {
                 Value::String(mut text) => {
