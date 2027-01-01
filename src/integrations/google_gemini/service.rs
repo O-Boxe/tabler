@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{entities::integration_settings, error::AppError};
+use crate::ai::{provider::AiProvider, registry::AiToolRegistry, types::{AiMessage, AiModel, AiRequest, AiResponse, AiUsage}};
 
 const INTEGRATION_ID: &str = "google-gemini";
 const API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
@@ -243,6 +244,7 @@ impl GoogleGeminiService {
         &self,
         payload: Value,
         context: &crate::context::RequestContext,
+        tools: &AiToolRegistry,
     ) -> Result<Value, AppError> {
         if !payload.get("contents").map(Value::is_array).unwrap_or(false) {
             return Err(AppError::Validation(
@@ -278,7 +280,7 @@ impl GoogleGeminiService {
 
         // Give Gemini the tools available in this request. The backend remains the
         // only component allowed to execute them.
-        let declarations = crate::ai::tools::gemini_function_declarations();
+        let declarations = tools.gemini_declarations();
         let max_tool_rounds = 6;
 
         for _ in 0..max_tool_rounds {
@@ -320,7 +322,7 @@ impl GoogleGeminiService {
             for call in calls {
                 let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
                 let arguments = call.get("args").cloned().unwrap_or_else(|| json!({}));
-                let tool_result = match crate::ai::tools::execute(&self.db, context, name, &arguments).await {
+                let tool_result = match tools.execute(&self.db, context, name, &arguments).await {
                     Ok(result) => json!({ "result": result }),
                     Err(error) => json!({ "error": error.to_string() }),
                 };
@@ -366,4 +368,93 @@ fn provider_message(body: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or("Google Gemini API returned an error")
         .to_string()
+}
+
+#[async_trait::async_trait]
+impl AiProvider for GoogleGeminiService {
+    fn id(&self) -> &'static str { INTEGRATION_ID }
+
+    async fn config(&self) -> Result<Value, AppError> {
+        GoogleGeminiService::config(self).await
+    }
+
+    async fn save_credentials(&self, credentials: Value) -> Result<Value, AppError> {
+        let api_key = credentials.get("api_key").and_then(Value::as_str).unwrap_or_default();
+        self.save_api_key(api_key).await
+    }
+
+    async fn delete_credentials(&self) -> Result<(), AppError> {
+        self.delete_api_key().await
+    }
+
+    async fn list_models(&self) -> Result<Vec<AiModel>, AppError> {
+        Ok(GoogleGeminiService::list_models(self).await?.into_iter().map(|model| AiModel {
+            id: model.name,
+            name: model.display_name,
+            description: model.description,
+            input_token_limit: model.input_token_limit,
+            output_token_limit: model.output_token_limit,
+            capabilities: vec!["text".into(), "tools".into()],
+        }).collect())
+    }
+
+    async fn test_connection(&self) -> Result<Value, AppError> {
+        GoogleGeminiService::test_connection(self).await
+    }
+
+    async fn generate(
+        &self,
+        request: AiRequest,
+        context: &crate::context::RequestContext,
+        tools: &AiToolRegistry,
+    ) -> Result<AiResponse, AppError> {
+        let contents = request.messages.into_iter().map(|message| {
+            let role = if message.role == "assistant" { "model" } else { message.role.as_str() };
+            let parts = match message.content {
+                Value::String(text) => json!([{ "text": text }]),
+                Value::Array(parts) => Value::Array(parts),
+                other => json!([{ "text": other.to_string() }]),
+            };
+            json!({ "role": role, "parts": parts })
+        }).collect::<Vec<_>>();
+
+        let mut payload = json!({ "contents": contents });
+        if let Some(model) = request.model {
+            payload["model"] = Value::String(model);
+        }
+        if let Some(instruction) = request.system_instruction {
+            payload["systemInstruction"] = instruction;
+        }
+        if let Some(config) = request.generation_config {
+            payload["generationConfig"] = config;
+        }
+        if let Value::Object(options) = request.provider_options {
+            for (key, value) in options {
+                payload[key] = value;
+            }
+        }
+
+        let raw = self.generate_content(payload, context, tools).await?;
+        let candidate = raw.pointer("/candidates/0").cloned().unwrap_or(Value::Null);
+        let content = candidate.get("content").cloned().unwrap_or(Value::Null);
+        let parts = content.get("parts").cloned().unwrap_or_else(|| json!([]));
+        let usage = raw.get("usageMetadata").map(|metadata| AiUsage {
+            input_tokens: metadata.get("promptTokenCount").and_then(Value::as_u64),
+            output_tokens: metadata.get("candidatesTokenCount").and_then(Value::as_u64),
+            total_tokens: metadata.get("totalTokenCount").and_then(Value::as_u64),
+        });
+        let messages = if content.is_object() {
+            vec![AiMessage { role: "assistant".into(), content: parts }]
+        } else {
+            Vec::new()
+        };
+
+        Ok(AiResponse {
+            messages,
+            model: raw.get("modelVersion").and_then(Value::as_str).map(str::to_string),
+            finish_reason: candidate.get("finishReason").and_then(Value::as_str).map(str::to_string),
+            usage,
+            provider_response: raw,
+        })
+    }
 }
