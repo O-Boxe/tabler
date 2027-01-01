@@ -112,7 +112,7 @@ impl MailSearchService {
         }
 
         let mut rows = statement
-            .order_by_expr(Expr::cust("COALESCE(received_at, created_at)"), Order::Desc)
+            .order_by(Expr::cust("COALESCE(received_at, created_at)"), Order::Desc)
             .order_by_desc(mail_messages::Column::Uuid)
             .limit((limit + 1) as u64)
             .all(&self.db)

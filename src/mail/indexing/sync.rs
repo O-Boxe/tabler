@@ -10,7 +10,7 @@ use crate::{
     context::RequestContext,
     entities::{mail_accounts, mail_sync_states},
     error::AppError,
-    mail::{indexing::MailIndexService, provider::MailProviderRegistry, types::MailAccountRef},
+    mail::{indexing::MailIndexService, types::MailAccountRef, MailProviderRegistry},
 };
 
 #[derive(Debug, Clone)]
@@ -85,7 +85,7 @@ impl MailSyncService {
         page_size: u16,
         max_pages: u32,
     ) -> Result<MailSyncReport, AppError> {
-        let mut state = mail_sync_states::Entity::find_by_id(state_uuid)
+        let state = mail_sync_states::Entity::find_by_id(state_uuid)
             .one(&self.db).await?
             .ok_or_else(|| AppError::Validation("Mail sync state disappeared.".into()))?;
         let mut cursor = state.cursor.clone();
@@ -124,7 +124,6 @@ impl MailSyncService {
             report.next_cursor = cursor.clone();
 
             if !batch.has_more { break; }
-            state.cursor = cursor.clone();
         }
 
         self.mark_success(state_uuid).await?;
@@ -182,8 +181,11 @@ impl MailSyncService {
         let state = mail_sync_states::Entity::find_by_id(state_uuid).one(&self.db).await?
             .ok_or_else(|| AppError::Validation("Mail sync state not found.".into()))?;
         let mut active: mail_sync_states::ActiveModel = state.into();
+        let now = Utc::now().fixed_offset();
         active.cursor = Set(Some(cursor.to_owned()));
-        active.updated_at = Set(Utc::now().fixed_offset());
+        // Refresh the lease while a long-running synchronization is progressing.
+        active.last_started_at = Set(Some(now));
+        active.updated_at = Set(now);
         active.update(&self.db).await?;
         Ok(())
     }
