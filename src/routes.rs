@@ -78,6 +78,7 @@ pub fn create_routes(state: AppState) -> Router<AppState> {
         .route("/mail/accounts/{account_uuid}/drafts/{draft_uuid}", get(crate::mail::accounts_handler::get_account_draft).put(crate::mail::accounts_handler::update_account_draft).delete(crate::mail::accounts_handler::delete_account_draft))
         .route("/mail/accounts/{account_uuid}/drafts/{draft_uuid}/send", post(crate::mail::accounts_handler::send_account_draft))
         .route("/mail/accounts/{uuid}/messages/{message_id}", get(crate::mail::accounts_handler::get_account_message))
+        .route("/mail/accounts/{uuid}/threads/{thread_id}", get(crate::mail::accounts_handler::get_account_thread))
         .route("/mail/accounts/{uuid}/messages/{message_id}/read", put(crate::mail::accounts_handler::set_account_message_read))
         .route("/mail/accounts/{uuid}/messages/{message_id}/starred", put(crate::mail::accounts_handler::set_account_message_starred))
         .route("/mail/accounts/{uuid}/messages/{message_id}/move", post(crate::mail::accounts_handler::move_account_message))
