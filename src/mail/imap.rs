@@ -336,7 +336,8 @@ impl MailProvider for ImapProvider {
             return Ok(MailProviderSyncBatch { messages: Vec::new(), next_cursor: None, has_more: false });
         };
         let page_size = std::env::var("TABLER_IMAP_BATCH_SIZE").ok()
-            .and_then(|value| value.parse::<usize>().ok()).unwrap_or(400).clamp(100, 1000);
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or_else(|| usize::from(limit.max(100)).saturating_mul(4)).clamp(100, 1000);
         let has_more_in_folder = uids.len() > page_size;
         let selected = uids.into_iter().take(page_size).collect::<Vec<_>>();
         let chunk_size = 25usize;
