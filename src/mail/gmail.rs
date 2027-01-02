@@ -732,7 +732,7 @@ impl MailProvider for GmailProvider {
                         } else {
                             Some(format!("history|{current_history}"))
                         };
-                        return self.fetch_message_batch(ids, next_cursor, next_page.is_some(), &token).await;
+                        return self.fetch_message_batch(account.uuid, ids, next_cursor, next_page.is_some(), &token).await;
                     }
                     Err(error) => return Err(error),
                 };
@@ -779,7 +779,7 @@ impl MailProvider for GmailProvider {
                 } else {
                     Some(format!("history|{history_id}"))
                 };
-                self.fetch_message_batch(ids, next_cursor, next_page.is_some(), &token).await
+                self.fetch_message_batch(account.uuid, ids, next_cursor, next_page.is_some(), &token).await
             }
         }
     }
