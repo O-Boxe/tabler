@@ -31,7 +31,7 @@ pub async fn execute(
         "list_records" | "get_record" | "create_record" | "update_record" | "delete_record" => {
             records::execute(db, context, name, arguments).await
         }
-        "list_email_accounts" | "list_email_folders" | "search_emails" | "get_email" | "send_email" | "reply_email" => {
+        "list_email_accounts" | "list_email_folders" | "search_emails" | "get_email" | "list_email_drafts" | "save_email_draft" | "send_email" | "reply_email" => {
             let mail = mail.ok_or(AppError::AccessRestricted)?;
             emails::execute(mail, context, name, arguments).await
         }
