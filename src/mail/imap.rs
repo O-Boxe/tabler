@@ -2,7 +2,7 @@
 use std::net::TcpStream;
 
 use async_trait::async_trait;
-use chrono::{DateTime, FixedOffset};
+use chrono::DateTime;
 use futures_util::{stream, StreamExt, TryStreamExt};
 use mailparse::{MailAddr, MailHeaderMap, ParsedMail};
 use native_tls::TlsConnector;
@@ -277,6 +277,25 @@ impl MailProvider for ImapProvider {
             body_text: message.body_text, body_html: message.body_html,
             headers: Some(message.headers), attachments,
         })
+    }
+
+    async fn estimated_message_count(&self, account: &MailAccountRef, context: &RequestContext) -> Result<Option<u64>, AppError> {
+        let config = self.config(account, context).await?;
+        tokio::task::spawn_blocking(move || {
+            let mut session = Self::connect(&config).map_err(Self::provider_error)?;
+            let folders = session.list(None, Some("*")).map_err(Self::provider_error)?;
+            let names = folders.iter()
+                .filter(|mailbox| !format!("{:?}", mailbox.attributes()).contains("NoSelect"))
+                .map(|mailbox| mailbox.name().to_owned())
+                .collect::<Vec<_>>();
+            let mut total = 0_u64;
+            for name in names {
+                let mailbox = session.select(&name).map_err(Self::provider_error)?;
+                total = total.saturating_add(u64::from(mailbox.exists));
+            }
+            let _ = session.logout();
+            Ok(Some(total))
+        }).await.map_err(Self::provider_error)?
     }
 
     async fn fetch_sync_batch(&self, account: &MailAccountRef, cursor: Option<&str>, limit: u16, context: &RequestContext) -> Result<MailProviderSyncBatch, AppError> {
