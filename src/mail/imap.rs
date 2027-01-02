@@ -273,19 +273,24 @@ impl MailProvider for ImapProvider {
 
     async fn fetch_sync_batch(&self, account: &MailAccountRef, cursor: Option<&str>, limit: u16, context: &RequestContext) -> Result<MailProviderSyncBatch, AppError> {
         let config = self.config(account, context).await?;
-        let (folder_index, last_uid) = cursor.and_then(|value| value.strip_prefix("imap:"))
-            .and_then(|value| value.split_once(':'))
-            .and_then(|(folder, uid)| Some((folder.parse::<usize>().ok()?, uid.parse::<u32>().ok()?)))
-            .unwrap_or((0, 0));
+        let mut cursor_state = cursor
+            .and_then(|value| value.strip_prefix("imapv1:"))
+            .and_then(|value| base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, value).ok())
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .unwrap_or_else(|| json!({ "folder_index": 0, "uids": {} }));
+        let mut folder_index = cursor_state.get("folder_index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let mut folder_uids = cursor_state.get("uids").and_then(Value::as_object).cloned().unwrap_or_default();
         let config_for_discovery = config.clone();
         let (folders, selected_folder, uids) = tokio::task::spawn_blocking(move || {
             let mut session = Self::connect(&config_for_discovery).map_err(Self::provider_error)?;
             let folders = Self::folders(&config_for_discovery).map_err(Self::provider_error)?;
-            let Some(folder) = folders.get(folder_index).cloned() else {
+            if folders.is_empty() {
                 let _ = session.logout();
                 return Ok((folders, None, Vec::new()));
-            };
+            }
+            let folder = folders.get(folder_index).cloned().unwrap_or_else(|| folders[0].clone());
             session.select(&folder).map_err(Self::provider_error)?;
+            let last_uid = folder_uids.get(&folder).and_then(Value::as_u64).unwrap_or(0) as u32;
             let found = session.uid_search("ALL").map_err(Self::provider_error)?;
             let uids = found.into_iter().filter(|uid| *uid > last_uid).collect::<Vec<_>>();
             let _ = session.logout();
@@ -295,6 +300,7 @@ impl MailProvider for ImapProvider {
         let Some(folder) = selected_folder else {
             return Ok(MailProviderSyncBatch { messages: Vec::new(), next_cursor: None, has_more: false });
         };
+        let last_uid = folder_uids.get(&folder).and_then(Value::as_u64).unwrap_or(0) as u32;
         let page_size = usize::from(limit.max(100)).saturating_mul(8).min(1600);
         let has_more_in_folder = uids.len() > page_size;
         let selected = uids.into_iter().take(page_size).collect::<Vec<_>>();
@@ -318,14 +324,24 @@ impl MailProvider for ImapProvider {
         .into_iter().flatten().collect::<Vec<_>>();
         messages.sort_by(|a, b| a.provider_message_id.cmp(&b.provider_message_id));
 
-        let next_cursor = if has_more_in_folder {
-            selected.last().map(|uid| format!("imap:{folder_index}:{uid}"))
-        } else if folder_index + 1 < folders.len() {
-            Some(format!("imap:{}:0", folder_index + 1))
-        } else {
-            None
-        };
-        let has_more = next_cursor.is_some();
+        if let Some(last) = selected.last() {
+            folder_uids.insert(folder.clone(), json!(*last));
+        }
+        if !has_more_in_folder {
+            if folder_index + 1 < folders.len() {
+                folder_index += 1;
+            } else {
+                // A completed full pass is stored at folder zero. The next manual
+                // sync starts there and only fetches UIDs newer than the saved ones.
+                folder_index = 0;
+            }
+        }
+        cursor_state = json!({ "folder_index": folder_index, "uids": folder_uids });
+        let encoded = serde_json::to_vec(&cursor_state)
+            .map(|bytes| base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes))
+            .map_err(Self::provider_error)?;
+        let next_cursor = Some(format!("imapv1:{encoded}"));
+        let has_more = has_more_in_folder || (folder_index != 0);
         Ok(MailProviderSyncBatch { messages, next_cursor, has_more })
     }
 
