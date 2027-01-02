@@ -686,6 +686,7 @@ impl MailProvider for GmailProvider {
             message_id,
             thread_id: response.get("threadId").and_then(Value::as_str).map(str::to_owned),
             accepted: true,
+            saved_to_sent: true,
         })
     }
 
