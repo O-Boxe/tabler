@@ -555,8 +555,7 @@ impl MailProvider for GmailProvider {
             .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_owned)).collect::<Vec<_>>();
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let raw = self.get_raw(&id, &token).await?;
+            let raw = self.get_raw_limited(account.uuid, &id, &token).await?;
             let normalized = Self::normalize(&raw)?;
             let message = Self::to_message(normalized);
             items.push(message.summary);
@@ -597,8 +596,9 @@ impl MailProvider for GmailProvider {
             .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_owned))
             .collect::<Vec<_>>();
 
-        let mut items = Vec::with_capacity(ids.len());
-        for id in ids {
+        let has_attachments_filter = query.has_attachments == Some(true);
+        let items = stream::iter(ids.into_iter().map(|id| async move {
+            self.schedule_quota(account.uuid, 20).await;
             let metadata = self.get_json(
                 &format!("/messages/{}", Self::path_component(&id)),
                 &token,
@@ -610,11 +610,14 @@ impl MailProvider for GmailProvider {
             let mut summary = Self::to_message(Self::normalize(&metadata)?).summary;
             // Metadata format intentionally omits MIME parts. Preserve a known
             // positive attachment filter rather than reporting a false negative.
-            if query.has_attachments == Some(true) {
+            if has_attachments_filter {
                 summary.has_attachments = true;
             }
-            items.push(summary);
-        }
+            Ok::<_, AppError>(summary)
+        }))
+        .buffer_unordered(8)
+        .try_collect::<Vec<_>>()
+        .await?;
 
         Ok(Some(MailMessagePage {
             items,
@@ -625,7 +628,7 @@ impl MailProvider for GmailProvider {
 
     async fn get_message(&self, account: &MailAccountRef, message_id: &str, context: &RequestContext) -> Result<MailMessage, AppError> {
         let token = self.access_token(account, context).await?;
-        let raw = self.get_raw(message_id, &token).await?;
+        let raw = self.get_raw_limited(account.uuid, message_id, &token).await?;
         Ok(Self::to_message(Self::normalize(&raw)?))
     }
 
@@ -645,7 +648,7 @@ impl MailProvider for GmailProvider {
         let token = self.access_token(account, context).await?;
         let mut reply_headers = None;
         if let Some(original_id) = request.reply_to_message_id.as_deref() {
-            let original = self.get_raw(original_id, &token).await?;
+            let original = self.get_raw_limited(account.uuid, original_id, &token).await?;
             let headers = original.get("payload").and_then(|p| p.get("headers")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
             let original_message_id = Self::header(headers, "Message-ID").ok_or_else(|| AppError::Validation("Original message has no Message-ID header.".into()))?.to_owned();
             let references = Self::header(headers, "References").unwrap_or(&original_message_id).to_owned();
