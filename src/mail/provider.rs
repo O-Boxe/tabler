@@ -114,6 +114,11 @@ pub trait MailProvider: Send + Sync {
         Err(AppError::Integration("This mail provider does not implement incremental synchronization.".into()))
     }
 
+    /// Approximate number of messages currently present in the account, when available.
+    async fn estimated_message_count(&self, _account: &MailAccountRef, _context: &RequestContext) -> Result<Option<u64>, AppError> {
+        Ok(None)
+    }
+
     /// Provider-specific cursor for delta queries / IMAP UID tracking.
     async fn sync_cursor(
         &self,
