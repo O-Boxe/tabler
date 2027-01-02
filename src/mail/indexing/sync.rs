@@ -35,6 +35,8 @@ pub struct MailSyncStatus {
     pub account_uuid: Uuid,
     pub status: String,
     pub processed_count: u64,
+    pub metadata_processed_count: u64,
+    pub content_processed_count: u64,
     pub page_count: u64,
     pub estimated_total: Option<u64>,
     pub current_phase: String,
@@ -51,6 +53,8 @@ impl From<mail_sync_states::Model> for MailSyncStatus {
             account_uuid: state.account_uuid,
             status: state.status,
             processed_count: u64::try_from(state.processed_count).unwrap_or(0),
+            metadata_processed_count: u64::try_from(state.metadata_processed_count).unwrap_or(0),
+            content_processed_count: u64::try_from(state.content_processed_count).unwrap_or(0),
             page_count: u64::try_from(state.page_count).unwrap_or(0),
             estimated_total: state.estimated_total.and_then(|value| u64::try_from(value).ok()),
             current_phase: state.current_phase,
@@ -191,6 +195,8 @@ impl MailSyncService {
                 account_uuid,
                 status: "idle".into(),
                 processed_count: 0,
+                metadata_processed_count: 0,
+                content_processed_count: 0,
                 page_count: 0,
                 estimated_total: None,
                 current_phase: "idle".into(),
@@ -247,7 +253,8 @@ impl MailSyncService {
             has_more: false, next_cursor: cursor.clone(),
         };
 
-        self.update_phase(state_uuid, "indexing").await?;
+        self.update_phase(state_uuid, "metadata").await?;
+        let mut metadata_processed = 0_u64;
         loop {
             let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 20, context).await?;
             let mut indexed = 0_u64;
@@ -271,13 +278,32 @@ impl MailSyncService {
 
             report.pages = report.pages.saturating_add(1);
             report.indexed += indexed;
+            metadata_processed = metadata_processed.saturating_add(indexed);
             report.inserted += inserted;
             report.updated += updated;
             report.has_more = batch.has_more;
             report.next_cursor = cursor.clone();
 
             self.save_progress(state_uuid, cursor.as_deref(), report.indexed, u64::from(report.pages)).await?;
+            self.save_phase_counts(state_uuid, "metadata", metadata_processed, 0).await?;
             if !batch.has_more { break; }
+        }
+
+        // Once every message is discoverable/searchable, progressively fetch its
+        // body in small batches. The UI can already use hybrid provider search.
+        self.update_phase(state_uuid, "content").await?;
+        let mut content_processed = 0_u64;
+        loop {
+            let ids = self.index.pending_content_ids(account_uuid, 10).await?;
+            if ids.is_empty() { break; }
+            let messages = provider.fetch_message_content(account, &ids, context).await?;
+            if messages.is_empty() { break; }
+            let fetched = messages.len() as u64;
+            for message in messages {
+                self.index.index_message(account_uuid, message).await?;
+            }
+            content_processed = content_processed.saturating_add(fetched);
+            self.save_phase_counts(state_uuid, "content", metadata_processed, content_processed).await?;
         }
 
         self.mark_success(state_uuid).await?;
@@ -300,7 +326,7 @@ impl MailSyncService {
                 cursor: Set(None), history_cursor: Set(None), uid_validity: Set(None),
                 uid_next: Set(None), status: Set("idle".into()), last_started_at: Set(None),
                 last_ping_at: Set(None), last_success_at: Set(None), last_error: Set(None),
-                processed_count: Set(0), page_count: Set(0), estimated_total: Set(estimated_total.and_then(|v| i64::try_from(v).ok())), current_phase: Set("queued".into()), updated_at: Set(now),
+                processed_count: Set(0), metadata_processed_count: Set(0), content_processed_count: Set(0), page_count: Set(0), estimated_total: Set(estimated_total.and_then(|v| i64::try_from(v).ok())), current_phase: Set("queued".into()), updated_at: Set(now),
             };
             match active.insert(&self.db).await {
                 Ok(_) => uuid,
@@ -319,6 +345,8 @@ impl MailSyncService {
             .col_expr(mail_sync_states::Column::LastStartedAt, Expr::value(Some(now)))
             .col_expr(mail_sync_states::Column::LastPingAt, Expr::value(Some(now)))
             .col_expr(mail_sync_states::Column::ProcessedCount, Expr::value(0_i64))
+            .col_expr(mail_sync_states::Column::MetadataProcessedCount, Expr::value(0_i64))
+            .col_expr(mail_sync_states::Column::ContentProcessedCount, Expr::value(0_i64))
             .col_expr(mail_sync_states::Column::EstimatedTotal, Expr::value(estimated_total.and_then(|v| i64::try_from(v).ok())))
             .col_expr(mail_sync_states::Column::CurrentPhase, Expr::value("queued"))
             .col_expr(mail_sync_states::Column::PageCount, Expr::value(0_i64))
@@ -341,6 +369,26 @@ impl MailSyncService {
         let now = Utc::now().fixed_offset();
         mail_sync_states::Entity::update_many()
             .col_expr(mail_sync_states::Column::CurrentPhase, Expr::value(phase.to_owned()))
+            .col_expr(mail_sync_states::Column::LastPingAt, Expr::value(Some(now)))
+            .col_expr(mail_sync_states::Column::UpdatedAt, Expr::value(now))
+            .filter(mail_sync_states::Column::Uuid.eq(state_uuid))
+            .filter(mail_sync_states::Column::Status.eq("syncing"))
+            .exec(&self.db).await?;
+        Ok(())
+    }
+
+    async fn save_phase_counts(
+        &self,
+        state_uuid: Uuid,
+        phase: &str,
+        metadata_count: u64,
+        content_count: u64,
+    ) -> Result<(), AppError> {
+        let now = Utc::now().fixed_offset();
+        mail_sync_states::Entity::update_many()
+            .col_expr(mail_sync_states::Column::CurrentPhase, Expr::value(phase.to_owned()))
+            .col_expr(mail_sync_states::Column::MetadataProcessedCount, Expr::value(i64::try_from(metadata_count).unwrap_or(i64::MAX)))
+            .col_expr(mail_sync_states::Column::ContentProcessedCount, Expr::value(i64::try_from(content_count).unwrap_or(i64::MAX)))
             .col_expr(mail_sync_states::Column::LastPingAt, Expr::value(Some(now)))
             .col_expr(mail_sync_states::Column::UpdatedAt, Expr::value(now))
             .filter(mail_sync_states::Column::Uuid.eq(state_uuid))
