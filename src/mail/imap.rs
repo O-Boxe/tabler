@@ -281,6 +281,8 @@ impl MailProvider for ImapProvider {
         let mut folder_index = cursor_state.get("folder_index").and_then(Value::as_u64).unwrap_or(0) as usize;
         let mut folder_uids = cursor_state.get("uids").and_then(Value::as_object).cloned().unwrap_or_default();
         let config_for_discovery = config.clone();
+        let discovery_folder_index = folder_index;
+        let discovery_folder_uids = folder_uids.clone();
         let (folders, selected_folder, uids) = tokio::task::spawn_blocking(move || {
             let mut session = Self::connect(&config_for_discovery).map_err(Self::provider_error)?;
             let folders = Self::folders(&config_for_discovery).map_err(Self::provider_error)?;
@@ -288,9 +290,9 @@ impl MailProvider for ImapProvider {
                 let _ = session.logout();
                 return Ok((folders, None, Vec::new()));
             }
-            let folder = folders.get(folder_index).cloned().unwrap_or_else(|| folders[0].clone());
+            let folder = folders.get(discovery_folder_index).cloned().unwrap_or_else(|| folders[0].clone());
             session.select(&folder).map_err(Self::provider_error)?;
-            let last_uid = folder_uids.get(&folder).and_then(Value::as_u64).unwrap_or(0) as u32;
+            let last_uid = discovery_folder_uids.get(&folder).and_then(Value::as_u64).unwrap_or(0) as u32;
             let found = session.uid_search("ALL").map_err(Self::provider_error)?;
             let uids = found.into_iter().filter(|uid| *uid > last_uid).collect::<Vec<_>>();
             let _ = session.logout();
@@ -300,7 +302,6 @@ impl MailProvider for ImapProvider {
         let Some(folder) = selected_folder else {
             return Ok(MailProviderSyncBatch { messages: Vec::new(), next_cursor: None, has_more: false });
         };
-        let last_uid = folder_uids.get(&folder).and_then(Value::as_u64).unwrap_or(0) as u32;
         let page_size = usize::from(limit.max(100)).saturating_mul(8).min(1600);
         let has_more_in_folder = uids.len() > page_size;
         let selected = uids.into_iter().take(page_size).collect::<Vec<_>>();
