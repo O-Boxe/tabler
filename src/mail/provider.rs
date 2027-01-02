@@ -12,6 +12,14 @@ use super::types::{
 
 /// One provider-neutral page returned by an adapter during synchronization.
 #[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailIndexStrategy {
+    /// Store message metadata and content locally for provider-independent search.
+    Full,
+    /// Delegate listing and search to the provider; only cache explicitly opened messages.
+    Native,
+}
+
 pub struct MailProviderSyncBatch {
     pub messages: Vec<NormalizedMailMessage>,
     pub next_cursor: Option<String>,
@@ -23,6 +31,10 @@ pub trait MailProvider: Send + Sync {
     fn info(&self) -> MailProviderInfo;
 
     /// Reports the operations actually supported by this account/provider combination.
+    fn index_strategy(&self) -> MailIndexStrategy {
+        MailIndexStrategy::Full
+    }
+
     fn capabilities(&self) -> MailCapabilities {
         self.info().capabilities
     }
