@@ -283,6 +283,15 @@ impl MailProvider for OutlookProvider {
             }
             match page["@odata.nextLink"].as_str() { Some(next) => url = next.to_owned(), None => break }
         }
+        result.sort_by_key(|folder| match folder.name.to_ascii_lowercase().as_str() {
+            "inbox" => 0,
+            "sent items" => 1,
+            "drafts" => 2,
+            "deleted items" => 3,
+            "junk email" => 4,
+            "archive" => 5,
+            _ => 10,
+        });
         Ok(result)
     }
 
