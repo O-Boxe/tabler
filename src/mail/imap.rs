@@ -307,7 +307,8 @@ impl MailProvider for ImapProvider {
             session.select(&folder).map_err(Self::provider_error)?;
             let last_uid = discovery_folder_uids.get(&folder).and_then(Value::as_u64).unwrap_or(0) as u32;
             let found = session.uid_search("ALL").map_err(Self::provider_error)?;
-            let uids = found.into_iter().filter(|uid| *uid > last_uid).collect::<Vec<_>>();
+            let mut uids = found.into_iter().filter(|uid| *uid > last_uid).collect::<Vec<_>>();
+            uids.sort_unstable();
             let _ = session.logout();
             Ok((folders, Some(folder), uids))
         }).await.map_err(Self::provider_error)??;
