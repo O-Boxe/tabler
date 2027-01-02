@@ -537,7 +537,7 @@ impl MailProvider for ImapProvider {
             let mut session = Self::connect(&config).map_err(AppError::Integration)?;
             session.select(&folder).map_err(|error| AppError::Integration(format!("Could not select IMAP folder {folder}: {error}")))?;
             let operation = if is_read { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
-            session.uid_store(uid.to_string(), operation, vec![imap::types::Flag::Seen])
+            session.uid_store(uid.to_string(), format!("{operation} (\\Seen)"))
                 .map_err(|error| AppError::Integration(format!("Could not update IMAP read flag: {error}")))?;
             let _ = session.logout();
             Ok(())
@@ -551,7 +551,7 @@ impl MailProvider for ImapProvider {
             let mut session = Self::connect(&config).map_err(AppError::Integration)?;
             session.select(&folder).map_err(|error| AppError::Integration(format!("Could not select IMAP folder {folder}: {error}")))?;
             let operation = if is_starred { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
-            session.uid_store(uid.to_string(), operation, vec![imap::types::Flag::Flagged])
+            session.uid_store(uid.to_string(), format!("{operation} (\\Flagged)"))
                 .map_err(|error| AppError::Integration(format!("Could not update IMAP starred flag: {error}")))?;
             let _ = session.logout();
             Ok(())
