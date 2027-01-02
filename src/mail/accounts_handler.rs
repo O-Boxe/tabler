@@ -118,6 +118,9 @@ pub async fn get_sync_status(
 struct HybridSearchCursor {
     local_next: Option<String>,
     provider_next: Option<String>,
+    local_done: bool,
+    provider_done: bool,
+    emitted_ids: Vec<String>,
     buffered: Vec<MailMessageSummary>,
 }
 
@@ -171,7 +174,7 @@ pub async fn list_account_messages(
     // Refill each source only when its previous page has been consumed. Each
     // fetched page is buffered in the composite cursor if the other source sorts
     // ahead of it, so pagination never skips remote or local messages.
-    let local_page = if cursor.buffered.len() < limit && cursor.local_next.as_ref().is_some_or(true) {
+    let local_page = if cursor.buffered.len() < limit && !cursor.local_done {
         let mut local_query = query.clone();
         local_query.limit = Some(limit as u16);
         local_query.page_token = cursor.local_next.take();
@@ -179,34 +182,38 @@ pub async fn list_account_messages(
     } else { None };
 
     if let Some(page) = local_page {
+        cursor.local_done = page.next_page_token.is_none();
         cursor.local_next = page.next_page_token;
         cursor.buffered.extend(page.items);
     }
 
-    if use_provider_search && cursor.buffered.len() < limit && cursor.provider_next.as_ref().is_some_or(true) {
+    if use_provider_search && cursor.buffered.len() < limit && !cursor.provider_done {
         let mut provider_query = query.clone();
         provider_query.limit = Some(limit as u16);
         provider_query.page_token = cursor.provider_next.take().map(|token| token.strip_prefix("gmail:").unwrap_or(&token).to_owned());
         if let Some(page) = state.mail_service.search_provider(&account_ref, provider_query, &context).await? {
+            cursor.provider_done = page.next_page_token.is_none();
             cursor.provider_next = page.next_page_token;
             cursor.buffered.extend(page.items);
         } else {
             cursor.provider_next = None;
+            cursor.provider_done = true;
         }
     }
 
     // A native provider may be unavailable; local results remain usable.
-    let mut seen = HashSet::new();
+    let mut seen = cursor.emitted_ids.iter().cloned().collect::<HashSet<_>>();
     cursor.buffered.retain(|item| seen.insert(item.id.clone()));
     cursor.buffered.sort_by(|a, b| {
         message_sort_timestamp(b).cmp(&message_sort_timestamp(a))
             .then_with(|| b.id.cmp(&a.id))
     });
 
-    let has_more = cursor.buffered.len() > limit
-        || cursor.local_next.is_some()
-        || (use_provider_search && cursor.provider_next.is_some());
     let items = cursor.buffered.drain(..cursor.buffered.len().min(limit)).collect::<Vec<_>>();
+    cursor.emitted_ids.extend(items.iter().map(|item| item.id.clone()));
+    let has_more = !cursor.buffered.is_empty()
+        || !cursor.local_done
+        || (use_provider_search && !cursor.provider_done);
     let next_page_token = if has_more {
         Some(encode_hybrid_cursor(&cursor)?)
     } else { None };
