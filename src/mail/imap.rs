@@ -185,6 +185,7 @@ impl ImapProvider {
             let flags = format!("{:?}", item.flags());
             messages.push(Self::normalize(body, folder, uid, &flags)?);
         }
+        drop(fetched);
         let _ = session.logout();
         Ok(messages)
     }
