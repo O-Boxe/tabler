@@ -469,8 +469,45 @@ impl MailProvider for ImapProvider {
                 .port(port).credentials(credentials).build(),
             _ => return Err(AppError::Validation("SMTP security must be 'starttls', 'tls' or 'none'.".into())),
         };
+        // Keep the exact MIME payload so the successfully sent message can also
+        // be appended to the server's Sent folder over IMAP.
+        let sent_mime = message.formatted();
         transport.send(message).await
             .map_err(|error| AppError::Integration(format!("SMTP delivery failed: {error}")))?;
+
+        let append_config = config.clone();
+        let append_result = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let mut session = Self::connect(&append_config)?;
+            let folders = session.list(None, Some("*"))
+                .map_err(|error| format!("Could not list IMAP folders: {error}"))?;
+            let sent_folder = folders.iter()
+                .map(|mailbox| mailbox.name().to_owned())
+                .find(|name| {
+                    let normalized = name.to_ascii_lowercase().replace('_', " ");
+                    normalized == "sent"
+                        || normalized == "sent items"
+                        || normalized == "sent messages"
+                        || normalized.ends_with(".sent")
+                        || normalized.ends_with("/sent")
+                })
+                .unwrap_or_else(|| "Sent".to_owned());
+            let exists = folders.iter().any(|mailbox| mailbox.name() == sent_folder);
+            drop(folders);
+            if !exists {
+                session.create(&sent_folder)
+                    .map_err(|error| format!("Could not create IMAP Sent folder: {error}"))?;
+            }
+            session.append(&sent_folder, &sent_mime).finish()
+                .map_err(|error| format!("SMTP succeeded but saving to IMAP Sent failed: {error}"))?;
+            let _ = session.logout();
+            Ok(())
+        }).await.map_err(|error| format!("IMAP Sent task failed: {error}"))?;
+        if let Err(error) = append_result {
+            // SMTP already accepted the message. Do not report a send failure,
+            // otherwise callers may retry and send a duplicate.
+            eprintln!("Mail sent successfully but could not be copied to IMAP Sent: {error}");
+        }
+
         Ok(MailSendResult { message_id, thread_id: request.thread_id, accepted: true })
     }
 
