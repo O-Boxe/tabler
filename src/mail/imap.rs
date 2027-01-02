@@ -335,10 +335,11 @@ impl MailProvider for ImapProvider {
         let Some(folder) = selected_folder else {
             return Ok(MailProviderSyncBatch { messages: Vec::new(), next_cursor: None, has_more: false });
         };
-        let page_size = usize::from(limit.max(100)).saturating_mul(8).min(1600);
+        let page_size = std::env::var("TABLER_IMAP_BATCH_SIZE").ok()
+            .and_then(|value| value.parse::<usize>().ok()).unwrap_or(400).clamp(100, 1000);
         let has_more_in_folder = uids.len() > page_size;
         let selected = uids.into_iter().take(page_size).collect::<Vec<_>>();
-        let chunk_size = 50usize;
+        let chunk_size = 25usize;
         let chunks = selected.chunks(chunk_size).map(|chunk| chunk.to_vec()).collect::<Vec<_>>();
         // Keep a small queue of pending chunks; the shared semaphore limits
         // total live IMAP sessions across all accounts and concurrent sync jobs.
