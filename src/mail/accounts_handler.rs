@@ -545,3 +545,64 @@ pub async fn send_account_message(
     let result = state.mail_service.send(&account_ref, payload, &context).await?;
     Ok((StatusCode::ACCEPTED, Json(result)))
 }
+
+
+pub async fn list_account_drafts(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(account_uuid): Path<Uuid>,
+) -> Result<Json<Vec<crate::entities::mail_drafts::Model>>, AppError> {
+    Ok(Json(state.mail_draft_service.list(account_uuid, &context).await?))
+}
+
+pub async fn create_account_draft(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(account_uuid): Path<Uuid>,
+    Json(payload): Json<MailSendRequest>,
+) -> Result<(StatusCode, Json<crate::entities::mail_drafts::Model>), AppError> {
+    let draft = state.mail_draft_service.save(account_uuid, None, payload, &context).await?;
+    Ok((StatusCode::CREATED, Json(draft)))
+}
+
+pub async fn update_account_draft(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, draft_uuid)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<MailSendRequest>,
+) -> Result<Json<crate::entities::mail_drafts::Model>, AppError> {
+    Ok(Json(state.mail_draft_service.save(account_uuid, Some(draft_uuid), payload, &context).await?))
+}
+
+pub async fn delete_account_draft(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, draft_uuid)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, AppError> {
+    state.mail_draft_service.delete(account_uuid, draft_uuid, &context).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn send_account_draft(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, draft_uuid)): Path<(Uuid, Uuid)>,
+) -> Result<(StatusCode, Json<MailSendResult>), AppError> {
+    let mut payload = state.mail_draft_service.take(account_uuid, draft_uuid, &context).await?;
+    for attachment in &mut payload.attachments {
+        if let Some(file_uuid) = attachment.file_uuid {
+            let (file, bytes) = state.file_service.read(file_uuid, &context).await?;
+            attachment.filename = file.filename;
+            attachment.content_type = Some(file.mime_type);
+            attachment.content_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        }
+        if attachment.filename.trim().is_empty() || attachment.content_base64.is_empty() {
+            return Err(AppError::Validation("Each email attachment must reference an uploaded file or provide attachment content.".into()));
+        }
+    }
+    let account = state.mail_account_service.get(account_uuid, &context).await?;
+    let account_ref = crate::mail::MailAccountRef { uuid: account.uuid, provider_id: account.provider_id };
+    let result = state.mail_service.send(&account_ref, payload, &context).await?;
+    state.mail_draft_service.delete(account_uuid, draft_uuid, &context).await?;
+    Ok((StatusCode::ACCEPTED, Json(result)))
+}
