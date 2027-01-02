@@ -147,6 +147,7 @@ pub struct MailToolContext {
     pub mail_service: crate::mail::MailService,
     pub account_service: crate::mail::MailAccountService,
     pub search_service: crate::mail::indexing::MailSearchService,
+    pub draft_service: crate::mail::drafts::MailDraftService,
 }
 
 impl AiToolRegistry {
@@ -155,8 +156,9 @@ impl AiToolRegistry {
         mail_service: crate::mail::MailService,
         account_service: crate::mail::MailAccountService,
         search_service: crate::mail::indexing::MailSearchService,
+        draft_service: crate::mail::drafts::MailDraftService,
     ) -> Self {
-        self.mail = Some(Arc::new(MailToolContext { mail_service, account_service, search_service }));
+        self.mail = Some(Arc::new(MailToolContext { mail_service, account_service, search_service, draft_service }));
         self
     }
 
