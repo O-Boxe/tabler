@@ -36,6 +36,8 @@ pub struct MailSyncStatus {
     pub status: String,
     pub processed_count: u64,
     pub page_count: u64,
+    pub estimated_total: Option<u64>,
+    pub current_phase: String,
     pub last_started_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub last_ping_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub last_success_at: Option<chrono::DateTime<chrono::FixedOffset>>,
@@ -50,6 +52,8 @@ impl From<mail_sync_states::Model> for MailSyncStatus {
             status: state.status,
             processed_count: u64::try_from(state.processed_count).unwrap_or(0),
             page_count: u64::try_from(state.page_count).unwrap_or(0),
+            estimated_total: state.estimated_total.and_then(|value| u64::try_from(value).ok()),
+            current_phase: state.current_phase,
             last_started_at: state.last_started_at,
             last_ping_at: state.last_ping_at,
             last_success_at: state.last_success_at,
@@ -99,7 +103,8 @@ impl MailSyncService {
             return Err(AppError::Validation("Mail account does not belong to this provider.".into()));
         }
 
-        let state_uuid = self.acquire_account_sync(account_uuid).await?;
+        let estimated_total = provider.estimated_message_count(&account_ref, context).await?;
+        let state_uuid = self.acquire_account_sync(account_uuid, estimated_total).await?;
         let worker = self.clone();
         let worker_context = context.clone();
         let provider = Arc::clone(&provider);
@@ -172,6 +177,8 @@ impl MailSyncService {
                 status: "idle".into(),
                 processed_count: 0,
                 page_count: 0,
+                estimated_total: None,
+                current_phase: "idle".into(),
                 last_started_at: None,
                 last_ping_at: None,
                 last_success_at: None,
@@ -211,6 +218,7 @@ impl MailSyncService {
         context: &RequestContext,
         state_uuid: Uuid,
     ) -> Result<MailSyncReport, AppError> {
+        self.update_phase(state_uuid, "discovering").await?;
         let folders = provider.list_folders(account, context).await?;
         self.index.sync_folders(account_uuid, folders).await
             .map_err(AppError::Database)?;
@@ -224,6 +232,7 @@ impl MailSyncService {
             has_more: false, next_cursor: cursor.clone(),
         };
 
+        self.update_phase(state_uuid, "indexing").await?;
         loop {
             let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 20, context).await?;
             let mut indexed = 0_u64;
@@ -260,7 +269,7 @@ impl MailSyncService {
         Ok(report)
     }
 
-    async fn acquire_account_sync(&self, account_uuid: Uuid) -> Result<Uuid, AppError> {
+    async fn acquire_account_sync(&self, account_uuid: Uuid, estimated_total: Option<u64>) -> Result<Uuid, AppError> {
         let now = Utc::now().fixed_offset();
         let state = mail_sync_states::Entity::find()
             .filter(mail_sync_states::Column::AccountUuid.eq(account_uuid))
@@ -276,7 +285,7 @@ impl MailSyncService {
                 cursor: Set(None), history_cursor: Set(None), uid_validity: Set(None),
                 uid_next: Set(None), status: Set("idle".into()), last_started_at: Set(None),
                 last_ping_at: Set(None), last_success_at: Set(None), last_error: Set(None),
-                processed_count: Set(0), page_count: Set(0), updated_at: Set(now),
+                processed_count: Set(0), page_count: Set(0), estimated_total: Set(estimated_total.and_then(|v| i64::try_from(v).ok())), current_phase: Set("queued".into()), updated_at: Set(now),
             };
             match active.insert(&self.db).await {
                 Ok(_) => uuid,
@@ -295,6 +304,8 @@ impl MailSyncService {
             .col_expr(mail_sync_states::Column::LastStartedAt, Expr::value(Some(now)))
             .col_expr(mail_sync_states::Column::LastPingAt, Expr::value(Some(now)))
             .col_expr(mail_sync_states::Column::ProcessedCount, Expr::value(0_i64))
+            .col_expr(mail_sync_states::Column::EstimatedTotal, Expr::value(estimated_total.and_then(|v| i64::try_from(v).ok())))
+            .col_expr(mail_sync_states::Column::CurrentPhase, Expr::value("queued"))
             .col_expr(mail_sync_states::Column::PageCount, Expr::value(0_i64))
             .col_expr(mail_sync_states::Column::LastError, Expr::value(None::<String>))
             .col_expr(mail_sync_states::Column::UpdatedAt, Expr::value(now))
@@ -309,6 +320,18 @@ impl MailSyncService {
             return Err(AppError::Integration("A synchronization is already running for this account.".into()));
         }
         Ok(state_uuid)
+    }
+
+    async fn update_phase(&self, state_uuid: Uuid, phase: &str) -> Result<(), AppError> {
+        let now = Utc::now().fixed_offset();
+        mail_sync_states::Entity::update_many()
+            .col_expr(mail_sync_states::Column::CurrentPhase, Expr::value(phase.to_owned()))
+            .col_expr(mail_sync_states::Column::LastPingAt, Expr::value(Some(now)))
+            .col_expr(mail_sync_states::Column::UpdatedAt, Expr::value(now))
+            .filter(mail_sync_states::Column::Uuid.eq(state_uuid))
+            .filter(mail_sync_states::Column::Status.eq("syncing"))
+            .exec(&self.db).await?;
+        Ok(())
     }
 
     async fn save_progress(
@@ -326,6 +349,7 @@ impl MailSyncService {
         active.last_ping_at = Set(Some(now));
         active.processed_count = Set(i64::try_from(processed_count).unwrap_or(i64::MAX));
         active.page_count = Set(i64::try_from(page_count).unwrap_or(i64::MAX));
+        active.current_phase = Set("indexing".into());
         active.updated_at = Set(now);
         active.update(&self.db).await?;
         Ok(())
@@ -338,6 +362,7 @@ impl MailSyncService {
         let now = Utc::now().fixed_offset();
         let mut active: mail_sync_states::ActiveModel = state.into();
         active.status = Set("completed".into());
+        active.current_phase = Set("completed".into());
         active.last_ping_at = Set(Some(now));
         active.last_success_at = Set(Some(now));
         active.last_error = Set(None);
@@ -361,6 +386,7 @@ impl MailSyncService {
         let mut active: mail_sync_states::ActiveModel = state.into();
         let error = message.chars().take(2000).collect::<String>();
         active.status = Set("error".into());
+        active.current_phase = Set("error".into());
         active.last_error = Set(Some(error.clone()));
         active.updated_at = Set(Utc::now().fixed_offset());
         active.update(&self.db).await?;
