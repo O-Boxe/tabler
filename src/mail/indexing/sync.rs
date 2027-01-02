@@ -6,6 +6,7 @@ use sea_orm::{
 };
 use serde::Serialize;
 use std::sync::Arc;
+use futures_util::{stream, StreamExt, TryStreamExt};
 use uuid::Uuid;
 
 use crate::{
@@ -17,6 +18,16 @@ use crate::{
 
 const HEARTBEAT_INTERVAL_SECONDS: u64 = 10;
 const HEARTBEAT_TIMEOUT_SECONDS: i64 = 60;
+
+/// Concurrent PostgreSQL upserts per sync worker. Keep this bounded so a large
+/// mailbox cannot exhaust the database connection pool.
+fn indexing_concurrency() -> usize {
+    std::env::var("TABLER_MAIL_INDEX_CONCURRENCY")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(8)
+        .clamp(1, 32)
+}
 
 #[derive(Debug, Clone)]
 pub struct MailSyncReport {
@@ -274,15 +285,19 @@ impl MailSyncService {
         let mut metadata_processed = 0_u64;
         loop {
             let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 100, context).await?;
-            let mut indexed = 0_u64;
-            let mut inserted = 0_u64;
-            let mut updated = 0_u64;
+            let concurrency = indexing_concurrency();
+            let results = stream::iter(batch.messages.into_iter().map(|message| {
+                let index = self.index.clone();
+                async move { index.index_message(account_uuid, message).await }
+            }))
+            .buffer_unordered(concurrency)
+            .try_collect::<Vec<_>>()
+            .await
+            .map_err(AppError::Database)?;
 
-            for message in batch.messages {
-                let result = self.index.index_message(account_uuid, message).await?;
-                indexed += 1;
-                if result.inserted { inserted += 1; } else { updated += 1; }
-            }
+            let indexed = results.len() as u64;
+            let inserted = results.iter().filter(|result| result.inserted).count() as u64;
+            let updated = indexed.saturating_sub(inserted);
 
             if let Some(next_cursor) = batch.next_cursor.clone() {
                 if cursor.as_deref() == Some(next_cursor.as_str()) && batch.has_more {
@@ -315,10 +330,16 @@ impl MailSyncService {
             if ids.is_empty() { break; }
             let messages = provider.fetch_message_content(account, &ids, context).await?;
             if messages.is_empty() { break; }
-            let fetched = messages.len() as u64;
-            for message in messages {
-                self.index.index_message(account_uuid, message).await?;
-            }
+            let concurrency = indexing_concurrency();
+            let results = stream::iter(messages.into_iter().map(|message| {
+                let index = self.index.clone();
+                async move { index.index_message(account_uuid, message).await }
+            }))
+            .buffer_unordered(concurrency)
+            .try_collect::<Vec<_>>()
+            .await
+            .map_err(AppError::Database)?;
+            let fetched = results.len() as u64;
             content_processed = content_processed.saturating_add(fetched);
             self.save_phase_counts(state_uuid, "content", metadata_processed, content_processed).await?;
         }
