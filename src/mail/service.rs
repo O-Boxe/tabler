@@ -27,6 +27,10 @@ impl MailService {
         Ok(provider)
     }
 
+    pub fn index_strategy(&self, account: &MailAccountRef) -> Result<super::provider::MailIndexStrategy, AppError> {
+        Ok(self.provider(account)?.index_strategy())
+    }
+
     pub fn capabilities(&self, account: &MailAccountRef) -> Result<MailCapabilities, AppError> {
         Ok(self.provider(account)?.capabilities())
     }
