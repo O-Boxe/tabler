@@ -146,6 +146,9 @@ async fn main() {
     let ai_conversation_service = ai::conversations::service::AiConversationService::new(
         ai::conversations::repository::AiConversationRepository::new(db.clone()),
         ai_provider_registry.clone(),
+        mail_service.clone(),
+        mail_account_service.clone(),
+        mail_search_service.clone(),
     );
 
     let state = AppState {
