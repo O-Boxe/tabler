@@ -48,6 +48,12 @@ struct ImapConfig {
 fn default_imap_port() -> u16 { 993 }
 fn default_smtp_security() -> String { "starttls".into() }
 
+fn is_sent_folder_name(name: &str) -> bool {
+    let normalized = name.to_ascii_lowercase().replace('_', " ");
+    let leaf = normalized.rsplit(['.', '/']).next().unwrap_or(&normalized).trim();
+    matches!(leaf, "sent" | "sent items" | "sent messages" | "sent mail")
+}
+
 type ImapSession = imap::Session<native_tls::TlsStream<TcpStream>>;
 
 #[derive(Clone)]
@@ -480,16 +486,15 @@ impl MailProvider for ImapProvider {
             let mut session = Self::connect(&append_config)?;
             let folders = session.list(None, Some("*"))
                 .map_err(|error| format!("Could not list IMAP folders: {error}"))?;
-            let sent_folder = folders.iter()
+            // Prefer the provider's existing Sent mailbox, including
+            // namespaced folders such as INBOX.Sent (common on Dovecot).
+            let folder_names = folders.iter()
                 .map(|mailbox| mailbox.name().to_owned())
-                .find(|name| {
-                    let normalized = name.to_ascii_lowercase().replace('_', " ");
-                    normalized == "sent"
-                        || normalized == "sent items"
-                        || normalized == "sent messages"
-                        || normalized.ends_with(".sent")
-                        || normalized.ends_with("/sent")
-                })
+                .collect::<Vec<_>>();
+            let sent_folder = folder_names.iter()
+                .find(|name| is_sent_folder_name(name) && name.eq_ignore_ascii_case("Sent"))
+                .or_else(|| folder_names.iter().find(|name| is_sent_folder_name(name)))
+                .cloned()
                 .unwrap_or_else(|| "Sent".to_owned());
             let exists = folders.iter().any(|mailbox| mailbox.name() == sent_folder);
             drop(folders);
