@@ -128,9 +128,12 @@ async fn main() {
     let file_service = files::FileService::new(db.clone());
 
     let mail_account_service = mail::MailAccountService::new(db.clone());
-    let mail_oauth_service = mail::oauth::MailOAuthService::new(db.clone(), mail_account_service.clone());\n    let outlook_oauth_service = mail::outlook_oauth::OutlookOAuthService::new(db.clone(), mail_account_service.clone());
+    let mail_oauth_service = mail::oauth::MailOAuthService::new(db.clone(), mail_account_service.clone());
+    let outlook_oauth_service = mail::outlook_oauth::OutlookOAuthService::new(db.clone(), mail_account_service.clone());
     let mut mail_provider_registry = mail::MailProviderRegistry::default();
-    mail_provider_registry.register(mail::GmailProvider::new(mail_account_service.clone()));\n    mail_provider_registry.register(mail::OutlookProvider::new(mail_account_service.clone()));
+    mail_provider_registry.register(mail::GmailProvider::new(mail_account_service.clone()));
+    mail_provider_registry.register(mail::ImapProvider::new(mail_account_service.clone()));
+    mail_provider_registry.register(mail::OutlookProvider::new(mail_account_service.clone()));
     let mail_service = mail::MailService::new(mail_provider_registry.clone());
     let mail_index_service = mail::indexing::MailIndexService::new(db.clone());
     let mail_sync_service = mail::indexing::MailSyncService::new(db.clone(), mail_provider_registry, mail_index_service.clone());
@@ -149,7 +152,8 @@ async fn main() {
         file_service,
         mail_service,
         mail_account_service,
-        mail_oauth_service,\n        outlook_oauth_service,
+        mail_oauth_service,
+        outlook_oauth_service,
         mail_index_service,
         mail_search_service,
         mail_sync_service,
