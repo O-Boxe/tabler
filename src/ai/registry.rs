@@ -186,7 +186,7 @@ impl AiToolRegistry {
         name: &str,
         arguments: &Value,
     ) -> Result<Value, AppError> {
-        if matches!(name, "create_record" | "update_record" | "delete_record" | "send_email" | "reply_email") {
+        if matches!(name, "create_record" | "update_record" | "delete_record") {
             let Some(approval) = &self.approval else {
                 return Err(AppError::AccessRestricted);
             };
