@@ -1,7 +1,7 @@
 //! Microsoft identity platform OAuth2 authorization-code flow for Outlook.
 use chrono::{Duration, Utc};
 use reqwest::Client;
-use sea_orm::{ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
