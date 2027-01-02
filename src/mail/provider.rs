@@ -76,6 +76,16 @@ pub trait MailProvider: Send + Sync {
         context: &RequestContext,
     ) -> Result<MailMessage, AppError>;
 
+    /// Fetches all messages belonging to a provider conversation, including bodies.
+    async fn get_thread(
+        &self,
+        _account: &MailAccountRef,
+        _thread_id: &str,
+        _context: &RequestContext,
+    ) -> Result<Vec<MailMessage>, AppError> {
+        Err(AppError::Integration("This mail provider does not support conversation retrieval.".into()))
+    }
+
     async fn download_attachment(
         &self,
         _account: &MailAccountRef,
