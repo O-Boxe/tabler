@@ -5,7 +5,8 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, FixedOffset};
 use sea_orm::{
     sea_query::{Expr, Order},
-    ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Value,
+    ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Value,
 };
 use uuid::Uuid;
 
@@ -118,12 +119,17 @@ impl MailSearchService {
             ));
         }
 
-        let mut rows = statement
+        let statement = statement
             .order_by(Expr::cust("COALESCE(received_at, created_at)"), Order::Desc)
             .order_by_desc(mail_messages::Column::Uuid)
-            .limit((limit + 1) as u64)
-            .all(&self.db)
-            .await?;
+            .limit((limit + 1) as u64);
+
+        // Keep the generated SQL in logs so PostgreSQL syntax errors can be
+        // diagnosed against the exact statement (bound values remain separate).
+        let sql = statement.build(DbBackend::Postgres);
+        tracing::debug!(target: "mail::search", sql = %sql.sql, "Executing local mail search");
+
+        let mut rows = statement.all(&self.db).await?;
 
         let has_more = rows.len() > limit;
         if has_more {
