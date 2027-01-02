@@ -221,7 +221,7 @@ impl MailProvider for ImapProvider {
             authentication: vec![MailAuthenticationMethod::ImapSmtp, MailAuthenticationMethod::ApplicationPassword],
             capabilities: MailCapabilities {
                 folders: true, list_messages: true, read_message: true, search: true,
-                send_message: true, reply: true, forward: true, attachments: true,
+                send_message: true, attachments: true,
                 incremental_sync: true,
                 ..Default::default()
             },
