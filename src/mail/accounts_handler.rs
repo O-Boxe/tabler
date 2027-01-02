@@ -9,13 +9,12 @@ use axum::{
     response::Response,
     Json,
 };
-use serde::Deserialize;
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{context::RequestContext, error::AppError, state::AppState};
-use super::{accounts::{CreateMailAccount, MailAccountSummary}, types::{MailAddress, MailAttachment, MailMessage, MailMessageQuery, MailSendRequest, MailSendResult}};
+use super::{accounts::{CreateMailAccount, MailAccountSummary}, types::{MailAddress, MailAttachment, MailMessage, MailMessageQuery, MailMessageSummary, MailSendRequest, MailSendResult}};
 use crate::entities::{mail_attachments, mail_folders, mail_message_folders, mail_messages, mail_participants};
 
 #[derive(Debug, Deserialize)]
