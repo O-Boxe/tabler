@@ -259,7 +259,7 @@ impl MailProvider for ImapProvider {
         let message = tokio::task::spawn_blocking(move || Self::fetch_chunk(&config, &folder, &[uid])
             .map_err(Self::provider_error)?.into_iter().next()
             .ok_or_else(|| AppError::RecordRestricted)).await.map_err(Self::provider_error)??;
-        let attachments = message.attachments.iter().enumerate().map(|(index, attachment)| MailAttachment {
+        let attachments: Vec<MailAttachment> = message.attachments.iter().enumerate().map(|(index, attachment)| MailAttachment {
             id: attachment.provider_attachment_id.clone().unwrap_or_else(|| format!("part-{index}")),
             filename: attachment.filename.clone(), content_type: attachment.mime_type.clone(),
             size: attachment.size_bytes.and_then(|size| u64::try_from(size).ok()),
@@ -321,7 +321,7 @@ impl MailProvider for ImapProvider {
             folders.sort_by_key(|name| (!name.eq_ignore_ascii_case("INBOX"), name.to_lowercase()));
             if folders.is_empty() {
                 let _ = session.logout();
-                return Ok((folders, None, Vec::new()));
+                return Ok::<(Vec<String>, Option<String>, Vec<u32>), AppError>((folders, None, Vec::new()));
             }
             let folder = folders.get(discovery_folder_index).cloned().unwrap_or_else(|| folders[0].clone());
             session.select(&folder).map_err(Self::provider_error)?;
