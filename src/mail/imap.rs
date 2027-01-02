@@ -538,3 +538,20 @@ impl MailProvider for ImapProvider {
         account.uuid != Uuid::nil() && account.provider_id == "imap"
     }
 }
+
+
+#[cfg(test)]
+mod sent_folder_tests {
+    use super::is_sent_folder_name;
+
+    #[test]
+    fn recognizes_common_sent_folder_names() {
+        assert!(is_sent_folder_name("Sent"));
+        assert!(is_sent_folder_name("Sent Items"));
+        assert!(is_sent_folder_name("INBOX.Sent"));
+        assert!(is_sent_folder_name("INBOX/Sent"));
+        assert!(is_sent_folder_name("INBOX.Sent_Messages"));
+        assert!(!is_sent_folder_name("INBOX"));
+        assert!(!is_sent_folder_name("INBOX.Archive"));
+    }
+}
