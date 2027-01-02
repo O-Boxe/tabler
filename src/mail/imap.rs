@@ -192,7 +192,7 @@ impl MailProvider for ImapProvider {
     fn info(&self) -> MailProviderInfo {
         MailProviderInfo {
             id: "imap".into(),
-            name: "IMAP",
+            name: "IMAP".into(),
             description: Some("IMAP over TLS with full local message indexing.".into()),
             authentication: vec![MailAuthenticationMethod::ImapSmtp, MailAuthenticationMethod::ApplicationPassword],
             capabilities: MailCapabilities {
@@ -328,6 +328,26 @@ impl MailProvider for ImapProvider {
         };
         let has_more = next_cursor.is_some();
         Ok(MailProviderSyncBatch { messages, next_cursor, has_more })
+    }
+
+    async fn send_message(&self, _account: &MailAccountRef, _request: MailSendRequest, _context: &RequestContext) -> Result<MailSendResult, AppError> {
+        Err(AppError::Integration("SMTP is not configured for this IMAP account yet.".into()))
+    }
+
+    async fn set_read(&self, _account: &MailAccountRef, _message_id: &str, _is_read: bool, _context: &RequestContext) -> Result<(), AppError> {
+        Err(AppError::Integration("IMAP flag updates are not available yet.".into()))
+    }
+
+    async fn set_starred(&self, _account: &MailAccountRef, _message_id: &str, _is_starred: bool, _context: &RequestContext) -> Result<(), AppError> {
+        Err(AppError::Integration("IMAP flag updates are not available yet.".into()))
+    }
+
+    async fn move_message(&self, _account: &MailAccountRef, _message_id: &str, _destination_folder_id: &str, _context: &RequestContext) -> Result<(), AppError> {
+        Err(AppError::Integration("IMAP message moving is not available yet.".into()))
+    }
+
+    async fn delete_message(&self, _account: &MailAccountRef, _message_id: &str, _context: &RequestContext) -> Result<(), AppError> {
+        Err(AppError::Integration("IMAP message deletion is not available yet.".into()))
     }
 
     fn supports_account(&self, account: &MailAccountRef) -> bool {
