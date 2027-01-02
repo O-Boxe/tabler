@@ -50,7 +50,7 @@ fn default_smtp_security() -> String { "starttls".into() }
 
 fn is_sent_folder_name(name: &str) -> bool {
     let normalized = name.to_ascii_lowercase().replace('_', " ");
-    let leaf = normalized.rsplit(['.', '/']).next().unwrap_or(&normalized).trim();
+    let leaf = normalized.rsplit(|character| character == '.' || character == '/').next().unwrap_or(&normalized).trim();
     matches!(leaf, "sent" | "sent items" | "sent messages" | "sent mail")
 }
 
