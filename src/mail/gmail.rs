@@ -97,42 +97,58 @@ impl GmailProvider {
     }
 
     async fn get_json(&self, path: &str, token: &str, query: &[(&str, String)]) -> Result<Value, AppError> {
-        let response = self.http.get(format!("{API}{path}"))
-            .bearer_auth(token)
-            .query(query)
-            .send().await
-            .map_err(|error| AppError::Integration(format!("Gmail request failed (connect={}, timeout={}): {error:#}", error.is_connect(), error.is_timeout())))?;
+        // Gmail can return HTTP 403 for per-user quota exhaustion. Retry only
+        // those transient quota responses; permission errors must fail immediately.
+        for attempt in 0..6_u32 {
+            let response = self.http.get(format!("{API}{path}"))
+                .bearer_auth(token)
+                .query(query)
+                .send().await
+                .map_err(|error| AppError::Integration(format!("Gmail request failed (connect={}, timeout={}): {error:#}", error.is_connect(), error.is_timeout())))?;
 
-        let status = response.status();
-        let body = response.text().await
-            .map_err(|error| AppError::Integration(format!("Failed to read Gmail response (HTTP {status}): {error}")))?;
-        if !status.is_success() {
-            // Google includes a structured error reason in the response body.
-            // Preserve it: the HTTP status alone is not enough to distinguish
-            // missing permissions from per-user/API rate limits.
-            let details = serde_json::from_str::<Value>(&body).ok()
-                .and_then(|value| value.get("error").cloned())
-                .map(|error| {
-                    let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
-                    let reasons = error.get("errors").and_then(Value::as_array)
-                        .into_iter().flatten()
-                        .filter_map(|item| item.get("reason").and_then(Value::as_str))
-                        .collect::<Vec<_>>();
-                    if reasons.is_empty() {
-                        message.to_owned()
-                    } else {
-                        format!("{message} (reason: {})", reasons.join(", "))
-                    }
-                })
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| body.chars().take(1000).collect());
+            let status = response.status();
+            let body = response.text().await
+                .map_err(|error| AppError::Integration(format!("Failed to read Gmail response (HTTP {status}): {error}")))?;
+            if status.is_success() {
+                return serde_json::from_str(&body)
+                    .map_err(|error| AppError::Integration(format!("Invalid Gmail API response: {error}")));
+            }
+
+            let parsed = serde_json::from_str::<Value>(&body).ok();
+            let error = parsed.as_ref().and_then(|value| value.get("error"));
+            let reasons = error.and_then(|value| value.get("errors")).and_then(Value::as_array)
+                .into_iter().flatten()
+                .filter_map(|item| item.get("reason").and_then(Value::as_str))
+                .collect::<Vec<_>>();
+            let retryable = status.as_u16() == 429
+                || (status.as_u16() == 403 && reasons.iter().any(|reason| {
+                    matches!(*reason, "rateLimitExceeded" | "userRateLimitExceeded" | "quotaExceeded")
+                }));
+
+            if retryable && attempt < 5 {
+                let delay = match attempt {
+                    0 => 2,
+                    1 => 4,
+                    2 => 8,
+                    3 => 16,
+                    _ => 30,
+                };
+                tokio::time::sleep(Duration::from_secs(delay)).await;
+                continue;
+            }
+
+            let message = error.and_then(|value| value.get("message")).and_then(Value::as_str).unwrap_or_default();
+            let details = if reasons.is_empty() {
+                if message.is_empty() { body.chars().take(1000).collect() } else { message.to_owned() }
+            } else {
+                format!("{message} (reason: {})", reasons.join(", "))
+            };
             return Err(AppError::Integration(format!(
                 "Gmail API rejected the request (HTTP {status}): {details}"
             )));
         }
 
-        serde_json::from_str(&body)
-            .map_err(|error| AppError::Integration(format!("Invalid Gmail API response: {error}")))
+        Err(AppError::Integration("Gmail API request exhausted its retry attempts.".into()))
     }
 
     async fn post_json(&self, path: &str, token: &str, body: Value) -> Result<(), AppError> {
@@ -401,6 +417,9 @@ impl GmailProvider {
     ) -> Result<MailProviderSyncBatch, AppError> {
         let mut messages = Vec::with_capacity(ids.len());
         for id in ids {
+            // Space out expensive messages.get calls to stay below Gmail's
+            // per-user query-cost quota during initial and incremental syncs.
+            tokio::time::sleep(Duration::from_millis(250)).await;
             let raw = self.get_raw(&id, token).await?;
             messages.push(Self::normalize(&raw)?);
         }
@@ -484,6 +503,7 @@ impl MailProvider for GmailProvider {
             .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_owned)).collect::<Vec<_>>();
         let mut items = Vec::with_capacity(ids.len());
         for id in ids {
+            tokio::time::sleep(Duration::from_millis(250)).await;
             let raw = self.get_raw(&id, &token).await?;
             let normalized = Self::normalize(&raw)?;
             let message = Self::to_message(normalized);
@@ -576,7 +596,7 @@ impl MailProvider for GmailProvider {
 
     async fn fetch_sync_batch(&self, account: &MailAccountRef, cursor: Option<&str>, limit: u16, context: &RequestContext) -> Result<MailProviderSyncBatch, AppError> {
         let token = self.access_token(account, context).await?;
-        let limit = limit.clamp(1, 100);
+        let limit = limit.clamp(1, 20);
         match cursor {
             Some(value) if value.starts_with("history|") || value.starts_with("history-page|") => {
                 let parts = value.splitn(3, '|').collect::<Vec<_>>();
