@@ -226,7 +226,7 @@ impl MailProvider for ImapProvider {
         }).await.map_err(Self::provider_error)?
     }
 
-    async fn list_messages(&self, account: &MailAccountRef, _query: MailMessageQuery, context: &RequestContext) -> Result<MailMessagePage, AppError> {
+    async fn list_messages(&self, account: &MailAccountRef, query: MailMessageQuery, context: &RequestContext) -> Result<MailMessagePage, AppError> {
         let batch = self.fetch_sync_batch(account, query.page_token.as_deref(), query.limit.unwrap_or(100), context).await?;
         let items = batch.messages.into_iter().map(|message| MailMessageSummary {
             id: message.provider_message_id, thread_id: message.provider_thread_id,
