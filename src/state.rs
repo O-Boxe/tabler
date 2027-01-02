@@ -32,6 +32,7 @@ pub struct AppState {
     pub file_service: crate::files::FileService,
     pub mail_service: crate::mail::MailService,
     pub mail_account_service: crate::mail::MailAccountService,
+    pub mail_draft_service: crate::mail::drafts::MailDraftService,
     pub mail_oauth_service: crate::mail::oauth::MailOAuthService,
     pub outlook_oauth_service: crate::mail::outlook_oauth::OutlookOAuthService,
     pub mail_index_service: crate::mail::indexing::MailIndexService,
