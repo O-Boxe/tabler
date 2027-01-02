@@ -44,6 +44,7 @@ pub mod table_roles;
 pub mod users;
 
 pub mod mail_accounts;
+pub mod mail_drafts;
 pub mod mail_folders;
 pub mod mail_messages;
 pub mod mail_participants;
