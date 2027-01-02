@@ -502,11 +502,11 @@ impl MailProvider for ImapProvider {
                 session.create(&sent_folder)
                     .map_err(|error| format!("Could not create IMAP Sent folder: {error}"))?;
             }
-            session.append(&sent_folder, &sent_mime).finish()
+            session.append(&sent_folder, &sent_mime)
                 .map_err(|error| format!("SMTP succeeded but saving to IMAP Sent failed: {error}"))?;
             let _ = session.logout();
             Ok(())
-        }).await.map_err(|error| format!("IMAP Sent task failed: {error}"))?;
+        }).await.map_err(|error| AppError::Integration(format!("IMAP Sent task failed: {error}")))?;
         let saved_to_sent = append_result.is_ok();
         if let Err(error) = append_result {
             // SMTP already accepted the message. Do not report a send failure,
