@@ -47,7 +47,7 @@ pub(super) async fn execute(m:&MailToolContext,c:&RequestContext,name:&str,a:&Va
  "send_email"=>{
   let account=account(m,c,arg(a,"account_uuid")?).await?;let to=addresses(a,"to")?;if to.is_empty(){return Err(AppError::Validation("At least one recipient is required".into()))}
   let req=MailSendRequest{to,cc:if a.get("cc").is_some(){addresses(a,"cc")?}else{vec![]},bcc:if a.get("bcc").is_some(){addresses(a,"bcc")?}else{vec![]},subject:arg(a,"subject")?.into(),body_text:a.get("body_text").and_then(Value::as_str).map(str::to_owned),body_html:a.get("body_html").and_then(Value::as_str).map(str::to_owned),reply_to_message_id:None,thread_id:None,attachments:vec![]};
-  let r=m.mail_service.send(&account,req,c).await?;Ok(json!({"sent":r.accepted,"message_id":r.message_id,"thread_id":r.thread_id}))
+  let r=m.mail_service.send(&account,req,c).await?;Ok(json!({"sent":r.accepted,"saved_to_sent":r.saved_to_sent,"message_id":r.message_id,"thread_id":r.thread_id}))
  },
  "reply_email"=>{
   let account=account(m,c,arg(a,"account_uuid")?).await?;let original=m.mail_service.message(&account,arg(a,"message_id")?,c).await?;
