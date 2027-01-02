@@ -127,7 +127,7 @@ impl MailSearchService {
         // Keep the generated SQL in logs so PostgreSQL syntax errors can be
         // diagnosed against the exact statement (bound values remain separate).
         let sql = statement.build(DbBackend::Postgres);
-        tracing::debug!(target: "mail::search", sql = %sql.sql, "Executing local mail search");
+        eprintln!("[mail::search] Executing local mail search: {}", sql.sql);
 
         let mut rows = statement.all(&self.db).await?;
 
