@@ -43,6 +43,10 @@ impl MailService {
         self.provider(account)?.list_messages(account, query, context).await
     }
 
+    pub async fn search_provider(&self, account: &MailAccountRef, query: MailMessageQuery, context: &RequestContext) -> Result<Option<MailMessagePage>, AppError> {
+        self.provider(account)?.search_messages(account, query, context).await
+    }
+
     pub async fn message(&self, account: &MailAccountRef, message_id: &str, context: &RequestContext) -> Result<MailMessage, AppError> {
         self.provider(account)?.get_message(account, message_id, context).await
     }
