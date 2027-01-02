@@ -87,6 +87,9 @@ impl OutlookProvider {
     async fn request(&self, method: Method, url: &str, token: &str, body: Option<Value>) -> Result<Value, AppError> {
         let mut request = self.http.request(method, url).bearer_auth(token)
             .header("Prefer", "outlook.body-content-type=\"html\", IdType=\"ImmutableId\"");
+        if url.contains("$search=") {
+            request = request.header("ConsistencyLevel", "eventual");
+        }
         if let Some(body) = body { request = request.json(&body); }
         let response = request.send().await.map_err(|e| AppError::Integration(format!("Microsoft Graph request failed: {e}")))?;
         let status = response.status();
@@ -215,9 +218,7 @@ impl OutlookProvider {
         if query.has_attachments == Some(false) { filters.push("hasAttachments eq false".into()); }
         if let Some(from) = query.from.as_deref() { filters.push(format!("from/emailAddress/address eq {}", Self::odata_string(from))); }
         if let Some(to) = query.to.as_deref() { filters.push(format!("toRecipients/any(r:r/emailAddress/address eq {})", Self::odata_string(to))); }
-        if let Some(search) = query.search.as_deref().filter(|v| !v.trim().is_empty()) {
-            filters.push(format!("contains(subject,{})", Self::odata_string(search)));
-        }
+        // Full-text search is passed through Graph's $search parameter below.
         let mut params = vec![format!("$top={}", query.limit.unwrap_or(30).clamp(1, 100).max(1))];
         params.push("$orderby=receivedDateTime%20desc".into());
         params.push("$select=id,conversationId,internetMessageId,subject,from,toRecipients,receivedDateTime,sentDateTime,bodyPreview,isRead,flag,importance,hasAttachments,parentFolderId".into());
@@ -225,6 +226,7 @@ impl OutlookProvider {
         if query.search.as_deref().is_some_and(|v| !v.trim().is_empty()) {
             // Graph full-text search is mailbox-native and supports body/subject/participants.
             params.push(format!("$search={}", Self::component(&format!("\"{}\"", query.search.as_deref().unwrap_or_default().replace('"', "")))));
+            params.push("$count=true".into());
         }
         format!("{base}?{}", params.join("&"))
     }
