@@ -64,7 +64,7 @@ impl ImapProvider {
         let mut session = Self::connect(config)?;
         let folders = session.list(None, Some("*"))
             .map_err(|e| format!("Unable to list IMAP folders: {e}"))?
-            .iter().map(|mailbox| mailbox.name.clone()).collect::<Vec<_>>();
+            .iter().map(|mailbox| mailbox.name().to_owned()).collect::<Vec<_>>();
         let _ = session.logout();
         Ok(folders)
     }
