@@ -16,7 +16,7 @@ impl Drop for ActiveGenerationGuard {
 pub struct AiConversationService { repository: AiConversationRepository, providers: AiProviderRegistry, tools: AiToolRegistry, approval_broker: Arc<ToolApprovalBroker>, active_generations: Arc<Mutex<HashMap<Uuid, watch::Sender<bool>>>> }
 
 impl AiConversationService {
-    pub fn new(repository: AiConversationRepository, providers: AiProviderRegistry) -> Self { Self { repository, providers, tools: AiToolRegistry::default(), approval_broker: Arc::new(ToolApprovalBroker::default()), active_generations: Arc::new(Mutex::new(HashMap::new())) } }
+    pub fn new(repository: AiConversationRepository, providers: AiProviderRegistry, mail_service: crate::mail::MailService, mail_account_service: crate::mail::MailAccountService, mail_search_service: crate::mail::indexing::MailSearchService) -> Self { Self { repository, providers, tools: AiToolRegistry::default().with_mail_services(mail_service, mail_account_service, mail_search_service), approval_broker: Arc::new(ToolApprovalBroker::default()), active_generations: Arc::new(Mutex::new(HashMap::new())) } }
 
     fn user_id(context: &RequestContext) -> Result<i32, AppError> {
         let id = context.user_session.as_ref().map(|session| session.user.id).ok_or(AppError::AccessRestricted)?;
