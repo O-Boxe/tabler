@@ -120,6 +120,7 @@ struct HybridSearchCursor {
     provider_next: Option<String>,
     local_done: bool,
     provider_done: bool,
+    provider_started: bool,
     emitted_ids: Vec<String>,
     buffered: Vec<MailMessageSummary>,
 }
@@ -187,10 +188,11 @@ pub async fn list_account_messages(
         cursor.buffered.extend(page.items);
     }
 
-    if use_provider_search && cursor.buffered.len() < limit && !cursor.provider_done {
+    if use_provider_search && !cursor.provider_done && (!cursor.provider_started || cursor.buffered.len() < limit) {
         let mut provider_query = query.clone();
         provider_query.limit = Some(limit as u16);
         provider_query.page_token = cursor.provider_next.take().map(|token| token.strip_prefix("gmail:").unwrap_or(&token).to_owned());
+        cursor.provider_started = true;
         if let Some(page) = state.mail_service.search_provider(&account_ref, provider_query, &context).await? {
             cursor.provider_done = page.next_page_token.is_none();
             cursor.provider_next = page.next_page_token;
