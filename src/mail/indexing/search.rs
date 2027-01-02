@@ -50,7 +50,7 @@ impl MailSearchService {
 
         if let Some(folder_id) = query.folder_id.take().filter(|v| !v.trim().is_empty()) {
             statement = statement.filter(Expr::cust_with_values(
-                "uuid IN (SELECT mmf.message_uuid FROM mail_message_folders mmf INNER JOIN mail_folders mf ON mf.uuid = mmf.folder_uuid WHERE mf.account_uuid = ? AND mf.provider_folder_id = ?)",
+                "(uuid IN (SELECT mmf.message_uuid FROM mail_message_folders mmf INNER JOIN mail_folders mf ON mf.uuid = mmf.folder_uuid WHERE mf.account_uuid = ? AND mf.provider_folder_id = ?))",
                 [Value::from(account_uuid), Value::from(folder_id)],
             ));
         }
