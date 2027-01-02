@@ -19,6 +19,8 @@ pub struct Model {
     pub last_error: Option<String>,
     pub processed_count: i64,
     pub page_count: i64,
+    pub estimated_total: Option<i64>,
+    pub current_phase: String,
     pub updated_at: DateTimeWithTimeZone,
 }
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
