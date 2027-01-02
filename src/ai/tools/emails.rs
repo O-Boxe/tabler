@@ -9,6 +9,8 @@ pub(super) fn definitions() -> Vec<AiToolDefinition> {
         AiToolDefinition{name:"list_email_folders".into(),description:"Lists folders for one of the current user's email accounts.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"}},"required":["account_uuid"]})},
         AiToolDefinition{name:"search_emails".into(),description:"Searches the user's emails by text, sender, recipient, folder, date, unread status and attachments. If several accounts exist, specify account_uuid.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"},"search":{"type":"string"},"from":{"type":"string"},"to":{"type":"string"},"participant":{"type":"string"},"folder_id":{"type":"string"},"after":{"type":"string"},"before":{"type":"string"},"unread_only":{"type":"boolean"},"has_attachments":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":[]})},
         AiToolDefinition{name:"get_email".into(),description:"Reads the complete content and attachment metadata of an email.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"},"message_id":{"type":"string"}},"required":["account_uuid","message_id"]})},
+        AiToolDefinition{name:"list_email_drafts".into(),description:"Lists saved drafts for one of the user's connected email accounts.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"}},"required":["account_uuid"]})},
+        AiToolDefinition{name:"save_email_draft".into(),description:"Saves or updates an email draft without sending it. Provide draft_uuid to update an existing draft; omit it to create a new one. This tool never sends email.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"},"draft_uuid":{"type":"string"},"to":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"body_text":{"type":"string"}},"required":["account_uuid"]})},
         AiToolDefinition{name:"send_email".into(),description:"Sends an email. Requires explicit user approval before sending.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"},"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"bcc":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"body_text":{"type":"string"},"body_html":{"type":"string"}},"required":["account_uuid","to","subject","body_text"]})},
         AiToolDefinition{name:"reply_email".into(),description:"Replies to an email in its original thread. Requires explicit user approval.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"},"message_id":{"type":"string"},"body_text":{"type":"string"},"body_html":{"type":"string"}},"required":["account_uuid","message_id","body_text"]})},
     ]
@@ -29,6 +31,19 @@ pub(super) async fn execute(m:&MailToolContext,c:&RequestContext,name:&str,a:&Va
   Ok(json!({"account_uuid":selected.uuid,"items":page.items,"next_page_token":page.next_page_token,"total_estimate":page.total_estimate}))
  },
  "get_email"=>{let account=account(m,c,arg(a,"account_uuid")?).await?;let message=m.mail_service.message(&account,arg(a,"message_id")?,c).await?;Ok(serde_json::to_value(message).unwrap_or(Value::Null))},
+ "list_email_drafts"=>{
+  let account=account(m,c,arg(a,"account_uuid")?).await?;
+  let drafts=m.draft_service.list(account.uuid,c).await?;
+  Ok(json!({"drafts":drafts}))
+ },
+ "save_email_draft"=>{
+  let account=account(m,c,arg(a,"account_uuid")?).await?;
+  let to=if a.get("to").is_some(){addresses(a,"to")?}else{vec![]};
+  let draft_uuid=a.get("draft_uuid").and_then(Value::as_str).map(Uuid::parse_str).transpose().map_err(|_|AppError::Validation("Invalid draft_uuid".into()))?;
+  let request=MailSendRequest{to,cc:vec![],bcc:vec![],subject:a.get("subject").and_then(Value::as_str).unwrap_or_default().to_owned(),body_text:a.get("body_text").and_then(Value::as_str).map(str::to_owned),body_html:None,reply_to_message_id:None,thread_id:None,attachments:vec![]};
+  let draft=m.draft_service.save(account.uuid,draft_uuid,request,c).await?;
+  Ok(json!({"draft":draft}))
+ },
  "send_email"=>{
   let account=account(m,c,arg(a,"account_uuid")?).await?;let to=addresses(a,"to")?;if to.is_empty(){return Err(AppError::Validation("At least one recipient is required".into()))}
   let req=MailSendRequest{to,cc:if a.get("cc").is_some(){addresses(a,"cc")?}else{vec![]},bcc:if a.get("bcc").is_some(){addresses(a,"bcc")?}else{vec![]},subject:arg(a,"subject")?.into(),body_text:a.get("body_text").and_then(Value::as_str).map(str::to_owned),body_html:a.get("body_html").and_then(Value::as_str).map(str::to_owned),reply_to_message_id:None,thread_id:None,attachments:vec![]};
