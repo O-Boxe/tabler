@@ -159,6 +159,21 @@ pub async fn list_account_messages(
 ) -> Result<Json<crate::mail::MailMessagePage>, AppError> {
     let account = state.mail_account_service.get(uuid, &context).await?;
     let account_ref = mail_account_ref(account);
+
+    // Native providers are the source of truth for listing and search. Avoid
+    // merging stale/partial local index rows into their results.
+    if state.mail_service.index_strategy(&account_ref)? == crate::mail::provider::MailIndexStrategy::Native {
+        query.limit = Some(query.limit.unwrap_or(30).clamp(1, 100));
+        if let Some(token) = query.page_token.take() {
+            query.page_token = Some(token.strip_prefix("gmail:").unwrap_or(&token).to_owned());
+        }
+        let page = match state.mail_service.search_provider(&account_ref, query.clone(), &context).await? {
+            Some(page) => page,
+            None => state.mail_service.messages(&account_ref, query, &context).await?,
+        };
+        return Ok(Json(page));
+    }
+
     let limit = query.limit.unwrap_or(30).clamp(1, 100) as usize;
     let use_provider_search = query.search.as_ref().is_some_and(|v| !v.trim().is_empty())
         || query.from.as_ref().is_some_and(|v| !v.trim().is_empty())
