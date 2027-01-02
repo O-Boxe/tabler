@@ -35,7 +35,7 @@ pub async fn execute(
             let mail = mail.ok_or(AppError::AccessRestricted)?;
             emails::execute(mail, context, name, arguments).await
         }
-        _ => Err(AppError::Validation(format!("Unknown AI tool: {name}")),
+        _ => Err(AppError::Validation(format!("Unknown AI tool: {name}"))),
     }
 }
 
