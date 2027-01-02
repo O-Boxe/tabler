@@ -53,6 +53,7 @@ mod m20270101_070000_create_files;
 mod m20270102_000000_add_mail_sync_heartbeat;
 mod m20270102_010000_add_mail_sync_estimates;
 mod m20270102_020000_add_mail_content_progress;
+mod m20270102_030000_create_mail_drafts;
 
 pub struct Migrator;
 
@@ -113,6 +114,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20270102_000000_add_mail_sync_heartbeat::Migration),
             Box::new(m20270102_010000_add_mail_sync_estimates::Migration),
             Box::new(m20270102_020000_add_mail_content_progress::Migration),
+            Box::new(m20270102_030000_create_mail_drafts::Migration),
         ]
     }
 }
