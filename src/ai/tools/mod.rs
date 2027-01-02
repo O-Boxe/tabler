@@ -1,5 +1,6 @@
 //! Provider-independent AI tool catalogue and dispatcher.
 pub mod fields;
+pub mod emails;
 pub mod records;
 pub mod tables;
 
@@ -13,6 +14,7 @@ pub fn definitions() -> Vec<AiToolDefinition> {
     let mut tools = tables::definitions();
     tools.extend(fields::definitions());
     tools.extend(records::definitions());
+    tools.extend(emails::definitions());
     tools
 }
 
@@ -21,6 +23,7 @@ pub async fn execute(
     context: &RequestContext,
     name: &str,
     arguments: &Value,
+    mail: Option<&super::registry::MailToolContext>,
 ) -> Result<Value, AppError> {
     match name {
         "list_tables" | "get_table_schema" => tables::execute(db, context, name, arguments).await,
@@ -28,7 +31,11 @@ pub async fn execute(
         "list_records" | "get_record" | "create_record" | "update_record" | "delete_record" => {
             records::execute(db, context, name, arguments).await
         }
-        _ => Err(AppError::Validation(format!("Unknown AI tool: {name}"))),
+        "list_email_accounts" | "list_email_folders" | "search_emails" | "get_email" | "send_email" | "reply_email" => {
+            let mail = mail.ok_or(AppError::AccessRestricted)?;
+            emails::execute(mail, context, name, arguments).await
+        }
+        _ => Err(AppError::Validation(format!("Unknown AI tool: {name}")),
     }
 }
 
