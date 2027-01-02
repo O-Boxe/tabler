@@ -128,6 +128,7 @@ async fn main() {
     let file_service = files::FileService::new(db.clone());
 
     let mail_account_service = mail::MailAccountService::new(db.clone());
+    let mail_draft_service = mail::drafts::MailDraftService::new(db.clone(), mail_account_service.clone());
     let mail_oauth_service = mail::oauth::MailOAuthService::new(db.clone(), mail_account_service.clone());
     let outlook_oauth_service = mail::outlook_oauth::OutlookOAuthService::new(db.clone(), mail_account_service.clone());
     let mut mail_provider_registry = mail::MailProviderRegistry::default();
@@ -155,6 +156,7 @@ async fn main() {
         file_service,
         mail_service,
         mail_account_service,
+        mail_draft_service,
         mail_oauth_service,
         outlook_oauth_service,
         mail_index_service,
