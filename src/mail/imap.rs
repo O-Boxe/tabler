@@ -45,7 +45,8 @@ struct ImapConfig {
     smtp_password: Option<String>,
 }
 
-fn default_imap_port() -> u16 { 993 }\nfn default_smtp_security() -> String { "starttls".into() }
+fn default_imap_port() -> u16 { 993 }
+fn default_smtp_security() -> String { "starttls".into() }
 
 type ImapSession = imap::Session<native_tls::TlsStream<TcpStream>>;
 
@@ -404,8 +405,73 @@ impl MailProvider for ImapProvider {
         Ok(MailProviderSyncBatch { messages, next_cursor, has_more })
     }
 
-    async fn send_message(&self, _account: &MailAccountRef, _request: MailSendRequest, _context: &RequestContext) -> Result<MailSendResult, AppError> {
-        Err(AppError::Integration("SMTP is not configured for this IMAP account yet.".into()))
+    async fn send_message(&self, account: &MailAccountRef, request: MailSendRequest, context: &RequestContext) -> Result<MailSendResult, AppError> {
+        if request.to.is_empty() && request.cc.is_empty() && request.bcc.is_empty() {
+            return Err(AppError::Validation("At least one recipient is required.".into()));
+        }
+        if request.body_text.is_none() && request.body_html.is_none() {
+            return Err(AppError::Validation("An email body is required.".into()));
+        }
+        let config = self.config(account, context).await?;
+        let host = config.smtp_host.clone().filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| AppError::Integration("SMTP host is not configured for this account.".into()))?;
+        let port = config.smtp_port.unwrap_or(587);
+        let username = config.smtp_username.clone().unwrap_or_else(|| config.username.clone());
+        let password = config.smtp_password.clone().unwrap_or_else(|| config.password.clone());
+        let security = config.smtp_security.to_ascii_lowercase();
+        let from = Mailbox::new(None, username.parse().map_err(|_| AppError::Validation("Invalid SMTP sender address.".into()))?);
+        let mut builder = Message::builder().from(from).subject(request.subject.clone());
+        let parse_mailbox = |address: &MailAddress| -> Result<Mailbox, AppError> {
+            let email = address.email.parse().map_err(|_| AppError::Validation(format!("Invalid email address: {}", address.email)))?;
+            Ok(Mailbox::new(address.name.clone(), email))
+        };
+        for address in &request.to { builder = builder.to(parse_mailbox(address)?); }
+        for address in &request.cc { builder = builder.cc(parse_mailbox(address)?); }
+        for address in &request.bcc { builder = builder.bcc(parse_mailbox(address)?); }
+
+        let body = match (request.body_text.clone(), request.body_html.clone()) {
+            (Some(text), Some(html)) => MultiPart::alternative()
+                .singlepart(SinglePart::plain(text))
+                .singlepart(SinglePart::html(html)),
+            (Some(text), None) => MultiPart::alternative().singlepart(SinglePart::plain(text)),
+            (None, Some(html)) => MultiPart::alternative().singlepart(SinglePart::html(html)),
+            (None, None) => unreachable!(),
+        };
+        let body = if request.attachments.is_empty() {
+            body
+        } else {
+            let mut mixed = MultiPart::mixed().multipart(body);
+            for attachment in &request.attachments {
+                let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &attachment.content_base64)
+                    .or_else(|_| base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &attachment.content_base64))
+                    .map_err(|_| AppError::Validation(format!("Attachment '{}' contains invalid base64 data.", attachment.filename)))?;
+                if bytes.len() > 20 * 1024 * 1024 {
+                    return Err(AppError::Validation(format!("Attachment '{}' exceeds the 20 MB limit.", attachment.filename)));
+                }
+                let mime = ContentType::parse(attachment.content_type.as_deref().unwrap_or("application/octet-stream"))
+                    .map_err(|_| AppError::Validation("Invalid attachment MIME type.".into()))?;
+                mixed = mixed.singlepart(Attachment::new(attachment.filename.clone()).body(bytes, mime));
+            }
+            mixed
+        };
+        let message_id = format!("<{}@tabler>", Uuid::new_v4());
+        let message = builder.message_id(Some(message_id.clone())).multipart(body)
+            .map_err(|error| AppError::Validation(format!("Could not build email: {error}")))?;
+        let credentials = Credentials::new(username, password);
+        let transport = match security.as_str() {
+            "tls" | "ssl" => AsyncSmtpTransport::<Tokio1Executor>::relay(&host)
+                .map_err(|error| AppError::Integration(format!("Invalid SMTP TLS configuration: {error}")))?
+                .port(port).credentials(credentials).build(),
+            "starttls" => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&host)
+                .map_err(|error| AppError::Integration(format!("Invalid SMTP STARTTLS configuration: {error}")))?
+                .port(port).credentials(credentials).build(),
+            "none" => AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host)
+                .port(port).credentials(credentials).build(),
+            _ => return Err(AppError::Validation("SMTP security must be 'starttls', 'tls' or 'none'.".into())),
+        };
+        transport.send(message).await
+            .map_err(|error| AppError::Integration(format!("SMTP delivery failed: {error}")))?;
+        Ok(MailSendResult { message_id, thread_id: request.thread_id, accepted: true })
     }
 
     async fn set_read(&self, _account: &MailAccountRef, _message_id: &str, _is_read: bool, _context: &RequestContext) -> Result<(), AppError> {
