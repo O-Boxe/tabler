@@ -111,7 +111,8 @@ impl MailSyncService {
             .filter(mail_sync_states::Column::AccountUuid.eq(account_uuid))
             .filter(mail_sync_states::Column::FolderUuid.is_null())
             .one(&self.db).await?;
-        let should_estimate = existing_state.as_ref().is_none_or(|state| {
+        let should_estimate = provider.index_strategy() == crate::mail::provider::MailIndexStrategy::Full
+            && existing_state.as_ref().is_none_or(|state| {
             state.cursor.as_deref().is_none_or(|cursor| cursor.starts_with("page|"))
         });
         // Estimates are best-effort: a quota error must never prevent the sync
@@ -239,6 +240,22 @@ impl MailSyncService {
         context: &RequestContext,
         state_uuid: Uuid,
     ) -> Result<MailSyncReport, AppError> {
+        if provider.index_strategy() == crate::mail::provider::MailIndexStrategy::Native {
+            // Native providers own listing, search and incremental change tracking.
+            // Do not enumerate every message just to duplicate their searchable data.
+            self.update_phase(state_uuid, "native").await?;
+            self.mark_success(state_uuid).await?;
+            return Ok(MailSyncReport {
+                account_uuid,
+                pages: 0,
+                indexed: 0,
+                inserted: 0,
+                updated: 0,
+                has_more: false,
+                next_cursor: None,
+            });
+        }
+
         self.update_phase(state_uuid, "discovering").await?;
         let folders = provider.list_folders(account, context).await?;
         self.index.sync_folders(account_uuid, folders).await
