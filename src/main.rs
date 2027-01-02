@@ -150,6 +150,7 @@ async fn main() {
         mail_service.clone(),
         mail_account_service.clone(),
         mail_search_service.clone(),
+        mail_draft_service.clone(),
     );
 
     let state = AppState {
