@@ -558,7 +558,13 @@ impl MailProvider for GmailProvider {
                   ("metadataHeaders", "Subject".into()), ("metadataHeaders", "Date".into()),
                   ("metadataHeaders", "Reply-To".into()), ("metadataHeaders", "Message-ID".into())],
             ).await?;
-            items.push(Self::to_message(Self::normalize(&metadata)?).summary);
+            let mut summary = Self::to_message(Self::normalize(&metadata)?).summary;
+            // Metadata format intentionally omits MIME parts. Preserve a known
+            // positive attachment filter rather than reporting a false negative.
+            if query.has_attachments == Some(true) {
+                summary.has_attachments = true;
+            }
+            items.push(summary);
         }
 
         Ok(Some(MailMessagePage {
