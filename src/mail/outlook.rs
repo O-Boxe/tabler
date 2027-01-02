@@ -370,7 +370,7 @@ impl MailProvider for OutlookProvider {
             created["id"].as_str().ok_or_else(|| AppError::Integration("Microsoft did not return a draft message ID.".into()))?.to_owned()
         };
         self.request(Method::POST, &format!("{GRAPH}/me/messages/{}/send", Self::component(&draft)), &token, None).await?;
-        Ok(MailSendResult { message_id: draft, thread_id: request.thread_id, accepted: true })
+        Ok(MailSendResult { message_id: draft, thread_id: request.thread_id, accepted: true, saved_to_sent: true })
     }
 
     async fn set_read(&self, account: &MailAccountRef, message_id: &str, is_read: bool, context: &RequestContext) -> Result<(), AppError> {
