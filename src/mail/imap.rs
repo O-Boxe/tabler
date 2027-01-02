@@ -5,6 +5,12 @@ use async_trait::async_trait;
 use chrono::DateTime;
 use futures_util::{stream, StreamExt, TryStreamExt};
 use mailparse::{MailAddr, MailHeaderMap, ParsedMail};
+use lettre::{
+    message::{header::ContentType, Attachment, Mailbox, MultiPart, SinglePart},
+    transport::smtp::authentication::Credentials,
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+};
+use std::str::FromStr;
 use native_tls::TlsConnector;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -30,7 +36,7 @@ struct ImapConfig {
     password: String,
 }
 
-fn default_imap_port() -> u16 { 993 }
+fn default_imap_port() -> u16 { 993 }\nfn default_smtp_security() -> String { "starttls".into() }
 
 type ImapSession = imap::Session<native_tls::TlsStream<TcpStream>>;
 
@@ -50,7 +56,7 @@ impl ImapProvider {
     async fn config(&self, account: &MailAccountRef, context: &RequestContext) -> Result<ImapConfig, AppError> {
         let credentials = self.accounts.credentials(account.uuid, context).await?;
         serde_json::from_value(credentials).map_err(|_| AppError::Integration(
-            "IMAP credentials are invalid. Expected imap_host, imap_port, username and password.".into()
+            "Mail credentials are invalid. Expected IMAP settings plus SMTP host/port/security for sending.".into()
         ))
     }
 
