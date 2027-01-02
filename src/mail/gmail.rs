@@ -423,7 +423,7 @@ impl GmailProvider {
             // Space out expensive messages.get calls to stay below Gmail's
             // per-user query-cost quota during initial and incremental syncs.
             tokio::time::sleep(Duration::from_millis(250)).await;
-            let raw = self.get_raw(&id, token).await?;
+            let raw = self.get_json(&format!("/messages/{}", Self::path_component(&id)), token, &[("format", "metadata".into()), ("metadataHeaders", "From".into()), ("metadataHeaders", "To".into()), ("metadataHeaders", "Cc".into()), ("metadataHeaders", "Bcc".into()), ("metadataHeaders", "Reply-To".into()), ("metadataHeaders", "Subject".into()), ("metadataHeaders", "Date".into()), ("metadataHeaders", "Message-ID".into())]).await?;
             messages.push(Self::normalize(&raw)?);
         }
         Ok(MailProviderSyncBatch { messages, next_cursor, has_more })
@@ -730,6 +730,22 @@ impl MailProvider for GmailProvider {
                 self.fetch_message_batch(ids, next_cursor, next_page.is_some(), &token).await
             }
         }
+    }
+
+    async fn fetch_message_content(
+        &self,
+        account: &MailAccountRef,
+        message_ids: &[String],
+        context: &RequestContext,
+    ) -> Result<Vec<NormalizedMailMessage>, AppError> {
+        let token = self.access_token(account, context).await?;
+        let mut messages = Vec::with_capacity(message_ids.len());
+        for id in message_ids {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let raw = self.get_raw(id, &token).await?;
+            messages.push(Self::normalize(&raw)?);
+        }
+        Ok(messages)
     }
 
     async fn estimated_message_count(&self, account: &MailAccountRef, context: &RequestContext) -> Result<Option<u64>, AppError> {
