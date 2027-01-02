@@ -37,10 +37,15 @@ type ImapSession = imap::Session<native_tls::TlsStream<TcpStream>>;
 #[derive(Clone)]
 pub struct ImapProvider {
     accounts: MailAccountService,
+    connections: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
 impl ImapProvider {
-    pub fn new(accounts: MailAccountService) -> Self { Self { accounts } }
+    pub fn new(accounts: MailAccountService) -> Self {
+        let max_connections = std::env::var("TABLER_IMAP_CONNECTIONS").ok()
+            .and_then(|value| value.parse::<usize>().ok()).unwrap_or(8).clamp(1, 16);
+        Self { accounts, connections: std::sync::Arc::new(tokio::sync::Semaphore::new(max_connections)) }
+    }
 
     async fn config(&self, account: &MailAccountRef, context: &RequestContext) -> Result<ImapConfig, AppError> {
         let credentials = self.accounts.credentials(account.uuid, context).await?;
@@ -307,15 +312,21 @@ impl MailProvider for ImapProvider {
         let selected = uids.into_iter().take(page_size).collect::<Vec<_>>();
         let chunk_size = 50usize;
         let chunks = selected.chunks(chunk_size).map(|chunk| chunk.to_vec()).collect::<Vec<_>>();
-        let concurrency = std::env::var("TABLER_IMAP_CONNECTIONS").ok()
-            .and_then(|value| value.parse::<usize>().ok()).unwrap_or(8).clamp(1, 16);
+        // Keep a small queue of pending chunks; the shared semaphore limits
+        // total live IMAP sessions across all accounts and concurrent sync jobs.
+        let concurrency = 16usize;
         let config = config.clone();
         let folder_for_fetch = folder.clone();
         let mut messages = stream::iter(chunks.into_iter().map(|chunk| {
             let config = config.clone();
             let folder = folder_for_fetch.clone();
+            let semaphore = self.connections.clone();
             async move {
-                tokio::task::spawn_blocking(move || Self::fetch_chunk(&config, &folder, &chunk))
+                let permit = semaphore.acquire_owned().await.map_err(Self::provider_error)?;
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    Self::fetch_chunk(&config, &folder, &chunk)
+                })
                     .await.map_err(Self::provider_error)?
                     .map_err(Self::provider_error)
             }
