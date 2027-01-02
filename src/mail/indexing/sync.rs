@@ -289,8 +289,14 @@ impl MailSyncService {
 
         self.update_phase(state_uuid, "metadata").await?;
         let mut metadata_processed = 0_u64;
+        // Some providers (notably IMAP) return complete MIME bodies during the
+        // listing phase. Count those bodies here so the content bar reflects
+        // actual indexed content instead of remaining at zero until phase two.
         loop {
             let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 100, context).await?;
+            let content_in_batch = batch.messages.iter().filter(|message| {
+                message.body_text.is_some() || message.body_html.is_some() || !message.attachments.is_empty()
+            }).count() as u64;
             let concurrency = indexing_concurrency();
             let semaphore = indexing_semaphore();
             let results = stream::iter(batch.messages.into_iter().map(|message| {
@@ -323,13 +329,14 @@ impl MailSyncService {
             report.pages = report.pages.saturating_add(1);
             report.indexed += indexed;
             metadata_processed = metadata_processed.saturating_add(indexed);
+            content_processed = content_processed.saturating_add(content_in_batch);
             report.inserted += inserted;
             report.updated += updated;
             report.has_more = batch.has_more;
             report.next_cursor = cursor.clone();
 
             self.save_progress(state_uuid, cursor.as_deref(), report.indexed, u64::from(report.pages)).await?;
-            self.save_phase_counts(state_uuid, "metadata", metadata_processed, 0).await?;
+            self.save_phase_counts(state_uuid, "metadata", metadata_processed, content_processed).await?;
             if !batch.has_more { break; }
         }
 
