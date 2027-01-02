@@ -633,6 +633,19 @@ impl MailProvider for GmailProvider {
         }))
     }
 
+    async fn get_thread(&self, account: &MailAccountRef, thread_id: &str, context: &RequestContext) -> Result<Vec<MailMessage>, AppError> {
+        let token = self.access_token(account, context).await?;
+        self.schedule_quota(account.uuid, 10).await;
+        let raw = self.get_json(
+            &format!("/threads/{}", Self::path_component(thread_id)),
+            &token,
+            &[("format", "full".into())],
+        ).await?;
+        let messages = raw.get("messages").and_then(Value::as_array).into_iter().flatten();
+        let normalized = messages.map(Self::normalize).collect::<Result<Vec<_>, _>>()?;
+        Ok(normalized.into_iter().map(Self::to_message).collect())
+    }
+
     async fn get_message(&self, account: &MailAccountRef, message_id: &str, context: &RequestContext) -> Result<MailMessage, AppError> {
         let token = self.access_token(account, context).await?;
         let raw = self.get_raw_limited(account.uuid, message_id, &token).await?;
