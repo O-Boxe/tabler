@@ -502,13 +502,15 @@ impl MailProvider for ImapProvider {
             let _ = session.logout();
             Ok(())
         }).await.map_err(|error| format!("IMAP Sent task failed: {error}"))?;
+        let saved_to_sent = append_result.is_ok();
         if let Err(error) = append_result {
             // SMTP already accepted the message. Do not report a send failure,
-            // otherwise callers may retry and send a duplicate.
+            // otherwise callers may retry and send a duplicate. The result
+            // exposes saved_to_sent=false so the UI can warn the user.
             eprintln!("Mail sent successfully but could not be copied to IMAP Sent: {error}");
         }
 
-        Ok(MailSendResult { message_id, thread_id: request.thread_id, accepted: true })
+        Ok(MailSendResult { message_id, thread_id: request.thread_id, accepted: true, saved_to_sent })
     }
 
     async fn set_read(&self, _account: &MailAccountRef, _message_id: &str, _is_read: bool, _context: &RequestContext) -> Result<(), AppError> {
