@@ -290,7 +290,9 @@ impl MailProvider for ImapProvider {
         let discovery_folder_uids = folder_uids.clone();
         let (folders, selected_folder, uids) = tokio::task::spawn_blocking(move || {
             let mut session = Self::connect(&config_for_discovery).map_err(Self::provider_error)?;
-            let folders = Self::folders(&config_for_discovery).map_err(Self::provider_error)?;
+            let folders = session.list(None, Some("*"))
+                .map_err(Self::provider_error)?
+                .iter().map(|mailbox| mailbox.name().to_owned()).collect::<Vec<_>>();
             if folders.is_empty() {
                 let _ = session.logout();
                 return Ok((folders, None, Vec::new()));
