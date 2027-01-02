@@ -2,7 +2,7 @@
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-    QueryFilter, TransactionTrait,
+    QueryFilter, QueryOrder, TransactionTrait,
 };
 use uuid::Uuid;
 use crate::mail::types::MailFolder;
@@ -72,6 +72,24 @@ impl MailIndexService {
         Ok(())
     }
 
+    /// Lists a small oldest-first batch of messages whose body has not been fetched.
+    pub async fn pending_content_ids(
+        &self,
+        account_uuid: Uuid,
+        limit: u64,
+    ) -> Result<Vec<String>, sea_orm::DbErr> {
+        Ok(mail_messages::Entity::find()
+            .filter(mail_messages::Column::AccountUuid.eq(account_uuid))
+            .filter(mail_messages::Column::ContentIndexed.eq(false))
+            .order_by_asc(mail_messages::Column::ReceivedAt)
+            .limit(limit)
+            .all(&self.db)
+            .await?
+            .into_iter()
+            .map(|message| message.provider_message_id)
+            .collect())
+    }
+
     /// Inserts or updates a message atomically. Re-indexing the same provider
     /// message is safe and replaces its participant, attachment and folder links.
     pub async fn index_message(
@@ -121,6 +139,7 @@ impl MailIndexService {
             is_starred: Set(message.is_starred),
             is_important: Set(message.is_important),
             has_attachments: Set(!message.attachments.is_empty()),
+            content_indexed: Set(message.body_text.is_some() || message.body_html.is_some()),
             headers: Set(message.headers.clone().into()),
             indexed_at: Set(Utc::now().fixed_offset()),
             created_at: existing_created_at(&txn, message_uuid, inserted).await?,
