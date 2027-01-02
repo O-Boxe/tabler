@@ -5,7 +5,8 @@ use sea_orm::{
     DatabaseConnection, EntityTrait, QueryFilter,
 };
 use serde::Serialize;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use tokio::sync::Semaphore;
 use futures_util::{stream, StreamExt, TryStreamExt};
 use uuid::Uuid;
 
@@ -27,6 +28,11 @@ fn indexing_concurrency() -> usize {
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(8)
         .clamp(1, 32)
+}
+
+fn indexing_semaphore() -> Arc<Semaphore> {
+    static SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    Arc::clone(SEMAPHORE.get_or_init(|| Arc::new(Semaphore::new(indexing_concurrency()))))
 }
 
 #[derive(Debug, Clone)]
@@ -286,9 +292,15 @@ impl MailSyncService {
         loop {
             let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 100, context).await?;
             let concurrency = indexing_concurrency();
+            let semaphore = indexing_semaphore();
             let results = stream::iter(batch.messages.into_iter().map(|message| {
                 let index = self.index.clone();
-                async move { index.index_message(account_uuid, message).await }
+                let semaphore = semaphore.clone();
+                async move {
+                    let _permit = semaphore.acquire_owned().await
+                        .map_err(|error| sea_orm::DbErr::Custom(format!("mail index semaphore closed: {error}")))?;
+                    index.index_message(account_uuid, message).await
+                }
             }))
             .buffer_unordered(concurrency)
             .try_collect::<Vec<_>>()
@@ -331,9 +343,15 @@ impl MailSyncService {
             let messages = provider.fetch_message_content(account, &ids, context).await?;
             if messages.is_empty() { break; }
             let concurrency = indexing_concurrency();
+            let semaphore = indexing_semaphore();
             let results = stream::iter(messages.into_iter().map(|message| {
                 let index = self.index.clone();
-                async move { index.index_message(account_uuid, message).await }
+                let semaphore = semaphore.clone();
+                async move {
+                    let _permit = semaphore.acquire_owned().await
+                        .map_err(|error| sea_orm::DbErr::Custom(format!("mail index semaphore closed: {error}")))?;
+                    index.index_message(account_uuid, message).await
+                }
             }))
             .buffer_unordered(concurrency)
             .try_collect::<Vec<_>>()
