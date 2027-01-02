@@ -97,17 +97,17 @@ pub async fn sync_account(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
     Path(uuid): Path<Uuid>,
-) -> Result<Json<serde_json::Value>, AppError> {
-    let report = state.mail_sync_service.sync_account(uuid, &context, 100, 10).await?;
-    Ok(Json(serde_json::json!({
-        "account_uuid": report.account_uuid,
-        "pages": report.pages,
-        "indexed": report.indexed,
-        "inserted": report.inserted,
-        "updated": report.updated,
-        "has_more": report.has_more,
-        "next_cursor": report.next_cursor,
-    })))
+) -> Result<(StatusCode, Json<crate::mail::indexing::sync::MailSyncStatus>), AppError> {
+    let status = state.mail_sync_service.start_sync(uuid, &context).await?;
+    Ok((StatusCode::ACCEPTED, Json(status)))
+}
+
+pub async fn get_sync_status(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path(uuid): Path<Uuid>,
+) -> Result<Json<crate::mail::indexing::sync::MailSyncStatus>, AppError> {
+    Ok(Json(state.mail_sync_service.get_status(uuid, &context).await?))
 }
 
 
