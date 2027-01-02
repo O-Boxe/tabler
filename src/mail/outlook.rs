@@ -314,6 +314,28 @@ impl MailProvider for OutlookProvider {
         self.list_messages(account, query, context).await.map(Some)
     }
 
+    async fn get_thread(&self, account: &MailAccountRef, thread_id: &str, context: &RequestContext) -> Result<Vec<MailMessage>, AppError> {
+        let token = self.access_token(account, context).await?;
+        let filter = format!("conversationId eq {}", Self::odata_string(thread_id));
+        let path = format!(
+            "/me/messages?$filter={}&$orderby=receivedDateTime%20asc&$top=100&$select=id,conversationId,internetMessageId,subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,sentDateTime,body,bodyPreview,isRead,flag,importance,hasAttachments,parentFolderId,internetMessageHeaders,attachments",
+            Self::component(&filter),
+        );
+        let mut url = format!("{GRAPH}{path}");
+        let mut messages = Vec::new();
+        loop {
+            let page = self.request(Method::GET, &url, &token, None).await?;
+            for raw in page["value"].as_array().into_iter().flatten() {
+                messages.push(Self::to_message(Self::normalize(raw)?));
+            }
+            match page["@odata.nextLink"].as_str() {
+                Some(next) => url = next.to_owned(),
+                None => break,
+            }
+        }
+        Ok(messages)
+    }
+
     async fn get_message(&self, account: &MailAccountRef, message_id: &str, context: &RequestContext) -> Result<MailMessage, AppError> {
         let token = self.access_token(account, context).await?;
         let id = Self::component(message_id);
