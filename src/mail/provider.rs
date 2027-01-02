@@ -15,7 +15,7 @@ use super::types::{
 pub enum MailIndexStrategy {
     /// Store message metadata and content locally for provider-independent search.
     Full,
-    /// Delegate listing and search to the provider; only cache explicitly opened messages.
+    /// Delegate listing and search to the provider without bulk-copying the mailbox.
     Native,
 }
 
