@@ -196,7 +196,7 @@ impl MailProvider for ImapProvider {
             authentication: vec![MailAuthenticationMethod::ImapSmtp, MailAuthenticationMethod::ApplicationPassword],
             capabilities: MailCapabilities {
                 folders: true, list_messages: true, read_message: true, search: true,
-                flags: true, incremental_sync: true,
+                incremental_sync: true,
                 ..Default::default()
             },
         }
@@ -226,7 +226,7 @@ impl MailProvider for ImapProvider {
         }).await.map_err(Self::provider_error)?
     }
 
-    async fn list_messages(&self, account: &MailAccountRef, query: MailMessageQuery, context: &RequestContext) -> Result<MailMessagePage, AppError> {
+    async fn list_messages(&self, account: &MailAccountRef, _query: MailMessageQuery, context: &RequestContext) -> Result<MailMessagePage, AppError> {
         let batch = self.fetch_sync_batch(account, query.page_token.as_deref(), query.limit.unwrap_or(100), context).await?;
         let items = batch.messages.into_iter().map(|message| MailMessageSummary {
             id: message.provider_message_id, thread_id: message.provider_thread_id,
@@ -273,7 +273,7 @@ impl MailProvider for ImapProvider {
 
     async fn fetch_sync_batch(&self, account: &MailAccountRef, cursor: Option<&str>, limit: u16, context: &RequestContext) -> Result<MailProviderSyncBatch, AppError> {
         let config = self.config(account, context).await?;
-        let mut cursor_state = cursor
+        let cursor_state = cursor
             .and_then(|value| value.strip_prefix("imapv1:"))
             .and_then(|value| base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, value).ok())
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -337,8 +337,8 @@ impl MailProvider for ImapProvider {
                 folder_index = 0;
             }
         }
-        cursor_state = json!({ "folder_index": folder_index, "uids": folder_uids });
-        let encoded = serde_json::to_vec(&cursor_state)
+        let next_state = json!({ "folder_index": folder_index, "uids": folder_uids });
+        let encoded = serde_json::to_vec(&next_state)
             .map(|bytes| base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, bytes))
             .map_err(Self::provider_error)?;
         let next_cursor = Some(format!("imapv1:{encoded}"));
