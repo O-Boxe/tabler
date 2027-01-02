@@ -537,38 +537,10 @@ impl MailProvider for GmailProvider {
     }
 
     async fn list_messages(&self, account: &MailAccountRef, query: MailMessageQuery, context: &RequestContext) -> Result<MailMessagePage, AppError> {
-        let token = self.access_token(account, context).await?;
-        let mut terms = Vec::new();
-        if query.unread_only { terms.push("is:unread".to_owned()); }
-        if query.starred_only { terms.push("is:starred".to_owned()); }
-        if query.important_only { terms.push("is:important".to_owned()); }
-        if let Some(search) = query.search { terms.push(search); }
-        if let Some(from) = query.from { terms.push(format!("from:{from}")); }
-        if let Some(to) = query.to { terms.push(format!("to:{to}")); }
-        if let Some(participant) = query.participant { terms.push(format!("{{from:{participant} to:{participant} cc:{participant}}}")); }
-        if let Some(after) = query.after { terms.push(format!("after:{after}")); }
-        if let Some(before) = query.before { terms.push(format!("before:{before}")); }
-        if query.has_attachments == Some(true) { terms.push("has:attachment".into()); }
-        if query.has_attachments == Some(false) { terms.push("-has:attachment".into()); }
-        let mut params = vec![("maxResults", query.limit.unwrap_or(30).clamp(1, 100).to_string())];
-        if let Some(folder) = query.folder_id { params.push(("labelIds", folder)); }
-        if !terms.is_empty() { params.push(("q", terms.join(" "))); }
-        if let Some(page) = query.page_token { params.push(("pageToken", page)); }
-        let response = self.get_json("/messages", &token, &params).await?;
-        let ids = response.get("messages").and_then(Value::as_array).into_iter().flatten()
-            .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_owned)).collect::<Vec<_>>();
-        let mut items = Vec::with_capacity(ids.len());
-        for id in ids {
-            let raw = self.get_raw_limited(account.uuid, &id, &token).await?;
-            let normalized = Self::normalize(&raw)?;
-            let message = Self::to_message(normalized);
-            items.push(message.summary);
-        }
-        Ok(MailMessagePage {
-            items,
-            next_page_token: response.get("nextPageToken").and_then(Value::as_str).map(str::to_owned),
-            total_estimate: response.get("resultSizeEstimate").and_then(Value::as_u64),
-        })
+        // Listing is metadata-only. Bodies and attachments are fetched only after
+        // the user opens a message (or requests its conversation).
+        self.search_messages(account, query, context).await?
+            .ok_or_else(|| AppError::Integration("Gmail metadata listing is unavailable.".into()))
     }
 
     /// Native Gmail search. Fetches only message metadata (headers + labels),
