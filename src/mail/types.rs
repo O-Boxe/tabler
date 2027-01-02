@@ -160,6 +160,8 @@ pub struct MailSendResult {
     pub message_id: String,
     pub thread_id: Option<String>,
     pub accepted: bool,
+    #[serde(default)]
+    pub saved_to_sent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
