@@ -519,6 +519,55 @@ impl MailProvider for GmailProvider {
         })
     }
 
+    /// Native Gmail search. Fetches only message metadata (headers + labels),
+    /// never full MIME bodies, so remote fallback stays substantially cheaper
+    /// than the legacy list_messages implementation.
+    async fn search_messages(&self, account: &MailAccountRef, query: MailMessageQuery, context: &RequestContext) -> Result<Option<MailMessagePage>, AppError> {
+        let token = self.access_token(account, context).await?;
+        let mut terms = Vec::new();
+        if query.unread_only { terms.push("is:unread".to_owned()); }
+        if query.starred_only { terms.push("is:starred".to_owned()); }
+        if query.important_only { terms.push("is:important".to_owned()); }
+        if let Some(search) = query.search.filter(|value| !value.trim().is_empty()) { terms.push(search); }
+        if let Some(from) = query.from.filter(|value| !value.trim().is_empty()) { terms.push(format!("from:{from}")); }
+        if let Some(to) = query.to.filter(|value| !value.trim().is_empty()) { terms.push(format!("to:{to}")); }
+        if let Some(participant) = query.participant.filter(|value| !value.trim().is_empty()) {
+            terms.push(format!("{{from:{participant} to:{participant} cc:{participant}}}"));
+        }
+        if let Some(after) = query.after { terms.push(format!("after:{after}")); }
+        if let Some(before) = query.before { terms.push(format!("before:{before}")); }
+        if query.has_attachments == Some(true) { terms.push("has:attachment".into()); }
+        if query.has_attachments == Some(false) { terms.push("-has:attachment".into()); }
+
+        let mut params = vec![("maxResults", query.limit.unwrap_or(30).clamp(1, 100).to_string())];
+        if let Some(folder) = query.folder_id { params.push(("labelIds", folder)); }
+        if !terms.is_empty() { params.push(("q", terms.join(" "))); }
+        if let Some(page) = query.page_token { params.push(("pageToken", page)); }
+        let response = self.get_json("/messages", &token, &params).await?;
+        let ids = response.get("messages").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|message| message.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect::<Vec<_>>();
+
+        let mut items = Vec::with_capacity(ids.len());
+        for id in ids {
+            let metadata = self.get_json(
+                &format!("/messages/{}", Self::path_component(&id)),
+                &token,
+                &[("format", "metadata".into()), ("metadataHeaders", "From".into()),
+                  ("metadataHeaders", "To".into()), ("metadataHeaders", "Cc".into()),
+                  ("metadataHeaders", "Subject".into()), ("metadataHeaders", "Date".into()),
+                  ("metadataHeaders", "Reply-To".into()), ("metadataHeaders", "Message-ID".into())],
+            ).await?;
+            items.push(Self::to_message(Self::normalize(&metadata)?).summary);
+        }
+
+        Ok(Some(MailMessagePage {
+            items,
+            next_page_token: response.get("nextPageToken").and_then(Value::as_str).map(|token| format!("gmail:{token}")),
+            total_estimate: response.get("resultSizeEstimate").and_then(Value::as_u64),
+        }))
+    }
+
     async fn get_message(&self, account: &MailAccountRef, message_id: &str, context: &RequestContext) -> Result<MailMessage, AppError> {
         let token = self.access_token(account, context).await?;
         let raw = self.get_raw(message_id, &token).await?;
