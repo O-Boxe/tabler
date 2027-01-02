@@ -23,6 +23,7 @@ pub struct Model {
     pub is_starred: bool,
     pub is_important: bool,
     pub has_attachments: bool,
+    pub content_indexed: bool,
     #[sea_orm(column_type = "JsonBinary")]
     pub headers: Json,
     pub indexed_at: DateTimeWithTimeZone,
