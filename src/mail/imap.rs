@@ -10,7 +10,6 @@ use lettre::{
     transport::smtp::authentication::Credentials,
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
 };
-use std::str::FromStr;
 use native_tls::TlsConnector;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -34,6 +33,16 @@ struct ImapConfig {
     imap_port: u16,
     username: String,
     password: String,
+    #[serde(default)]
+    smtp_host: Option<String>,
+    #[serde(default)]
+    smtp_port: Option<u16>,
+    #[serde(default = "default_smtp_security")]
+    smtp_security: String,
+    #[serde(default)]
+    smtp_username: Option<String>,
+    #[serde(default)]
+    smtp_password: Option<String>,
 }
 
 fn default_imap_port() -> u16 { 993 }\nfn default_smtp_security() -> String { "starttls".into() }
@@ -211,6 +220,7 @@ impl MailProvider for ImapProvider {
             authentication: vec![MailAuthenticationMethod::ImapSmtp, MailAuthenticationMethod::ApplicationPassword],
             capabilities: MailCapabilities {
                 folders: true, list_messages: true, read_message: true, search: true,
+                send_message: true, reply: true, forward: true, attachments: true,
                 incremental_sync: true,
                 ..Default::default()
             },
