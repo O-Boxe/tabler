@@ -743,7 +743,12 @@ impl MailProvider for GmailProvider {
         for id in message_ids {
             tokio::time::sleep(Duration::from_millis(250)).await;
             let raw = self.get_raw(id, &token).await?;
-            messages.push(Self::normalize(&raw)?);
+            let mut message = Self::normalize(&raw)?;
+            // An empty body is still a completed content fetch; avoid retrying it forever.
+            if message.body_text.is_none() && message.body_html.is_none() {
+                message.body_text = Some(String::new());
+            }
+            messages.push(message);
         }
         Ok(messages)
     }
