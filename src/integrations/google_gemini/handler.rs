@@ -47,7 +47,11 @@ pub async fn generate_content(
     Extension(context): Extension<RequestContext>,
     Json(payload): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
-    let tools = crate::ai::registry::AiToolRegistry::default();
+    let tools = crate::ai::registry::AiToolRegistry::default().with_mail_services(
+        state.mail_service.clone(),
+        state.mail_account_service.clone(),
+        state.mail_search_service.clone(),
+    );
     Ok(Json(state.google_gemini_service.generate_content(payload, &context, &tools).await?))
 }
 
