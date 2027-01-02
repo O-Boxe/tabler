@@ -97,14 +97,41 @@ impl GmailProvider {
     }
 
     async fn get_json(&self, path: &str, token: &str, query: &[(&str, String)]) -> Result<Value, AppError> {
-        self.http.get(format!("{API}{path}"))
+        let response = self.http.get(format!("{API}{path}"))
             .bearer_auth(token)
             .query(query)
             .send().await
-            .map_err(|error| AppError::Integration(format!("Gmail request failed (connect={}, timeout={}): {error:#}", error.is_connect(), error.is_timeout())))?
-            .error_for_status()
-            .map_err(|error| AppError::Integration(format!("Gmail API rejected the request: {error}")))?
-            .json().await
+            .map_err(|error| AppError::Integration(format!("Gmail request failed (connect={}, timeout={}): {error:#}", error.is_connect(), error.is_timeout())))?;
+
+        let status = response.status();
+        let body = response.text().await
+            .map_err(|error| AppError::Integration(format!("Failed to read Gmail response (HTTP {status}): {error}")))?;
+        if !status.is_success() {
+            // Google includes a structured error reason in the response body.
+            // Preserve it: the HTTP status alone is not enough to distinguish
+            // missing permissions from per-user/API rate limits.
+            let details = serde_json::from_str::<Value>(&body).ok()
+                .and_then(|value| value.get("error").cloned())
+                .map(|error| {
+                    let message = error.get("message").and_then(Value::as_str).unwrap_or_default();
+                    let reasons = error.get("errors").and_then(Value::as_array)
+                        .into_iter().flatten()
+                        .filter_map(|item| item.get("reason").and_then(Value::as_str))
+                        .collect::<Vec<_>>();
+                    if reasons.is_empty() {
+                        message.to_owned()
+                    } else {
+                        format!("{message} (reason: {})", reasons.join(", "))
+                    }
+                })
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| body.chars().take(1000).collect());
+            return Err(AppError::Integration(format!(
+                "Gmail API rejected the request (HTTP {status}): {details}"
+            )));
+        }
+
+        serde_json::from_str(&body)
             .map_err(|error| AppError::Integration(format!("Invalid Gmail API response: {error}")))
     }
 
