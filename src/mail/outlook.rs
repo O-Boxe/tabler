@@ -41,7 +41,14 @@ impl OutlookProvider {
     }
 
     fn component(value: &str) -> String {
-        urlencoding::encode(value).into_owned()
+        {
+        let mut encoded = String::new();
+        for byte in value.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') { encoded.push(byte as char); }
+            else { encoded.push_str(&format!("%{byte:02X}")); }
+        }
+        encoded
+    }
     }
 
     async fn access_token(&self, account: &MailAccountRef, context: &RequestContext) -> Result<String, AppError> {
@@ -222,7 +229,7 @@ impl OutlookProvider {
         format!("{base}?{}", params.join("&"))
     }
 
-    fn odata_string(value: &str) -> String { format!("'{}'", value.replace(''', "''")) }
+    fn odata_string(value: &str) -> String { format!("'{}'", value.replace('\\'', "''")) }
 }
 
 #[async_trait]
@@ -277,8 +284,11 @@ impl MailProvider for OutlookProvider {
 
     async fn list_messages(&self, account: &MailAccountRef, query: MailMessageQuery, context: &RequestContext) -> Result<MailMessagePage, AppError> {
         let token = self.access_token(account, context).await?;
-        let path = Self::query_path(&query);
-        let page = self.get(&path, &token).await?;
+        let path = query.page_token.as_deref()
+            .filter(|value| value.starts_with("https://graph.microsoft.com/"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{GRAPH}{}", Self::query_path(&query)));
+        let page = self.request(Method::GET, &path, &token, None).await?;
         let mut items = Vec::new();
         for raw in page["value"].as_array().into_iter().flatten() {
             items.push(Self::summary(raw)?);
@@ -310,12 +320,17 @@ impl MailProvider for OutlookProvider {
             return Err(AppError::Validation("At least one recipient is required.".into()));
         }
         let token = self.access_token(account, context).await?;
-        let body_content = request.body_html.or(request.body_text).unwrap_or_default();
         let content_type = if request.body_html.is_some() { "HTML" } else { "Text" };
-        let attachments = request.attachments.iter().map(|a| {
-            let bytes = STANDARD.decode(&a.content_base64).unwrap_or_default();
-            json!({"@odata.type":"#microsoft.graph.fileAttachment","name":a.filename,"contentType":a.content_type.as_deref().unwrap_or("application/octet-stream"),"contentBytes":STANDARD.encode(bytes)})
-        }).collect::<Vec<_>>();
+        let body_content = request.body_html.clone().or(request.body_text.clone()).unwrap_or_default();
+        let mut attachments = Vec::new();
+        for attachment in &request.attachments {
+            let bytes = STANDARD.decode(&attachment.content_base64)
+                .map_err(|_| AppError::Validation(format!("Attachment '{}' contains invalid base64 data.", attachment.filename)))?;
+            if bytes.len() > 3 * 1024 * 1024 {
+                return Err(AppError::Validation("Outlook direct attachments are limited to 3 MB; larger files require an upload session.".into()));
+            }
+            attachments.push(json!({"@odata.type":"#microsoft.graph.fileAttachment","name":attachment.filename,"contentType":attachment.content_type.as_deref().unwrap_or("application/octet-stream"),"contentBytes":STANDARD.encode(bytes)}));
+        }
         let message = json!({
             "subject": request.subject,
             "body": {"contentType":content_type,"content":body_content},
