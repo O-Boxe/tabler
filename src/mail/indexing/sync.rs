@@ -256,7 +256,7 @@ impl MailSyncService {
         self.update_phase(state_uuid, "metadata").await?;
         let mut metadata_processed = 0_u64;
         loop {
-            let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 20, context).await?;
+            let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 100, context).await?;
             let mut indexed = 0_u64;
             let mut inserted = 0_u64;
             let mut updated = 0_u64;
@@ -294,7 +294,7 @@ impl MailSyncService {
         self.update_phase(state_uuid, "content").await?;
         let mut content_processed = 0_u64;
         loop {
-            let ids = self.index.pending_content_ids(account_uuid, 10).await?;
+            let ids = self.index.pending_content_ids(account_uuid, 25).await?;
             if ids.is_empty() { break; }
             let messages = provider.fetch_message_content(account, &ids, context).await?;
             if messages.is_empty() { break; }
