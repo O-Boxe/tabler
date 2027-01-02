@@ -57,6 +57,8 @@ impl ToolApprovalBroker {
             "create_record" => "Créer un enregistrement",
             "update_record" => "Modifier un enregistrement",
             "delete_record" => "Supprimer définitivement un enregistrement",
+            "send_email" => "Envoyer un email",
+            "reply_email" => "Répondre à un email",
             _ => "Exécuter une action sensible",
         }.to_string();
         let request = PendingToolApproval {
@@ -137,9 +139,27 @@ struct ToolApprovalContext {
 #[derive(Default, Clone)]
 pub struct AiToolRegistry {
     approval: Option<Arc<ToolApprovalContext>>,
+    mail: Option<Arc<MailToolContext>>,
+}
+
+#[derive(Clone)]
+pub struct MailToolContext {
+    pub mail_service: crate::mail::MailService,
+    pub account_service: crate::mail::MailAccountService,
+    pub search_service: crate::mail::indexing::MailSearchService,
 }
 
 impl AiToolRegistry {
+    pub fn with_mail_services(
+        mut self,
+        mail_service: crate::mail::MailService,
+        account_service: crate::mail::MailAccountService,
+        search_service: crate::mail::indexing::MailSearchService,
+    ) -> Self {
+        self.mail = Some(Arc::new(MailToolContext { mail_service, account_service, search_service }));
+        self
+    }
+
     pub fn with_approval(
         &self,
         broker: Arc<ToolApprovalBroker>,
@@ -149,6 +169,7 @@ impl AiToolRegistry {
     ) -> Self {
         Self {
             approval: Some(Arc::new(ToolApprovalContext { broker, user_id, conversation_uuid, events })),
+            mail: self.mail.clone(),
         }
     }
 
@@ -163,7 +184,7 @@ impl AiToolRegistry {
         name: &str,
         arguments: &Value,
     ) -> Result<Value, AppError> {
-        if matches!(name, "create_record" | "update_record" | "delete_record") {
+        if matches!(name, "create_record" | "update_record" | "delete_record" | "send_email" | "reply_email") {
             let Some(approval) = &self.approval else {
                 return Err(AppError::AccessRestricted);
             };
@@ -180,7 +201,7 @@ impl AiToolRegistry {
                 ));
             }
         }
-        super::tools::execute(db, context, name, arguments).await
+        super::tools::execute(db, context, name, arguments, self.mail.as_deref()).await
     }
 }
 
