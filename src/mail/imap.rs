@@ -99,6 +99,18 @@ impl ImapProvider {
         Ok(folders)
     }
 
+    fn decode_message_uid(message_id: &str) -> Result<(String, u32), AppError> {
+        let (encoded_folder, raw_uid) = message_id.rsplit_once('|')
+            .ok_or_else(|| AppError::Validation("Invalid IMAP message identifier.".into()))?;
+        let folder_bytes = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, encoded_folder)
+            .map_err(|_| AppError::Validation("Invalid IMAP folder identifier.".into()))?;
+        let folder = String::from_utf8(folder_bytes)
+            .map_err(|_| AppError::Validation("Invalid IMAP folder name.".into()))?;
+        let uid = raw_uid.parse::<u32>()
+            .map_err(|_| AppError::Validation("Invalid IMAP UID.".into()))?;
+        Ok((folder, uid))
+    }
+
     fn parse_addresses(value: Option<String>) -> Vec<MailAddress> {
         let Some(value) = value else { return Vec::new() };
         let Ok(addresses) = mailparse::addrparse(&value) else { return Vec::new() };
@@ -518,12 +530,32 @@ impl MailProvider for ImapProvider {
         Ok(MailSendResult { message_id, thread_id: request.thread_id, accepted: true, saved_to_sent })
     }
 
-    async fn set_read(&self, _account: &MailAccountRef, _message_id: &str, _is_read: bool, _context: &RequestContext) -> Result<(), AppError> {
-        Err(AppError::Integration("IMAP flag updates are not available yet.".into()))
+    async fn set_read(&self, account: &MailAccountRef, message_id: &str, is_read: bool, context: &RequestContext) -> Result<(), AppError> {
+        let config = self.config(account, context).await?;
+        let (folder, uid) = Self::decode_message_uid(message_id)?;
+        tokio::task::spawn_blocking(move || {
+            let mut session = Self::connect(&config).map_err(AppError::Integration)?;
+            session.select(&folder).map_err(|error| AppError::Integration(format!("Could not select IMAP folder {folder}: {error}")))?;
+            let operation = if is_read { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
+            session.uid_store(uid, operation, "\\Seen")
+                .map_err(|error| AppError::Integration(format!("Could not update IMAP read flag: {error}")))?;
+            let _ = session.logout();
+            Ok(())
+        }).await.map_err(|error| AppError::Integration(format!("IMAP flag task failed: {error}")))?
     }
 
-    async fn set_starred(&self, _account: &MailAccountRef, _message_id: &str, _is_starred: bool, _context: &RequestContext) -> Result<(), AppError> {
-        Err(AppError::Integration("IMAP flag updates are not available yet.".into()))
+    async fn set_starred(&self, account: &MailAccountRef, message_id: &str, is_starred: bool, context: &RequestContext) -> Result<(), AppError> {
+        let config = self.config(account, context).await?;
+        let (folder, uid) = Self::decode_message_uid(message_id)?;
+        tokio::task::spawn_blocking(move || {
+            let mut session = Self::connect(&config).map_err(AppError::Integration)?;
+            session.select(&folder).map_err(|error| AppError::Integration(format!("Could not select IMAP folder {folder}: {error}")))?;
+            let operation = if is_starred { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
+            session.uid_store(uid, operation, "\\Flagged")
+                .map_err(|error| AppError::Integration(format!("Could not update IMAP starred flag: {error}")))?;
+            let _ = session.logout();
+            Ok(())
+        }).await.map_err(|error| AppError::Integration(format!("IMAP flag task failed: {error}")))?
     }
 
     async fn move_message(&self, _account: &MailAccountRef, _message_id: &str, _destination_folder_id: &str, _context: &RequestContext) -> Result<(), AppError> {
