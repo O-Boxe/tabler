@@ -1,5 +1,5 @@
 //! Gmail API adapter. Provider-specific transport is kept outside the shared mail index.
-use std::collections::HashSet;
+use std::{collections::HashSet, net::{IpAddr, Ipv4Addr}, time::Duration};
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD}, Engine as _};
@@ -38,7 +38,17 @@ struct RefreshedToken {
 
 impl GmailProvider {
     pub fn new(accounts: MailAccountService) -> Self {
-        Self { accounts, http: Client::new() }
+        Self {
+            accounts,
+            // This host has no usable IPv6 route. Bind Gmail's HTTP client to IPv4
+            // so reqwest never attempts an IPv6 connection first.
+            http: Client::builder()
+                .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+                .connect_timeout(Duration::from_secs(15))
+                .timeout(Duration::from_secs(60))
+                .build()
+                .expect("Failed to build Gmail HTTP client"),
+        }
     }
 
     async fn access_token(&self, account: &MailAccountRef, context: &RequestContext) -> Result<String, AppError> {
@@ -65,7 +75,7 @@ impl GmailProvider {
                 ("grant_type", "refresh_token".to_owned()),
             ])
             .send().await
-            .map_err(|error| AppError::Integration(format!("Gmail token refresh failed: {error}")))?
+            .map_err(|error| AppError::Integration(format!("Gmail token refresh failed (connect={}, timeout={}): {error:#}", error.is_connect(), error.is_timeout())))?
             .error_for_status()
             .map_err(|error| AppError::Integration(format!("Gmail token refresh rejected: {error}")))?
             .json().await
@@ -91,7 +101,7 @@ impl GmailProvider {
             .bearer_auth(token)
             .query(query)
             .send().await
-            .map_err(|error| AppError::Integration(format!("Gmail request failed: {error}")))?
+            .map_err(|error| AppError::Integration(format!("Gmail request failed (connect={}, timeout={}): {error:#}", error.is_connect(), error.is_timeout())))?
             .error_for_status()
             .map_err(|error| AppError::Integration(format!("Gmail API rejected the request: {error}")))?
             .json().await
@@ -502,7 +512,7 @@ impl MailProvider for GmailProvider {
         }
         let response = self.http.post(format!("{API}/messages/send"))
             .bearer_auth(token).json(&payload).send().await
-            .map_err(|error| AppError::Integration(format!("Gmail send request failed: {error}")))?
+            .map_err(|error| AppError::Integration(format!("Gmail send request failed (connect={}, timeout={}): {error:#}", error.is_connect(), error.is_timeout())))?
             .error_for_status().map_err(|error| AppError::Integration(format!("Gmail rejected the message: {error}")))?
             .json::<Value>().await
             .map_err(|error| AppError::Integration(format!("Invalid Gmail send response: {error}")))?;
