@@ -32,7 +32,11 @@ impl MailService {
     }
 
     pub fn capabilities(&self, account: &MailAccountRef) -> Result<MailCapabilities, AppError> {
-        Ok(self.provider(account)?.capabilities())
+        let mut capabilities = self.provider(account)?.capabilities();
+        // Drafts are managed by Tabler and therefore available independently
+        // of the remote provider's own draft implementation.
+        capabilities.drafts = true;
+        Ok(capabilities)
     }
 
     pub async fn test_connection(&self, account: &MailAccountRef, context: &RequestContext) -> Result<MailConnectionTest, AppError> {
