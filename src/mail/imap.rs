@@ -81,14 +81,14 @@ impl ImapProvider {
         let Some(value) = value else { return Vec::new() };
         let Ok(addresses) = mailparse::addrparse(&value) else { return Vec::new() };
         let mut result = Vec::new();
-        for address in addresses {
+        for address in addresses.iter() {
             match address {
                 MailAddr::Single(info) => result.push(MailAddress {
-                    name: info.display_name,
-                    email: info.addr,
+                    name: info.display_name.clone(),
+                    email: info.addr.clone(),
                 }),
-                MailAddr::Group(group) => for info in group.addrs {
-                    result.push(MailAddress { name: info.display_name, email: info.addr });
+                MailAddr::Group(group) => for info in &group.addrs {
+                    result.push(MailAddress { name: info.display_name.clone(), email: info.addr.clone() });
                 },
             }
         }
