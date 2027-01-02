@@ -168,7 +168,7 @@ impl ImapProvider {
         let mut session = Self::connect(config)?;
         session.select(folder).map_err(|e| format!("Unable to select {folder}: {e}"))?;
         let uid_set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-        let fetched = session.uid_fetch(&uid_set, "(UID RFC822 FLAGS)")
+        let fetched = session.uid_fetch(&uid_set, "(UID BODY.PEEK[] FLAGS)")
             .map_err(|e| format!("Unable to fetch IMAP messages: {e}"))?;
         let mut messages = Vec::new();
         for item in fetched.iter() {
