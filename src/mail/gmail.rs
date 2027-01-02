@@ -674,6 +674,12 @@ impl MailProvider for GmailProvider {
         }
     }
 
+    async fn estimated_message_count(&self, account: &MailAccountRef, context: &RequestContext) -> Result<Option<u64>, AppError> {
+        let token = self.access_token(account, context).await?;
+        let profile = self.get_profile(&token).await?;
+        Ok(profile.get("messagesTotal").and_then(Value::as_u64))
+    }
+
     async fn sync_cursor(&self, account: &MailAccountRef, context: &RequestContext) -> Result<Option<String>, AppError> {
         let token = self.access_token(account, context).await?;
         let profile = self.get_profile(&token).await?;
