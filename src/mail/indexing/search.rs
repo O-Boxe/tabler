@@ -105,9 +105,16 @@ impl MailSearchService {
 
         if let Some(token) = query.page_token.as_deref() {
             let (timestamp, uuid) = decode_cursor(token)?;
+            // Keep the keyset cursor predicate explicit instead of comparing
+            // anonymous SQL row constructors. This is equivalent to ordering by
+            // (COALESCE(received_at, created_at), uuid) DESC.
             statement = statement.filter(Expr::cust_with_values(
-                "(COALESCE(received_at, created_at), uuid) < (?, ?)",
-                [Value::from(timestamp), Value::from(uuid)],
+                "(COALESCE(received_at, created_at) < ? OR (COALESCE(received_at, created_at) = ? AND uuid < ?))",
+                [
+                    Value::from(timestamp),
+                    Value::from(timestamp),
+                    Value::from(uuid),
+                ],
             ));
         }
 
