@@ -1,12 +1,11 @@
 //! IMAP adapter. Full message bodies are fetched and indexed locally.
-use std::{net::TcpStream, time::Duration};
+use std::net::TcpStream;
 
 use async_trait::async_trait;
 use chrono::{DateTime, FixedOffset};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use mailparse::{MailAddr, MailHeaderMap, ParsedMail};
 use native_tls::TlsConnector;
-use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -65,7 +64,7 @@ impl ImapProvider {
         let mut session = Self::connect(config)?;
         let folders = session.list(None, Some("*"))
             .map_err(|e| format!("Unable to list IMAP folders: {e}"))?
-            .iter().map(|mailbox| mailbox.name().to_owned()).collect::<Vec<_>>();
+            .iter().map(|mailbox| mailbox.name.clone()).collect::<Vec<_>>();
         let _ = session.logout();
         Ok(folders)
     }
