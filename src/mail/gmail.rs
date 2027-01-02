@@ -597,7 +597,9 @@ impl MailProvider for GmailProvider {
             .collect::<Vec<_>>();
 
         let has_attachments_filter = query.has_attachments == Some(true);
-        let items = stream::iter(ids.into_iter().map(|id| async move {
+        let items = stream::iter(ids.into_iter().map(|id| {
+            let token = token.clone();
+            async move {
             self.schedule_quota(account.uuid, 20).await;
             let metadata = self.get_json(
                 &format!("/messages/{}", Self::path_component(&id)),
@@ -614,6 +616,7 @@ impl MailProvider for GmailProvider {
                 summary.has_attachments = true;
             }
             Ok::<_, AppError>(summary)
+            }
         }))
         .buffer_unordered(8)
         .try_collect::<Vec<_>>()
@@ -791,7 +794,9 @@ impl MailProvider for GmailProvider {
         context: &RequestContext,
     ) -> Result<Vec<NormalizedMailMessage>, AppError> {
         let token = self.access_token(account, context).await?;
-        let messages = stream::iter(message_ids.iter().cloned().map(|id| async move {
+        let messages = stream::iter(message_ids.iter().cloned().map(|id| {
+            let token = token.clone();
+            async move {
             let raw = self.get_raw_limited(account.uuid, &id, &token).await?;
             let mut message = Self::normalize(&raw)?;
             // An empty body is still a completed content fetch; avoid retrying it forever.
@@ -799,6 +804,7 @@ impl MailProvider for GmailProvider {
                 message.body_text = Some(String::new());
             }
             Ok::<_, AppError>(message)
+            }
         }))
         .buffer_unordered(4)
         .try_collect::<Vec<_>>()
