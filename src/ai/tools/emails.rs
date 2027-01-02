@@ -11,8 +11,6 @@ pub(super) fn definitions() -> Vec<AiToolDefinition> {
         AiToolDefinition{name:"get_email".into(),description:"Reads the complete content and attachment metadata of an email.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"},"message_id":{"type":"string"}},"required":["account_uuid","message_id"]})},
         AiToolDefinition{name:"list_email_drafts".into(),description:"Lists saved drafts for one of the user's connected email accounts.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"}},"required":["account_uuid"]})},
         AiToolDefinition{name:"save_email_draft".into(),description:"Saves or updates an email draft without sending it. Provide draft_uuid to update an existing draft; omit it to create a new one. This tool never sends email.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"},"draft_uuid":{"type":"string"},"to":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"body_text":{"type":"string"}},"required":["account_uuid"]})},
-        AiToolDefinition{name:"send_email".into(),description:"Sends an email. Requires explicit user approval before sending.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"},"to":{"type":"array","items":{"type":"string"}},"cc":{"type":"array","items":{"type":"string"}},"bcc":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},"body_text":{"type":"string"},"body_html":{"type":"string"}},"required":["account_uuid","to","subject","body_text"]})},
-        AiToolDefinition{name:"reply_email".into(),description:"Replies to an email in its original thread. Requires explicit user approval.".into(),parameters:json!({"type":"object","properties":{"account_uuid":{"type":"string"},"message_id":{"type":"string"},"body_text":{"type":"string"},"body_html":{"type":"string"}},"required":["account_uuid","message_id","body_text"]})},
     ]
 }
 fn arg<'a>(v:&'a Value,k:&str)->Result<&'a str,AppError>{v.get(k).and_then(Value::as_str).filter(|s|!s.trim().is_empty()).ok_or_else(||AppError::Validation(format!("{k} is required")))}
@@ -44,18 +42,7 @@ pub(super) async fn execute(m:&MailToolContext,c:&RequestContext,name:&str,a:&Va
   let draft=m.draft_service.save(account.uuid,draft_uuid,request,c).await?;
   Ok(json!({"draft":draft}))
  },
- "send_email"=>{
-  let account=account(m,c,arg(a,"account_uuid")?).await?;let to=addresses(a,"to")?;if to.is_empty(){return Err(AppError::Validation("At least one recipient is required".into()))}
-  let req=MailSendRequest{to,cc:if a.get("cc").is_some(){addresses(a,"cc")?}else{vec![]},bcc:if a.get("bcc").is_some(){addresses(a,"bcc")?}else{vec![]},subject:arg(a,"subject")?.into(),body_text:a.get("body_text").and_then(Value::as_str).map(str::to_owned),body_html:a.get("body_html").and_then(Value::as_str).map(str::to_owned),reply_to_message_id:None,thread_id:None,attachments:vec![]};
-  let r=m.mail_service.send(&account,req,c).await?;Ok(json!({"sent":r.accepted,"saved_to_sent":r.saved_to_sent,"message_id":r.message_id,"thread_id":r.thread_id}))
- },
- "reply_email"=>{
-  let account=account(m,c,arg(a,"account_uuid")?).await?;let original=m.mail_service.message(&account,arg(a,"message_id")?,c).await?;
-  let recipient=original.reply_to.first().or(original.summary.from.as_ref()).cloned().ok_or_else(||AppError::Validation("Original email has no reply recipient".into()))?;
-  let subject=original.summary.subject.unwrap_or_default();let subject=if subject.to_ascii_lowercase().starts_with("re:"){subject}else{format!("Re: {subject}")};
-  let req=MailSendRequest{to:vec![recipient],cc:vec![],bcc:vec![],subject,body_text:a.get("body_text").and_then(Value::as_str).map(str::to_owned),body_html:a.get("body_html").and_then(Value::as_str).map(str::to_owned),reply_to_message_id:Some(original.summary.id),thread_id:original.summary.thread_id,attachments:vec![]};
-  let r=m.mail_service.send(&account,req,c).await?;Ok(json!({"sent":r.accepted,"message_id":r.message_id,"thread_id":r.thread_id}))
- },
+
  _=>Err(AppError::Validation(format!("Unknown email tool: {name}")))
  }
 }
