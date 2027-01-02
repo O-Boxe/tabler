@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{DateTime, FixedOffset};
 use sea_orm::{
-    sea_query::{Expr, Order},
+    sea_query::{Condition, Expr, Order},
     ColumnTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    QueryTrait, Value,
+    QueryTrait,
 };
 use uuid::Uuid;
 
@@ -50,73 +50,99 @@ impl MailSearchService {
         }
 
         if let Some(folder_id) = query.folder_id.take().filter(|v| !v.trim().is_empty()) {
-            statement = statement.filter(Expr::cust_with_values(
-                "(uuid IN (SELECT mmf.message_uuid FROM mail_message_folders mmf INNER JOIN mail_folders mf ON mf.uuid = mmf.folder_uuid WHERE mf.account_uuid = ? AND mf.provider_folder_id = ?))",
-                [Value::from(account_uuid), Value::from(folder_id)],
-            ));
+            // Resolve the folder through typed SeaORM queries; do not interpolate
+            // raw placeholders into custom SQL (PostgreSQL requires $n bindings).
+            let folder_uuids = mail_folders::Entity::find()
+                .filter(mail_folders::Column::AccountUuid.eq(account_uuid))
+                .filter(mail_folders::Column::ProviderFolderId.eq(folder_id))
+                .all(&self.db)
+                .await?
+                .into_iter()
+                .map(|folder| folder.uuid)
+                .collect::<Vec<_>>();
+
+            let message_uuids = if folder_uuids.is_empty() {
+                Vec::new()
+            } else {
+                mail_message_folders::Entity::find()
+                    .filter(mail_message_folders::Column::FolderUuid.is_in(folder_uuids))
+                    .all(&self.db)
+                    .await?
+                    .into_iter()
+                    .map(|link| link.message_uuid)
+                    .collect::<Vec<_>>()
+            };
+            statement = statement.filter(mail_messages::Column::Uuid.is_in(message_uuids));
         }
 
         if let Some(search) = query.search.take().filter(|v| !v.trim().is_empty()) {
-            let term = search.trim().to_lowercase();
-            let pattern = format!("%{term}%");
-            statement = statement.filter(Expr::cust_with_values(
-                "(search_vector @@ plainto_tsquery('simple', ?) OR lower(coalesce(subject, '')) LIKE ? OR lower(coalesce(from_address, '')) LIKE ? OR lower(coalesce(from_name, '')) LIKE ?)",
-                [Value::from(term), Value::from(pattern.clone()), Value::from(pattern.clone()), Value::from(pattern)],
-            ));
+            let term = search.trim();
+            statement = statement.filter(
+                Condition::any()
+                    .add(mail_messages::Column::Subject.contains(term))
+                    .add(mail_messages::Column::FromAddress.contains(term))
+                    .add(mail_messages::Column::FromName.contains(term))
+                    .add(mail_messages::Column::BodyText.contains(term))
+                    .add(mail_messages::Column::Snippet.contains(term)),
+            );
         }
 
         if let Some(from) = query.from.take().filter(|v| !v.trim().is_empty()) {
-            let pattern = format!("%{}%", from.trim().to_lowercase());
-            statement = statement.filter(Expr::cust_with_values(
-                "(lower(coalesce(from_address, '')) LIKE ? OR lower(coalesce(from_name, '')) LIKE ?)",
-                [Value::from(pattern.clone()), Value::from(pattern)],
-            ));
+            let term = from.trim();
+            statement = statement.filter(
+                Condition::any()
+                    .add(mail_messages::Column::FromAddress.contains(term))
+                    .add(mail_messages::Column::FromName.contains(term)),
+            );
         }
 
         if let Some(participant) = query.participant.take().filter(|v| !v.trim().is_empty()) {
-            let pattern = format!("%{}%", participant.trim().to_lowercase());
-            statement = statement.filter(Expr::cust_with_values(
-                "uuid IN (SELECT mp.message_uuid FROM mail_participants mp WHERE mp.normalized_email LIKE ? OR lower(coalesce(mp.name, '')) LIKE ?)",
-                [Value::from(pattern.clone()), Value::from(pattern)],
-            ));
+            let participants = mail_participants::Entity::find()
+                .filter(
+                    Condition::any()
+                        .add(mail_participants::Column::NormalizedEmail.contains(participant.trim()))
+                        .add(mail_participants::Column::Name.contains(participant.trim())),
+                )
+                .all(&self.db)
+                .await?;
+            let message_uuids = participants.into_iter().map(|p| p.message_uuid).collect::<Vec<_>>();
+            statement = statement.filter(mail_messages::Column::Uuid.is_in(message_uuids));
         }
 
         if let Some(to) = query.to.take().filter(|v| !v.trim().is_empty()) {
-            let pattern = format!("%{}%", to.trim().to_lowercase());
-            statement = statement.filter(Expr::cust_with_values(
-                "uuid IN (SELECT mp.message_uuid FROM mail_participants mp WHERE mp.role IN ('to', 'cc', 'bcc') AND (mp.normalized_email LIKE ? OR lower(coalesce(mp.name, '')) LIKE ?))",
-                [Value::from(pattern.clone()), Value::from(pattern)],
-            ));
+            let participants = mail_participants::Entity::find()
+                .filter(mail_participants::Column::Role.is_in(["to", "cc", "bcc"]))
+                .filter(
+                    Condition::any()
+                        .add(mail_participants::Column::NormalizedEmail.contains(to.trim()))
+                        .add(mail_participants::Column::Name.contains(to.trim())),
+                )
+                .all(&self.db)
+                .await?;
+            let message_uuids = participants.into_iter().map(|p| p.message_uuid).collect::<Vec<_>>();
+            statement = statement.filter(mail_messages::Column::Uuid.is_in(message_uuids));
         }
 
         if let Some(after) = query.after.as_deref() {
             let date = parse_date(after)?;
-            statement = statement.filter(Expr::cust_with_values(
-                "COALESCE(received_at, created_at) >= ?",
-                [Value::from(date)],
-            ));
+            statement = statement.filter(mail_messages::Column::ReceivedAt.gte(date));
         }
         if let Some(before) = query.before.as_deref() {
             let date = parse_date(before)?;
-            statement = statement.filter(Expr::cust_with_values(
-                "COALESCE(received_at, created_at) <= ?",
-                [Value::from(date)],
-            ));
+            statement = statement.filter(mail_messages::Column::ReceivedAt.lte(date));
         }
 
         if let Some(token) = query.page_token.as_deref() {
             let (timestamp, uuid) = decode_cursor(token)?;
-            // Keep the keyset cursor predicate explicit instead of comparing
-            // anonymous SQL row constructors. This is equivalent to ordering by
-            // (COALESCE(received_at, created_at), uuid) DESC.
-            statement = statement.filter(Expr::cust_with_values(
-                "(COALESCE(received_at, created_at) < ? OR (COALESCE(received_at, created_at) = ? AND uuid < ?))",
-                [
-                    Value::from(timestamp),
-                    Value::from(timestamp),
-                    Value::from(uuid),
-                ],
-            ));
+            statement = statement.filter(
+                Condition::any()
+                    .add(mail_messages::Column::ReceivedAt.lt(timestamp))
+                    .add(
+                        Condition::all()
+                            .add(mail_messages::Column::ReceivedAt.eq(timestamp))
+                            .add(mail_messages::Column::Uuid.lt(uuid)),
+                    ),
+            );
         }
 
         let statement = statement
