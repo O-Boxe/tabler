@@ -1,4 +1,7 @@
-use base64::Engine as _;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use std::collections::HashSet;
+use chrono::DateTime;
+use serde::{Deserialize, Serialize};
 use axum::{
     extract::{Extension, Path, Query, State},
     http::{header, HeaderValue, StatusCode},
@@ -111,17 +114,108 @@ pub async fn get_sync_status(
 }
 
 
-/// Lists/searches messages from the local PostgreSQL index. Account ownership is
-/// checked before any indexed data is returned.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct HybridSearchCursor {
+    local_next: Option<String>,
+    provider_next: Option<String>,
+    buffered: Vec<MailMessageSummary>,
+}
+
+/// Hybrid search cursor stores both source cursors and unconsumed results.
+/// This prevents losing items when the two independently sorted result streams
+/// are merged into one page.
+fn decode_hybrid_cursor(value: &str) -> Result<HybridSearchCursor, AppError> {
+    let encoded = value.strip_prefix("hybrid:")
+        .ok_or_else(|| AppError::Validation("Invalid hybrid mail search cursor.".into()))?;
+    let bytes = URL_SAFE_NO_PAD.decode(encoded)
+        .map_err(|_| AppError::Validation("Invalid hybrid mail search cursor.".into()))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|_| AppError::Validation("Invalid hybrid mail search cursor.".into()))
+}
+
+fn encode_hybrid_cursor(cursor: &HybridSearchCursor) -> Result<String, AppError> {
+    let bytes = serde_json::to_vec(cursor)
+        .map_err(|error| AppError::Integration(format!("Could not encode mail search cursor: {error}")))?;
+    Ok(format!("hybrid:{}", URL_SAFE_NO_PAD.encode(bytes)))
+}
+
+fn message_sort_timestamp(message: &MailMessageSummary) -> i64 {
+    message.received_at.as_deref()
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|date| date.timestamp_millis())
+        .unwrap_or(0)
+}
+
+/// Searches the local index and, for actual search queries, the provider's native
+/// search. Results are deduplicated and merged with a lossless composite cursor.
 pub async fn list_account_messages(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
     Path(uuid): Path<Uuid>,
-    Query(query): Query<MailMessageQuery>,
+    Query(mut query): Query<MailMessageQuery>,
 ) -> Result<Json<crate::mail::MailMessagePage>, AppError> {
-    state.mail_account_service.get(uuid, &context).await?;
-    let page = state.mail_search_service.search(uuid, query).await?;
-    Ok(Json(page))
+    let account = state.mail_account_service.get(uuid, &context).await?;
+    let account_ref = mail_account_ref(account);
+    let limit = query.limit.unwrap_or(30).clamp(1, 100) as usize;
+    let use_provider_search = query.search.as_ref().is_some_and(|v| !v.trim().is_empty())
+        || query.from.as_ref().is_some_and(|v| !v.trim().is_empty())
+        || query.to.as_ref().is_some_and(|v| !v.trim().is_empty())
+        || query.participant.as_ref().is_some_and(|v| !v.trim().is_empty())
+        || query.after.is_some() || query.before.is_some();
+
+    let mut cursor = match query.page_token.take() {
+        Some(token) => decode_hybrid_cursor(&token)?,
+        None => HybridSearchCursor::default(),
+    };
+
+    // Refill each source only when its previous page has been consumed. Each
+    // fetched page is buffered in the composite cursor if the other source sorts
+    // ahead of it, so pagination never skips remote or local messages.
+    let local_page = if cursor.buffered.len() < limit && cursor.local_next.as_ref().is_some_or(true) {
+        let mut local_query = query.clone();
+        local_query.limit = Some(limit as u16);
+        local_query.page_token = cursor.local_next.take();
+        Some(state.mail_search_service.search(uuid, local_query).await?)
+    } else { None };
+
+    if let Some(page) = local_page {
+        cursor.local_next = page.next_page_token;
+        cursor.buffered.extend(page.items);
+    }
+
+    if use_provider_search && cursor.buffered.len() < limit && cursor.provider_next.as_ref().is_some_or(true) {
+        let mut provider_query = query.clone();
+        provider_query.limit = Some(limit as u16);
+        provider_query.page_token = cursor.provider_next.take().map(|token| token.strip_prefix("gmail:").unwrap_or(&token).to_owned());
+        if let Some(page) = state.mail_service.search_provider(&account_ref, provider_query, &context).await? {
+            cursor.provider_next = page.next_page_token;
+            cursor.buffered.extend(page.items);
+        } else {
+            cursor.provider_next = None;
+        }
+    }
+
+    // A native provider may be unavailable; local results remain usable.
+    let mut seen = HashSet::new();
+    cursor.buffered.retain(|item| seen.insert(item.id.clone()));
+    cursor.buffered.sort_by(|a, b| {
+        message_sort_timestamp(b).cmp(&message_sort_timestamp(a))
+            .then_with(|| b.id.cmp(&a.id))
+    });
+
+    let has_more = cursor.buffered.len() > limit
+        || cursor.local_next.is_some()
+        || (use_provider_search && cursor.provider_next.is_some());
+    let items = cursor.buffered.drain(..cursor.buffered.len().min(limit)).collect::<Vec<_>>();
+    let next_page_token = if has_more {
+        Some(encode_hybrid_cursor(&cursor)?)
+    } else { None };
+
+    Ok(Json(crate::mail::MailMessagePage {
+        items,
+        next_page_token,
+        total_estimate: None,
+    }))
 }
 
 
