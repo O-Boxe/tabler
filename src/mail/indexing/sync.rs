@@ -289,6 +289,7 @@ impl MailSyncService {
 
         self.update_phase(state_uuid, "metadata").await?;
         let mut metadata_processed = 0_u64;
+        let mut content_processed = 0_u64;
         // Some providers (notably IMAP) return complete MIME bodies during the
         // listing phase. Count those bodies here so the content bar reflects
         // actual indexed content instead of remaining at zero until phase two.
@@ -343,7 +344,6 @@ impl MailSyncService {
         // Once every message is discoverable/searchable, progressively fetch its
         // body in small batches. The UI can already use hybrid provider search.
         self.update_phase(state_uuid, "content").await?;
-        let mut content_processed = 0_u64;
         loop {
             let ids = self.index.pending_content_ids(account_uuid, 25).await?;
             if ids.is_empty() { break; }
