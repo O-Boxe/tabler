@@ -184,7 +184,7 @@ impl AiConversationService {
         let tools = if let Some(events) = stream.clone() {
             self.tools.with_approval(self.approval_broker.clone(), Self::user_id(context)?, uuid, events)
         } else {
-            AiToolRegistry::default()
+            self.tools.clone()
         };
         let mut on_event = |event: Value| { if let Some(sender) = &stream { let _ = sender.send(event); } };
         on_event(json!({"type":"status","phase":"starting"}));
