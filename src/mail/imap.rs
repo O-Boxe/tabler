@@ -1,0 +1,336 @@
+//! IMAP adapter. Full message bodies are fetched and indexed locally.
+use std::{net::TcpStream, time::Duration};
+
+use async_trait::async_trait;
+use chrono::{DateTime, FixedOffset};
+use futures_util::{stream, StreamExt, TryStreamExt};
+use mailparse::{MailAddr, MailHeaderMap, ParsedMail};
+use native_tls::TlsConnector;
+use reqwest::Client;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::{
+    context::RequestContext,
+    error::AppError,
+    mail::{
+        accounts::MailAccountService,
+        indexing::normalizer::{NormalizedMailAttachment, NormalizedMailMessage},
+        provider::{MailProvider, MailProviderSyncBatch},
+        types::*,
+    },
+};
+
+#[derive(Debug, Clone, Deserialize)]
+struct ImapConfig {
+    imap_host: String,
+    #[serde(default = "default_imap_port")]
+    imap_port: u16,
+    username: String,
+    password: String,
+}
+
+fn default_imap_port() -> u16 { 993 }
+
+type ImapSession = imap::Session<native_tls::TlsStream<TcpStream>>;
+
+#[derive(Clone)]
+pub struct ImapProvider {
+    accounts: MailAccountService,
+}
+
+impl ImapProvider {
+    pub fn new(accounts: MailAccountService) -> Self { Self { accounts } }
+
+    async fn config(&self, account: &MailAccountRef, context: &RequestContext) -> Result<ImapConfig, AppError> {
+        let credentials = self.accounts.credentials(account.uuid, context).await?;
+        serde_json::from_value(credentials).map_err(|_| AppError::Integration(
+            "IMAP credentials are invalid. Expected imap_host, imap_port, username and password.".into()
+        ))
+    }
+
+    fn connect(config: &ImapConfig) -> Result<ImapSession, String> {
+        let tls = TlsConnector::builder().build().map_err(|e| e.to_string())?;
+        let client = imap::connect(
+            (config.imap_host.as_str(), config.imap_port),
+            &config.imap_host,
+            &tls,
+        ).map_err(|e| format!("IMAP connection failed: {e}"))?;
+        client.login(&config.username, &config.password)
+            .map_err(|(e, _)| format!("IMAP authentication failed: {e}"))
+    }
+
+    fn folders(config: &ImapConfig) -> Result<Vec<String>, String> {
+        let mut session = Self::connect(config)?;
+        let folders = session.list(None, Some("*"))
+            .map_err(|e| format!("Unable to list IMAP folders: {e}"))?
+            .iter().map(|mailbox| mailbox.name().to_owned()).collect::<Vec<_>>();
+        let _ = session.logout();
+        Ok(folders)
+    }
+
+    fn parse_addresses(value: Option<String>) -> Vec<MailAddress> {
+        let Some(value) = value else { return Vec::new() };
+        let Ok(addresses) = mailparse::addrparse(&value) else { return Vec::new() };
+        let mut result = Vec::new();
+        for address in addresses {
+            match address {
+                MailAddr::Single(info) => result.push(MailAddress {
+                    name: info.display_name,
+                    email: info.addr,
+                }),
+                MailAddr::Group(group) => for info in group.addrs {
+                    result.push(MailAddress { name: info.display_name, email: info.addr });
+                },
+            }
+        }
+        result
+    }
+
+    fn collect_parts(
+        part: &ParsedMail<'_>,
+        text: &mut Option<String>,
+        html: &mut Option<String>,
+        attachments: &mut Vec<NormalizedMailAttachment>,
+        counter: &mut usize,
+    ) {
+        let disposition = part.get_content_disposition();
+        let filename = disposition.params.get("filename")
+            .or_else(|| part.ctype.params.get("name")).cloned();
+        if !part.subparts.is_empty() {
+            for child in &part.subparts {
+                Self::collect_parts(child, text, html, attachments, counter);
+            }
+            return;
+        }
+        let body = part.get_body().ok();
+        if let Some(filename) = filename {
+            let size = part.get_body_raw().ok().map(|bytes| bytes.len() as i64);
+            attachments.push(NormalizedMailAttachment {
+                provider_attachment_id: Some(format!("part-{}", *counter)),
+                filename,
+                mime_type: Some(part.ctype.mimetype.clone()),
+                size_bytes: size,
+                content_id: part.headers.get_first_value("Content-ID"),
+                is_inline: format!("{:?}", disposition.disposition).to_ascii_lowercase().contains("inline"),
+                metadata: json!({}),
+            });
+            *counter += 1;
+        } else if part.ctype.mimetype.eq_ignore_ascii_case("text/plain") {
+            if text.is_none() { *text = body; }
+        } else if part.ctype.mimetype.eq_ignore_ascii_case("text/html") {
+            if html.is_none() { *html = body; }
+        }
+    }
+
+    fn normalize(raw: &[u8], folder: &str, uid: u32, flags: &str) -> Result<NormalizedMailMessage, String> {
+        let parsed = mailparse::parse_mail(raw).map_err(|e| format!("Invalid MIME message: {e}"))?;
+        let header = |name: &str| parsed.headers.get_first_value(name);
+        let from = Self::parse_addresses(header("From")).into_iter().next();
+        let to = Self::parse_addresses(header("To"));
+        let cc = Self::parse_addresses(header("Cc"));
+        let bcc = Self::parse_addresses(header("Bcc"));
+        let reply_to = Self::parse_addresses(header("Reply-To"));
+        let mut body_text = None;
+        let mut body_html = None;
+        let mut attachments = Vec::new();
+        let mut counter = 0;
+        Self::collect_parts(&parsed, &mut body_text, &mut body_html, &mut attachments, &mut counter);
+        let date = header("Date").and_then(|value| DateTime::parse_from_rfc2822(&value).ok());
+        let subject = header("Subject");
+        let message_id = header("Message-ID");
+        let snippet = body_text.as_deref().or_else(|| body_html.as_deref())
+            .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(|value| value.chars().take(240).collect::<String>());
+        Ok(NormalizedMailMessage {
+            provider_message_id: format!("{}|{}", base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, folder), uid),
+            provider_thread_id: message_id.clone(),
+            internet_message_id: message_id,
+            subject,
+            from, to, cc, bcc, reply_to,
+            body_text, body_html, snippet,
+            received_at: date.clone(),
+            sent_at: date,
+            is_read: flags.contains("Seen"),
+            is_starred: flags.contains("Flagged"),
+            is_important: flags.contains("Important"),
+            headers: json!({
+                "date": header("Date"), "message_id": header("Message-ID"),
+                "in_reply_to": header("In-Reply-To"), "references": header("References")
+            }),
+            attachments,
+            folder_provider_ids: vec![folder.to_owned()],
+        })
+    }
+
+    fn fetch_chunk(config: &ImapConfig, folder: &str, uids: &[u32]) -> Result<Vec<NormalizedMailMessage>, String> {
+        if uids.is_empty() { return Ok(Vec::new()); }
+        let mut session = Self::connect(config)?;
+        session.select(folder).map_err(|e| format!("Unable to select {folder}: {e}"))?;
+        let uid_set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let fetched = session.uid_fetch(&uid_set, "(UID RFC822 FLAGS)")
+            .map_err(|e| format!("Unable to fetch IMAP messages: {e}"))?;
+        let mut messages = Vec::new();
+        for item in fetched.iter() {
+            let Some(uid) = item.uid else { continue };
+            let Some(body) = item.body() else { continue };
+            let flags = format!("{:?}", item.flags());
+            messages.push(Self::normalize(body, folder, uid, &flags)?);
+        }
+        let _ = session.logout();
+        Ok(messages)
+    }
+
+    fn provider_error(error: impl std::fmt::Display) -> AppError {
+        AppError::Integration(format!("IMAP: {error}"))
+    }
+}
+
+#[async_trait]
+impl MailProvider for ImapProvider {
+    fn info(&self) -> MailProviderInfo {
+        MailProviderInfo {
+            id: "imap".into(),
+            name: "IMAP",
+            description: Some("IMAP over TLS with full local message indexing.".into()),
+            authentication: vec![MailAuthenticationMethod::ImapSmtp, MailAuthenticationMethod::ApplicationPassword],
+            capabilities: MailCapabilities {
+                folders: true, list_messages: true, read_message: true, search: true,
+                flags: true, incremental_sync: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn index_strategy(&self) -> crate::mail::provider::MailIndexStrategy {
+        crate::mail::provider::MailIndexStrategy::Full
+    }
+
+    async fn test_connection(&self, account: &MailAccountRef, context: &RequestContext) -> Result<MailConnectionTest, AppError> {
+        let config = self.config(account, context).await?;
+        let email = config.username.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut session = Self::connect(&config).map_err(Self::provider_error)?;
+            let _ = session.logout();
+            Ok(MailConnectionTest { connected: true, email: Some(email), message: Some("Connexion IMAP sécurisée active.".into()) })
+        }).await.map_err(Self::provider_error)?
+    }
+
+    async fn list_folders(&self, account: &MailAccountRef, context: &RequestContext) -> Result<Vec<MailFolder>, AppError> {
+        let config = self.config(account, context).await?;
+        tokio::task::spawn_blocking(move || {
+            Self::folders(&config).map_err(Self::provider_error).map(|names| names.into_iter().map(|name| MailFolder {
+                id: name.clone(), name: name.clone(), path: Some(name), kind: None,
+                unread_count: None, total_count: None,
+            }).collect())
+        }).await.map_err(Self::provider_error)?
+    }
+
+    async fn list_messages(&self, account: &MailAccountRef, query: MailMessageQuery, context: &RequestContext) -> Result<MailMessagePage, AppError> {
+        let batch = self.fetch_sync_batch(account, query.page_token.as_deref(), query.limit.unwrap_or(100), context).await?;
+        let items = batch.messages.into_iter().map(|message| MailMessageSummary {
+            id: message.provider_message_id, thread_id: message.provider_thread_id,
+            folder_id: message.folder_provider_ids.first().cloned(), subject: message.subject,
+            from: message.from, to: message.to,
+            received_at: message.received_at.map(|date| date.to_rfc3339()),
+            snippet: message.snippet, is_read: message.is_read, is_starred: message.is_starred,
+            has_attachments: !message.attachments.is_empty(),
+        }).collect();
+        Ok(MailMessagePage { items, next_page_token: batch.next_cursor, total_estimate: None })
+    }
+
+    async fn get_message(&self, account: &MailAccountRef, message_id: &str, context: &RequestContext) -> Result<MailMessage, AppError> {
+        let (folder_encoded, uid) = message_id.rsplit_once('|')
+            .ok_or_else(|| AppError::Validation("Invalid IMAP message identifier.".into()))?;
+        let folder = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, folder_encoded)
+            .map_err(|_| AppError::Validation("Invalid IMAP folder identifier.".into()))?;
+        let folder = String::from_utf8(folder).map_err(|_| AppError::Validation("Invalid IMAP folder identifier.".into()))?;
+        let uid = uid.parse::<u32>().map_err(|_| AppError::Validation("Invalid IMAP UID.".into()))?;
+        let config = self.config(account, context).await?;
+        let message = tokio::task::spawn_blocking(move || Self::fetch_chunk(&config, &folder, &[uid])
+            .map_err(Self::provider_error)?.into_iter().next()
+            .ok_or_else(|| AppError::RecordRestricted)).await.map_err(Self::provider_error)??;
+        let attachments = message.attachments.iter().enumerate().map(|(index, attachment)| MailAttachment {
+            id: attachment.provider_attachment_id.clone().unwrap_or_else(|| format!("part-{index}")),
+            filename: attachment.filename.clone(), content_type: attachment.mime_type.clone(),
+            size: attachment.size_bytes.and_then(|size| u64::try_from(size).ok()),
+            is_inline: attachment.is_inline, content_id: attachment.content_id.clone(),
+        }).collect();
+        Ok(MailMessage {
+            summary: MailMessageSummary {
+                id: message.provider_message_id, thread_id: message.provider_thread_id,
+                folder_id: message.folder_provider_ids.first().cloned(), subject: message.subject,
+                from: message.from, to: message.to,
+                received_at: message.received_at.map(|date| date.to_rfc3339()),
+                snippet: message.snippet, is_read: message.is_read, is_starred: message.is_starred,
+                has_attachments: !attachments.is_empty(),
+            },
+            cc: message.cc, bcc: message.bcc, reply_to: message.reply_to,
+            body_text: message.body_text, body_html: message.body_html,
+            headers: Some(message.headers), attachments,
+        })
+    }
+
+    async fn fetch_sync_batch(&self, account: &MailAccountRef, cursor: Option<&str>, limit: u16, context: &RequestContext) -> Result<MailProviderSyncBatch, AppError> {
+        let config = self.config(account, context).await?;
+        let (folder_index, last_uid) = cursor.and_then(|value| value.strip_prefix("imap:"))
+            .and_then(|value| value.split_once(':'))
+            .and_then(|(folder, uid)| Some((folder.parse::<usize>().ok()?, uid.parse::<u32>().ok()?)))
+            .unwrap_or((0, 0));
+        let config_for_discovery = config.clone();
+        let (folders, selected_folder, uids) = tokio::task::spawn_blocking(move || {
+            let mut session = Self::connect(&config_for_discovery).map_err(Self::provider_error)?;
+            let folders = Self::folders(&config_for_discovery).map_err(Self::provider_error)?;
+            let Some(folder) = folders.get(folder_index).cloned() else {
+                let _ = session.logout();
+                return Ok((folders, None, Vec::new()));
+            };
+            session.select(&folder).map_err(Self::provider_error)?;
+            let found = session.uid_search("ALL").map_err(Self::provider_error)?;
+            let uids = found.into_iter().filter(|uid| *uid > last_uid).collect::<Vec<_>>();
+            let _ = session.logout();
+            Ok((folders, Some(folder), uids))
+        }).await.map_err(Self::provider_error)??;
+
+        let Some(folder) = selected_folder else {
+            return Ok(MailProviderSyncBatch { messages: Vec::new(), next_cursor: None, has_more: false });
+        };
+        let page_size = usize::from(limit.max(100)).saturating_mul(8).min(1600);
+        let has_more_in_folder = uids.len() > page_size;
+        let selected = uids.into_iter().take(page_size).collect::<Vec<_>>();
+        let chunk_size = 50usize;
+        let chunks = selected.chunks(chunk_size).map(|chunk| chunk.to_vec()).collect::<Vec<_>>();
+        let concurrency = std::env::var("TABLER_IMAP_CONNECTIONS").ok()
+            .and_then(|value| value.parse::<usize>().ok()).unwrap_or(8).clamp(1, 16);
+        let config = config.clone();
+        let folder_for_fetch = folder.clone();
+        let mut messages = stream::iter(chunks.into_iter().map(|chunk| {
+            let config = config.clone();
+            let folder = folder_for_fetch.clone();
+            async move {
+                tokio::task::spawn_blocking(move || Self::fetch_chunk(&config, &folder, &chunk))
+                    .await.map_err(Self::provider_error)?
+                    .map_err(Self::provider_error)
+            }
+        }))
+        .buffer_unordered(concurrency)
+        .try_collect::<Vec<_>>().await?
+        .into_iter().flatten().collect::<Vec<_>>();
+        messages.sort_by(|a, b| a.provider_message_id.cmp(&b.provider_message_id));
+
+        let next_cursor = if has_more_in_folder {
+            selected.last().map(|uid| format!("imap:{folder_index}:{uid}"))
+        } else if folder_index + 1 < folders.len() {
+            Some(format!("imap:{}:0", folder_index + 1))
+        } else {
+            None
+        };
+        let has_more = next_cursor.is_some();
+        Ok(MailProviderSyncBatch { messages, next_cursor, has_more })
+    }
+
+    fn supports_account(&self, account: &MailAccountRef) -> bool {
+        account.uuid != Uuid::nil() && account.provider_id == "imap"
+    }
+}
