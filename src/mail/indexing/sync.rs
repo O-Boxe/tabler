@@ -4,6 +4,8 @@ use sea_orm::{
     sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait,
     DatabaseConnection, EntityTrait, QueryFilter,
 };
+use serde::Serialize;
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::{
@@ -12,6 +14,9 @@ use crate::{
     error::AppError,
     mail::{indexing::MailIndexService, types::MailAccountRef, MailProviderRegistry},
 };
+
+const HEARTBEAT_INTERVAL_SECONDS: u64 = 10;
+const HEARTBEAT_TIMEOUT_SECONDS: i64 = 60;
 
 #[derive(Debug, Clone)]
 pub struct MailSyncReport {
@@ -22,6 +27,35 @@ pub struct MailSyncReport {
     pub updated: u64,
     pub has_more: bool,
     pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MailSyncStatus {
+    pub uuid: Uuid,
+    pub account_uuid: Uuid,
+    pub status: String,
+    pub processed_count: u64,
+    pub page_count: u64,
+    pub last_started_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub last_ping_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub last_success_at: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub last_error: Option<String>,
+}
+
+impl From<mail_sync_states::Model> for MailSyncStatus {
+    fn from(state: mail_sync_states::Model) -> Self {
+        Self {
+            uuid: state.uuid,
+            account_uuid: state.account_uuid,
+            status: state.status,
+            processed_count: u64::try_from(state.processed_count).unwrap_or(0),
+            page_count: u64::try_from(state.page_count).unwrap_or(0),
+            last_started_at: state.last_started_at,
+            last_ping_at: state.last_ping_at,
+            last_success_at: state.last_success_at,
+            last_error: state.last_error,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -36,15 +70,13 @@ impl MailSyncService {
         Self { db, providers, index }
     }
 
-    /// Synchronizes a bounded number of pages and persists each cursor only
-    /// after every message in the corresponding page has been indexed.
-    pub async fn sync_account(
+    /// Starts a detached worker and returns immediately. Progress is persisted in
+    /// PostgreSQL and can be polled independently from the worker's HTTP request.
+    pub async fn start_sync(
         &self,
         account_uuid: Uuid,
         context: &RequestContext,
-        page_size: u16,
-        max_pages: u32,
-    ) -> Result<MailSyncReport, AppError> {
+    ) -> Result<MailSyncStatus, AppError> {
         let session = context.user_session.as_ref().ok_or(AppError::AccessRestricted)?;
         if context.portal_context.is_some() {
             return Err(AppError::AccessRestricted);
@@ -57,7 +89,10 @@ impl MailSyncService {
             return Err(AppError::RecordRestricted);
         }
 
-        let account_ref = MailAccountRef { uuid: account.uuid, provider_id: account.provider_id.clone() };
+        let account_ref = MailAccountRef {
+            uuid: account.uuid,
+            provider_id: account.provider_id.clone(),
+        };
         let provider = self.providers.get(&account.provider_id)
             .ok_or_else(|| AppError::Integration(format!("Mail provider unavailable: {}", account.provider_id)))?;
         if !provider.supports_account(&account_ref) {
@@ -65,29 +100,120 @@ impl MailSyncService {
         }
 
         let state_uuid = self.acquire_account_sync(account_uuid).await?;
-        let result = self.run_sync(
-            account_uuid, &account_ref, provider, context, state_uuid,
-            page_size.clamp(1, 200), max_pages.clamp(1, 100),
-        ).await;
-        if let Err(error) = &result {
-            let _ = self.mark_failed(state_uuid, &error.to_string()).await;
+        let worker = self.clone();
+        let worker_context = context.clone();
+        let provider = Arc::clone(&provider);
+        tokio::spawn(async move {
+            let heartbeat_service = worker.clone();
+            let heartbeat = tokio::spawn(async move {
+                heartbeat_service.heartbeat_loop(state_uuid).await;
+            });
+
+            let result = worker.run_sync(
+                account_uuid,
+                &account_ref,
+                provider,
+                &worker_context,
+                state_uuid,
+            ).await;
+
+            heartbeat.abort();
+            if let Err(error) = result {
+                if let Err(mark_error) = worker.mark_failed(state_uuid, &error.to_string()).await {
+                    eprintln!("Failed to persist mail sync error for {state_uuid}: {mark_error}");
+                }
+            }
+        });
+
+        self.get_status_for_owned_account(account_uuid, context).await
+    }
+
+    pub async fn get_status(
+        &self,
+        account_uuid: Uuid,
+        context: &RequestContext,
+    ) -> Result<MailSyncStatus, AppError> {
+        self.get_status_for_owned_account(account_uuid, context).await
+    }
+
+    async fn get_status_for_owned_account(
+        &self,
+        account_uuid: Uuid,
+        context: &RequestContext,
+    ) -> Result<MailSyncStatus, AppError> {
+        let session = context.user_session.as_ref().ok_or(AppError::AccessRestricted)?;
+        if context.portal_context.is_some() {
+            return Err(AppError::AccessRestricted);
         }
-        result
+        let account = mail_accounts::Entity::find_by_id(account_uuid)
+            .filter(mail_accounts::Column::UserId.eq(i32::try_from(session.user.id).unwrap_or(-1)))
+            .one(&self.db).await?
+            .ok_or(AppError::RecordRestricted)?;
+
+        let state = mail_sync_states::Entity::find()
+            .filter(mail_sync_states::Column::AccountUuid.eq(account.uuid))
+            .filter(mail_sync_states::Column::FolderUuid.is_null())
+            .one(&self.db).await?;
+
+        let Some(mut state) = state else {
+            return Ok(MailSyncStatus {
+                uuid: Uuid::nil(),
+                account_uuid,
+                status: "idle".into(),
+                processed_count: 0,
+                page_count: 0,
+                last_started_at: None,
+                last_ping_at: None,
+                last_success_at: None,
+                last_error: None,
+            });
+        };
+
+        if state.status == "syncing" {
+            let stale_before = Utc::now().fixed_offset() - Duration::seconds(HEARTBEAT_TIMEOUT_SECONDS);
+            if state.last_ping_at.is_none_or(|ping| ping < stale_before) {
+                self.mark_failed(state.uuid, "Synchronization worker stopped responding (heartbeat timeout).").await?;
+                state = mail_sync_states::Entity::find_by_id(state.uuid)
+                    .one(&self.db).await?
+                    .ok_or_else(|| AppError::Validation("Mail sync state not found.".into()))?;
+            }
+        }
+
+        Ok(state.into())
+    }
+
+    async fn heartbeat_loop(&self, state_uuid: Uuid) {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECONDS)).await;
+            let now = Utc::now().fixed_offset();
+            let result = mail_sync_states::Entity::update_many()
+                .col_expr(mail_sync_states::Column::LastPingAt, Expr::value(Some(now)))
+                .col_expr(mail_sync_states::Column::UpdatedAt, Expr::value(now))
+                .filter(mail_sync_states::Column::Uuid.eq(state_uuid))
+                .filter(mail_sync_states::Column::Status.eq("syncing"))
+                .exec(&self.db).await;
+            match result {
+                Ok(result) if result.rows_affected > 0 => {}
+                Ok(_) => break,
+                Err(error) => {
+                    eprintln!("Mail sync heartbeat failed for {state_uuid}: {error}");
+                    break;
+                }
+            }
+        }
     }
 
     async fn run_sync(
         &self,
         account_uuid: Uuid,
         account: &MailAccountRef,
-        provider: std::sync::Arc<dyn crate::mail::provider::MailProvider>,
+        provider: Arc<dyn crate::mail::provider::MailProvider>,
         context: &RequestContext,
         state_uuid: Uuid,
-        page_size: u16,
-        max_pages: u32,
     ) -> Result<MailSyncReport, AppError> {
         let folders = provider.list_folders(account, context).await?;
         self.index.sync_folders(account_uuid, folders).await
-            .map_err(|error| AppError::Database(error))?;
+            .map_err(AppError::Database)?;
 
         let state = mail_sync_states::Entity::find_by_id(state_uuid)
             .one(&self.db).await?
@@ -98,8 +224,8 @@ impl MailSyncService {
             has_more: false, next_cursor: cursor.clone(),
         };
 
-        while report.pages < max_pages {
-            let batch = provider.fetch_sync_batch(account, cursor.as_deref(), page_size, context).await?;
+        loop {
+            let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 100, context).await?;
             let mut indexed = 0_u64;
             let mut inserted = 0_u64;
             let mut updated = 0_u64;
@@ -114,19 +240,19 @@ impl MailSyncService {
                 if cursor.as_deref() == Some(next_cursor.as_str()) && batch.has_more {
                     return Err(AppError::Integration("Mail provider did not advance its sync cursor.".into()));
                 }
-                self.save_cursor(state_uuid, &next_cursor).await?;
                 cursor = Some(next_cursor);
             } else if batch.has_more {
                 return Err(AppError::Integration("Mail provider returned another page without a sync cursor.".into()));
             }
 
-            report.pages += 1;
+            report.pages = report.pages.saturating_add(1);
             report.indexed += indexed;
             report.inserted += inserted;
             report.updated += updated;
             report.has_more = batch.has_more;
             report.next_cursor = cursor.clone();
 
+            self.save_progress(state_uuid, cursor.as_deref(), report.indexed, u64::from(report.pages)).await?;
             if !batch.has_more { break; }
         }
 
@@ -149,7 +275,8 @@ impl MailSyncService {
                 uuid: Set(uuid), account_uuid: Set(account_uuid), folder_uuid: Set(None),
                 cursor: Set(None), history_cursor: Set(None), uid_validity: Set(None),
                 uid_next: Set(None), status: Set("idle".into()), last_started_at: Set(None),
-                last_success_at: Set(None), last_error: Set(None), updated_at: Set(now),
+                last_ping_at: Set(None), last_success_at: Set(None), last_error: Set(None),
+                processed_count: Set(0), page_count: Set(0), updated_at: Set(now),
             };
             match active.insert(&self.db).await {
                 Ok(_) => uuid,
@@ -162,17 +289,20 @@ impl MailSyncService {
             }
         };
 
-        let lease_expired = now - Duration::minutes(15);
+        let stale_before = now - Duration::seconds(HEARTBEAT_TIMEOUT_SECONDS);
         let result = mail_sync_states::Entity::update_many()
             .col_expr(mail_sync_states::Column::Status, Expr::value("syncing"))
             .col_expr(mail_sync_states::Column::LastStartedAt, Expr::value(Some(now)))
+            .col_expr(mail_sync_states::Column::LastPingAt, Expr::value(Some(now)))
+            .col_expr(mail_sync_states::Column::ProcessedCount, Expr::value(0_i64))
+            .col_expr(mail_sync_states::Column::PageCount, Expr::value(0_i64))
             .col_expr(mail_sync_states::Column::LastError, Expr::value(None::<String>))
             .col_expr(mail_sync_states::Column::UpdatedAt, Expr::value(now))
             .filter(mail_sync_states::Column::Uuid.eq(state_uuid))
             .filter(
                 mail_sync_states::Column::Status.ne("syncing")
-                    .or(mail_sync_states::Column::LastStartedAt.is_null())
-                    .or(mail_sync_states::Column::LastStartedAt.lt(lease_expired))
+                    .or(mail_sync_states::Column::LastPingAt.is_null())
+                    .or(mail_sync_states::Column::LastPingAt.lt(stale_before))
             )
             .exec(&self.db).await?;
         if result.rows_affected == 0 {
@@ -181,14 +311,21 @@ impl MailSyncService {
         Ok(state_uuid)
     }
 
-    async fn save_cursor(&self, state_uuid: Uuid, cursor: &str) -> Result<(), AppError> {
+    async fn save_progress(
+        &self,
+        state_uuid: Uuid,
+        cursor: Option<&str>,
+        processed_count: u64,
+        page_count: u64,
+    ) -> Result<(), AppError> {
         let state = mail_sync_states::Entity::find_by_id(state_uuid).one(&self.db).await?
             .ok_or_else(|| AppError::Validation("Mail sync state not found.".into()))?;
         let mut active: mail_sync_states::ActiveModel = state.into();
         let now = Utc::now().fixed_offset();
-        active.cursor = Set(Some(cursor.to_owned()));
-        // Refresh the lease while a long-running synchronization is progressing.
-        active.last_started_at = Set(Some(now));
+        active.cursor = Set(cursor.map(str::to_owned));
+        active.last_ping_at = Set(Some(now));
+        active.processed_count = Set(i64::try_from(processed_count).unwrap_or(i64::MAX));
+        active.page_count = Set(i64::try_from(page_count).unwrap_or(i64::MAX));
         active.updated_at = Set(now);
         active.update(&self.db).await?;
         Ok(())
@@ -200,7 +337,8 @@ impl MailSyncService {
         let account_uuid = state.account_uuid;
         let now = Utc::now().fixed_offset();
         let mut active: mail_sync_states::ActiveModel = state.into();
-        active.status = Set("idle".into());
+        active.status = Set("completed".into());
+        active.last_ping_at = Set(Some(now));
         active.last_success_at = Set(Some(now));
         active.last_error = Set(None);
         active.updated_at = Set(now);
