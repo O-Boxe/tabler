@@ -565,6 +565,15 @@ pub async fn create_account_draft(
     Ok((StatusCode::CREATED, Json(draft)))
 }
 
+
+pub async fn get_account_draft(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, draft_uuid)): Path<(Uuid, Uuid)>,
+) -> Result<Json<crate::entities::mail_drafts::Model>, AppError> {
+    Ok(Json(state.mail_draft_service.get(account_uuid, draft_uuid, &context).await?))
+}
+
 pub async fn update_account_draft(
     State(state): State<AppState>,
     Extension(context): Extension<RequestContext>,
