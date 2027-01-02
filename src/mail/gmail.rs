@@ -1,5 +1,7 @@
 //! Gmail API adapter. Provider-specific transport is kept outside the shared mail index.
-use std::{collections::HashSet, net::{IpAddr, Ipv4Addr}, time::Duration};
+use std::{collections::{HashMap, HashSet}, net::{IpAddr, Ipv4Addr}, sync::Arc, time::{Duration, Instant}};
+
+use futures_util::{stream, StreamExt, TryStreamExt};
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD}, Engine as _};
@@ -26,6 +28,9 @@ const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 pub struct GmailProvider {
     accounts: MailAccountService,
     http: Client,
+    // Shared across clones so sync, search and message reads consume the
+    // same per-mailbox quota budget.
+    quota_next_slot: Arc<tokio::sync::Mutex<HashMap<Uuid, Instant>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,6 +53,7 @@ impl GmailProvider {
                 .timeout(Duration::from_secs(60))
                 .build()
                 .expect("Failed to build Gmail HTTP client"),
+            quota_next_slot: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -94,6 +100,34 @@ impl GmailProvider {
         let new_access_token = object.get("access_token").and_then(Value::as_str).unwrap_or_default().to_owned();
         self.accounts.update_credentials(account.uuid, credentials, context).await?;
         Ok(new_access_token)
+    }
+
+    /// Reserves quota at 90% of Gmail's documented 6,000 units/minute/user.
+    /// Requests are allowed to overlap on the network, but their start times are
+    /// paced according to their actual quota cost (20 metadata / 60 full).
+    async fn schedule_quota(&self, account_uuid: Uuid, quota_units: u32) {
+        const TARGET_UNITS_PER_SECOND: f64 = 90.0;
+        let now = Instant::now();
+        let scheduled = {
+            let mut slots = self.quota_next_slot.lock().await;
+            let slot = slots.entry(account_uuid).or_insert(now);
+            let scheduled = (*slot).max(now);
+            *slot = scheduled + Duration::from_secs_f64(
+                f64::from(quota_units) / TARGET_UNITS_PER_SECOND,
+            );
+            scheduled
+        };
+        tokio::time::sleep_until(tokio::time::Instant::from_std(scheduled)).await;
+    }
+
+    async fn get_raw_limited(
+        &self,
+        account_uuid: Uuid,
+        message_id: &str,
+        token: &str,
+    ) -> Result<Value, AppError> {
+        self.schedule_quota(account_uuid, 60).await;
+        self.get_raw(message_id, token).await
     }
 
     async fn get_json(&self, path: &str, token: &str, query: &[(&str, String)]) -> Result<Value, AppError> {
@@ -413,19 +447,34 @@ impl GmailProvider {
 
     async fn fetch_message_batch(
         &self,
+        account_uuid: Uuid,
         ids: Vec<String>,
         next_cursor: Option<String>,
         has_more: bool,
         token: &str,
     ) -> Result<MailProviderSyncBatch, AppError> {
-        let mut messages = Vec::with_capacity(ids.len());
-        for id in ids {
-            // Space out expensive messages.get calls to stay below Gmail's
-            // per-user query-cost quota during initial and incremental syncs.
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let raw = self.get_json(&format!("/messages/{}", Self::path_component(&id)), token, &[("format", "metadata".into()), ("metadataHeaders", "From".into()), ("metadataHeaders", "To".into()), ("metadataHeaders", "Cc".into()), ("metadataHeaders", "Bcc".into()), ("metadataHeaders", "Reply-To".into()), ("metadataHeaders", "Subject".into()), ("metadataHeaders", "Date".into()), ("metadataHeaders", "Message-ID".into())]).await?;
-            messages.push(Self::normalize(&raw)?);
-        }
+        let messages = stream::iter(ids.into_iter().map(|id| async move {
+            self.schedule_quota(account_uuid, 20).await;
+            let raw = self.get_json(
+                &format!("/messages/{}", Self::path_component(&id)),
+                token,
+                &[
+                    ("format", "metadata".into()),
+                    ("metadataHeaders", "From".into()),
+                    ("metadataHeaders", "To".into()),
+                    ("metadataHeaders", "Cc".into()),
+                    ("metadataHeaders", "Bcc".into()),
+                    ("metadataHeaders", "Reply-To".into()),
+                    ("metadataHeaders", "Subject".into()),
+                    ("metadataHeaders", "Date".into()),
+                    ("metadataHeaders", "Message-ID".into()),
+                ],
+            ).await?;
+            Self::normalize(&raw)
+        }))
+        .buffer_unordered(8)
+        .try_collect::<Vec<_>>()
+        .await?;
         Ok(MailProviderSyncBatch { messages, next_cursor, has_more })
     }
 }
@@ -654,7 +703,7 @@ impl MailProvider for GmailProvider {
 
     async fn fetch_sync_batch(&self, account: &MailAccountRef, cursor: Option<&str>, limit: u16, context: &RequestContext) -> Result<MailProviderSyncBatch, AppError> {
         let token = self.access_token(account, context).await?;
-        let limit = limit.clamp(1, 20);
+        let limit = limit.clamp(1, 100);
         match cursor {
             Some(value) if value.starts_with("history|") || value.starts_with("history-page|") => {
                 let parts = value.splitn(3, '|').collect::<Vec<_>>();
@@ -703,7 +752,7 @@ impl MailProvider for GmailProvider {
                 } else {
                     Some(format!("history|{next_history}"))
                 };
-                self.fetch_message_batch(ids.into_iter().collect(), next_cursor, next_page.is_some(), &token).await
+                self.fetch_message_batch(account.uuid, ids.into_iter().collect(), next_cursor, next_page.is_some(), &token).await
             }
             other => {
                 let (history_id, page_token) = match other {
@@ -739,17 +788,18 @@ impl MailProvider for GmailProvider {
         context: &RequestContext,
     ) -> Result<Vec<NormalizedMailMessage>, AppError> {
         let token = self.access_token(account, context).await?;
-        let mut messages = Vec::with_capacity(message_ids.len());
-        for id in message_ids {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let raw = self.get_raw(id, &token).await?;
+        let messages = stream::iter(message_ids.iter().cloned().map(|id| async move {
+            let raw = self.get_raw_limited(account.uuid, &id, &token).await?;
             let mut message = Self::normalize(&raw)?;
             // An empty body is still a completed content fetch; avoid retrying it forever.
             if message.body_text.is_none() && message.body_html.is_none() {
                 message.body_text = Some(String::new());
             }
-            messages.push(message);
-        }
+            Ok::<_, AppError>(message)
+        }))
+        .buffer_unordered(4)
+        .try_collect::<Vec<_>>()
+        .await?;
         Ok(messages)
     }
 
