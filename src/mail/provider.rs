@@ -46,6 +46,17 @@ pub trait MailProvider: Send + Sync {
         context: &RequestContext,
     ) -> Result<MailMessagePage, AppError>;
 
+    /// Search the provider directly without downloading message bodies. Returns None
+    /// when this provider has no native-search implementation.
+    async fn search_messages(
+        &self,
+        _account: &MailAccountRef,
+        _query: MailMessageQuery,
+        _context: &RequestContext,
+    ) -> Result<Option<MailMessagePage>, AppError> {
+        Ok(None)
+    }
+
     async fn get_message(
         &self,
         account: &MailAccountRef,
