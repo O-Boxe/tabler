@@ -104,20 +104,30 @@ impl MailSyncService {
         let worker_context = context.clone();
         let provider = Arc::clone(&provider);
         tokio::spawn(async move {
-            let heartbeat_service = worker.clone();
-            let heartbeat = tokio::spawn(async move {
-                heartbeat_service.heartbeat_loop(state_uuid).await;
-            });
-
-            let result = worker.run_sync(
+            let run = worker.run_sync(
                 account_uuid,
                 &account_ref,
                 provider,
                 &worker_context,
                 state_uuid,
-            ).await;
+            );
+            tokio::pin!(run);
+            let mut heartbeat = tokio::time::interval(
+                std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECONDS),
+            );
+            heartbeat.tick().await;
 
-            heartbeat.abort();
+            let result = loop {
+                tokio::select! {
+                    result = &mut run => break result,
+                    _ = heartbeat.tick() => {
+                        if let Err(error) = worker.touch_heartbeat(state_uuid).await {
+                            break Err(error);
+                        }
+                    }
+                }
+            };
+
             if let Err(error) = result {
                 if let Err(mark_error) = worker.mark_failed(state_uuid, &error.to_string()).await {
                     eprintln!("Failed to persist mail sync error for {state_uuid}: {mark_error}");
@@ -182,25 +192,15 @@ impl MailSyncService {
         Ok(state.into())
     }
 
-    async fn heartbeat_loop(&self, state_uuid: Uuid) {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(HEARTBEAT_INTERVAL_SECONDS)).await;
-            let now = Utc::now().fixed_offset();
-            let result = mail_sync_states::Entity::update_many()
-                .col_expr(mail_sync_states::Column::LastPingAt, Expr::value(Some(now)))
-                .col_expr(mail_sync_states::Column::UpdatedAt, Expr::value(now))
-                .filter(mail_sync_states::Column::Uuid.eq(state_uuid))
-                .filter(mail_sync_states::Column::Status.eq("syncing"))
-                .exec(&self.db).await;
-            match result {
-                Ok(result) if result.rows_affected > 0 => {}
-                Ok(_) => break,
-                Err(error) => {
-                    eprintln!("Mail sync heartbeat failed for {state_uuid}: {error}");
-                    break;
-                }
-            }
-        }
+    async fn touch_heartbeat(&self, state_uuid: Uuid) -> Result<(), AppError> {
+        let now = Utc::now().fixed_offset();
+        mail_sync_states::Entity::update_many()
+            .col_expr(mail_sync_states::Column::LastPingAt, Expr::value(Some(now)))
+            .col_expr(mail_sync_states::Column::UpdatedAt, Expr::value(now))
+            .filter(mail_sync_states::Column::Uuid.eq(state_uuid))
+            .filter(mail_sync_states::Column::Status.eq("syncing"))
+            .exec(&self.db).await?;
+        Ok(())
     }
 
     async fn run_sync(
