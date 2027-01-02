@@ -97,9 +97,10 @@ impl GmailProvider {
     }
 
     async fn get_json(&self, path: &str, token: &str, query: &[(&str, String)]) -> Result<Value, AppError> {
-        // Gmail can return HTTP 403 for per-user quota exhaustion. Retry only
-        // those transient quota responses; permission errors must fail immediately.
-        for attempt in 0..6_u32 {
+        // Gmail's per-user quota is cost-based. A 403 rateLimitExceeded is
+        // transient, while permission and daily-limit errors are not.
+        const MAX_ATTEMPTS: u32 = 8;
+        for attempt in 0..MAX_ATTEMPTS {
             let response = self.http.get(format!("{API}{path}"))
                 .bearer_auth(token)
                 .query(query)
@@ -107,6 +108,9 @@ impl GmailProvider {
                 .map_err(|error| AppError::Integration(format!("Gmail request failed (connect={}, timeout={}): {error:#}", error.is_connect(), error.is_timeout())))?;
 
             let status = response.status();
+            let retry_after = response.headers().get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u64>().ok());
             let body = response.text().await
                 .map_err(|error| AppError::Integration(format!("Failed to read Gmail response (HTTP {status}): {error}")))?;
             if status.is_success() {
@@ -123,16 +127,15 @@ impl GmailProvider {
             let retryable = status.as_u16() == 429
                 || (status.as_u16() == 403 && reasons.iter().any(|reason| {
                     matches!(*reason, "rateLimitExceeded" | "userRateLimitExceeded" | "quotaExceeded")
-                }));
+                }))
+                || (status.is_server_error() && matches!(status.as_u16(), 500 | 502 | 503 | 504));
 
-            if retryable && attempt < 5 {
-                let delay = match attempt {
-                    0 => 2,
-                    1 => 4,
-                    2 => 8,
-                    3 => 16,
-                    _ => 30,
-                };
+            if retryable && attempt + 1 < MAX_ATTEMPTS {
+                // Honor Google's Retry-After when present. Otherwise use capped
+                // exponential backoff; keep the worker alive through temporary
+                // quota pressure instead of failing the entire mailbox sync.
+                let exponential = 2_u64.saturating_pow(attempt.min(5)).min(60);
+                let delay = retry_after.unwrap_or(exponential).clamp(1, 120);
                 tokio::time::sleep(Duration::from_secs(delay)).await;
                 continue;
             }
