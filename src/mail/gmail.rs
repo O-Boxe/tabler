@@ -481,6 +481,10 @@ impl GmailProvider {
 
 #[async_trait]
 impl MailProvider for GmailProvider {
+    fn index_strategy(&self) -> crate::mail::provider::MailIndexStrategy {
+        crate::mail::provider::MailIndexStrategy::Native
+    }
+
     fn info(&self) -> MailProviderInfo {
         MailProviderInfo {
             id: "gmail".into(),
