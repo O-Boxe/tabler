@@ -18,6 +18,8 @@ pub struct Model {
     pub last_success_at: Option<DateTimeWithTimeZone>,
     pub last_error: Option<String>,
     pub processed_count: i64,
+    pub metadata_processed_count: i64,
+    pub content_processed_count: i64,
     pub page_count: i64,
     pub estimated_total: Option<i64>,
     pub current_phase: String,
