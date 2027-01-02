@@ -11,7 +11,6 @@ use super::types::{
 };
 
 /// One provider-neutral page returned by an adapter during synchronization.
-#[derive(Debug, Clone)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MailIndexStrategy {
     /// Store message metadata and content locally for provider-independent search.
@@ -20,6 +19,7 @@ pub enum MailIndexStrategy {
     Native,
 }
 
+#[derive(Debug, Clone)]
 pub struct MailProviderSyncBatch {
     pub messages: Vec<NormalizedMailMessage>,
     pub next_cursor: Option<String>,
