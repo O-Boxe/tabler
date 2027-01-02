@@ -51,6 +51,7 @@ pub async fn generate_content(
         state.mail_service.clone(),
         state.mail_account_service.clone(),
         state.mail_search_service.clone(),
+        state.mail_draft_service.clone(),
     );
     Ok(Json(state.google_gemini_service.generate_content(payload, &context, &tools).await?))
 }
