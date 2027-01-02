@@ -2,7 +2,7 @@
 use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait,
-    QueryFilter, QueryOrder, TransactionTrait,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use uuid::Uuid;
 use crate::mail::types::MailFolder;
@@ -207,8 +207,6 @@ impl MailIndexService {
                     .filter(mail_attachments::Column::Uuid.is_not_in(retained_attachment_uuids))
                     .exec(&txn).await?;
             }
-    
-    
         }
 
         mail_message_folders::Entity::delete_many()
