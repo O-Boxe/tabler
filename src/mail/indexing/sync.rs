@@ -225,7 +225,7 @@ impl MailSyncService {
         };
 
         loop {
-            let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 100, context).await?;
+            let batch = provider.fetch_sync_batch(account, cursor.as_deref(), 20, context).await?;
             let mut indexed = 0_u64;
             let mut inserted = 0_u64;
             let mut updated = 0_u64;
