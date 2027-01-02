@@ -14,8 +14,11 @@ pub struct Model {
     pub uid_next: Option<i64>,
     pub status: String,
     pub last_started_at: Option<DateTimeWithTimeZone>,
+    pub last_ping_at: Option<DateTimeWithTimeZone>,
     pub last_success_at: Option<DateTimeWithTimeZone>,
     pub last_error: Option<String>,
+    pub processed_count: i64,
+    pub page_count: i64,
     pub updated_at: DateTimeWithTimeZone,
 }
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
