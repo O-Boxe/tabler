@@ -320,6 +320,20 @@ pub async fn get_account_message(
 }
 
 
+/// Returns every message in a provider conversation, ordered by the provider.
+pub async fn get_account_thread(
+    State(state): State<AppState>,
+    Extension(context): Extension<RequestContext>,
+    Path((account_uuid, thread_id)): Path<(Uuid, String)>,
+) -> Result<Json<Vec<MailMessage>>, AppError> {
+    let account = state.mail_account_service.get(account_uuid, &context).await?;
+    let account_ref = mail_account_ref(account);
+    if state.mail_service.index_strategy(&account_ref)? != crate::mail::provider::MailIndexStrategy::Native {
+        return Err(AppError::Integration("Conversation retrieval is currently available for Gmail and Outlook accounts.".into()));
+    }
+    Ok(Json(state.mail_service.thread(&account_ref, &thread_id, &context).await?))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SetMailMessageFlagRequest {
     pub value: bool,
