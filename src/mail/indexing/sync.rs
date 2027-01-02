@@ -103,7 +103,22 @@ impl MailSyncService {
             return Err(AppError::Validation("Mail account does not belong to this provider.".into()));
         }
 
-        let estimated_total = provider.estimated_message_count(&account_ref, context).await?;
+        let existing_state = mail_sync_states::Entity::find()
+            .filter(mail_sync_states::Column::AccountUuid.eq(account_uuid))
+            .filter(mail_sync_states::Column::FolderUuid.is_null())
+            .one(&self.db).await?;
+        let should_estimate = existing_state.as_ref().is_none_or(|state| {
+            state.cursor.as_deref().is_none_or(|cursor| cursor.starts_with("page|"))
+        });
+        // Estimates are best-effort: a quota error must never prevent the sync
+        // worker from starting.
+        let estimated_total = if should_estimate {
+            provider.estimated_message_count(&account_ref, context).await.ok().flatten()
+                .or_else(|| existing_state.as_ref().and_then(|state| state.estimated_total)
+                    .and_then(|value| u64::try_from(value).ok()))
+        } else {
+            None
+        };
         let state_uuid = self.acquire_account_sync(account_uuid, estimated_total).await?;
         let worker = self.clone();
         let worker_context = context.clone();
