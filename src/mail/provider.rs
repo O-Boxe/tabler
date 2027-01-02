@@ -125,6 +125,17 @@ pub trait MailProvider: Send + Sync {
         Err(AppError::Integration("This mail provider does not implement incremental synchronization.".into()))
     }
 
+    /// Fetch full content for previously discovered message IDs.
+    /// Providers whose discovery phase already returns bodies can use the default.
+    async fn fetch_message_content(
+        &self,
+        _account: &MailAccountRef,
+        _message_ids: &[String],
+        _context: &RequestContext,
+    ) -> Result<Vec<NormalizedMailMessage>, AppError> {
+        Ok(Vec::new())
+    }
+
     /// Approximate number of messages currently present in the account, when available.
     async fn estimated_message_count(&self, _account: &MailAccountRef, _context: &RequestContext) -> Result<Option<u64>, AppError> {
         Ok(None)
