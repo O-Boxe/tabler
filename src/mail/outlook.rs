@@ -195,7 +195,9 @@ impl OutlookProvider {
     }
 
     fn summary(raw: &Value) -> Result<MailMessageSummary, AppError> {
-        Ok(Self::to_message(Self::normalize(raw)?).summary)
+        let mut summary = Self::to_message(Self::normalize(raw)?).summary;
+        summary.has_attachments = raw.get("hasAttachments").and_then(Value::as_bool).unwrap_or(summary.has_attachments);
+        Ok(summary)
     }
 
     fn graph_recipient(address: &MailAddress) -> Value {
@@ -696,7 +698,7 @@ impl MailProvider for OutlookProvider {
 
     async fn delete_message(&self, account: &MailAccountRef, message_id: &str, context: &RequestContext) -> Result<(), AppError> {
         let token = self.access_token(account, context).await?;
-        self.request(Method::DELETE, &format!("{GRAPH}/me/messages/{}", Self::component(message_id)), &token, None).await?;
+        self.request(Method::POST, &format!("{GRAPH}/me/messages/{}/move", Self::component(message_id)), &token, Some(json!({"destinationId":"deleteditems"}))).await?;
         Ok(())
     }
 
