@@ -67,9 +67,12 @@ impl ImapProvider {
 
     fn folders(config: &ImapConfig) -> Result<Vec<String>, String> {
         let mut session = Self::connect(config)?;
-        let folders = session.list(None, Some("*"))
+        let mut folders = session.list(None, Some("*"))
             .map_err(|e| format!("Unable to list IMAP folders: {e}"))?
-            .iter().map(|mailbox| mailbox.name().to_owned()).collect::<Vec<_>>();
+            .iter()
+            .filter(|mailbox| !format!("{:?}", mailbox.attributes()).contains("NoSelect"))
+            .map(|mailbox| mailbox.name().to_owned()).collect::<Vec<_>>();
+        folders.sort_by_key(|name| (!name.eq_ignore_ascii_case("INBOX"), name.to_lowercase()));
         let _ = session.logout();
         Ok(folders)
     }
@@ -290,9 +293,12 @@ impl MailProvider for ImapProvider {
         let discovery_folder_uids = folder_uids.clone();
         let (folders, selected_folder, uids) = tokio::task::spawn_blocking(move || {
             let mut session = Self::connect(&config_for_discovery).map_err(Self::provider_error)?;
-            let folders = session.list(None, Some("*"))
+            let mut folders = session.list(None, Some("*"))
                 .map_err(Self::provider_error)?
-                .iter().map(|mailbox| mailbox.name().to_owned()).collect::<Vec<_>>();
+                .iter()
+                .filter(|mailbox| !format!("{:?}", mailbox.attributes()).contains("NoSelect"))
+                .map(|mailbox| mailbox.name().to_owned()).collect::<Vec<_>>();
+            folders.sort_by_key(|name| (!name.eq_ignore_ascii_case("INBOX"), name.to_lowercase()));
             if folders.is_empty() {
                 let _ = session.logout();
                 return Ok((folders, None, Vec::new()));
