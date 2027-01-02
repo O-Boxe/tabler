@@ -2,7 +2,7 @@
 use chrono::{Duration, Utc};
 use sea_orm::{
     sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait,
-    DatabaseConnection, EntityTrait, QueryFilter,
+    DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
 };
 use serde::Serialize;
 use std::sync::{Arc, OnceLock};
@@ -492,6 +492,20 @@ impl MailSyncService {
         active.last_ping_at = Set(Some(now));
         active.last_success_at = Set(Some(now));
         active.last_error = Set(None);
+        // Persist the real indexed totals, not the transient counters from the
+        // last incremental run. The completed progress view must describe the
+        // mailbox currently stored in PostgreSQL.
+        let metadata_total = crate::entities::mail_messages::Entity::find()
+            .filter(crate::entities::mail_messages::Column::AccountUuid.eq(account_uuid))
+            .count(&self.db).await?;
+        let content_total = crate::entities::mail_messages::Entity::find()
+            .filter(crate::entities::mail_messages::Column::AccountUuid.eq(account_uuid))
+            .filter(crate::entities::mail_messages::Column::ContentIndexed.eq(true))
+            .count(&self.db).await?;
+        active.processed_count = Set(i64::try_from(metadata_total).unwrap_or(i64::MAX));
+        active.metadata_processed_count = Set(i64::try_from(metadata_total).unwrap_or(i64::MAX));
+        active.content_processed_count = Set(i64::try_from(content_total).unwrap_or(i64::MAX));
+        active.estimated_total = Set(Some(i64::try_from(metadata_total).unwrap_or(i64::MAX)));
         active.updated_at = Set(now);
         active.update(&self.db).await?;
 
